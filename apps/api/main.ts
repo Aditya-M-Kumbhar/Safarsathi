@@ -317,9 +317,18 @@ function flushOutbox() {
 const dispatcher = setInterval(flushOutbox, 5000);
 dispatcher.unref();
 flushOutbox();
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, async () => {
+let closing = false;
+async function close() {
+  if (closing) return;
+  closing = true;
   clearInterval(dispatcher);
   await app.close();
   await dispatch;
   await db.close();
-});
+  if (process.connected) process.disconnect();
+}
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void close());
+if (process.send) {
+  process.once('disconnect', () => void close());
+  process.on('message', message => { if (message === 'shutdown') void close(); });
+}
