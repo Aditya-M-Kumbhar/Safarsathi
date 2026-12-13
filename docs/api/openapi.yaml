@@ -1,0 +1,150 @@
+openapi: 3.1.0
+info:
+  title: SafarSathi local marketplace
+  version: 0.1.0
+  description: Fictional development market. Mutations require the app origin and a JSON body.
+servers:
+  - url: http://localhost:4310/api/v1
+paths:
+  /health:
+    get:
+      responses:
+        '200': { description: Process health }
+  /ready:
+    get:
+      responses:
+        '200': { description: Database responds }
+  /bootstrap:
+    get:
+      responses:
+        '200': { description: Fixture configuration and places, community directory and optional actor }
+  /auth/local:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile]
+              properties:
+                profile: { enum: [driver, passenger] }
+      responses:
+        '200': { description: Fixture actor and signed session cookie }
+  /auth/logout:
+    post:
+      security: [{ fixtureCookie: [] }]
+      responses:
+        '200': { description: Fixture cookie cleared }
+  /me/rides:
+    get:
+      security: [{ fixtureCookie: [] }]
+      responses:
+        '200': { description: Owner or participant rides and requests and bookings }
+  /rides/{id}:
+    get:
+      security: [{ fixtureCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Authorized ride itinerary }
+        '404': { description: Unavailable ride }
+  /communities/{id}/members:
+    get:
+      security: [{ fixtureCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Membership list for owners }
+        '403': { description: Owner permission required }
+  /communities/{id}/invites:
+    get:
+      security: [{ fixtureCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Owner-visible invitation state and remaining uses }
+        '403': { description: Owner permission required }
+  /bookings/{id}:
+    get:
+      security: [{ fixtureCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Participant-visible itinerary and reservation status }
+        '404': { description: Unavailable booking }
+  /search:
+    post:
+      security: [{ fixtureCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, destination, earliest, seats, scope]
+              properties:
+                origin: { type: string }
+                destination: { type: string }
+                earliest: { type: string, format: date-time }
+                seats: { type: integer, minimum: 1, maximum: 6 }
+                scope: { type: string, description: General or an approved community ID }
+      responses:
+        '200': { description: Ordered fixture matches with segment pickup and drop times and partial flag }
+  /routes/preview:
+    post:
+      security: [{ fixtureCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, destination]
+              properties:
+                origin: { type: string }
+                destination: { type: string }
+      responses:
+        '200': { description: Directed fixture graph itinerary and duration }
+  /invites/preview:
+    post:
+      security: [{ fixtureCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, minLength: 24, maxLength: 24 }
+      responses:
+        '200': { description: Community name and expiry }
+        '404': { description: Unavailable invitation }
+  /commands/{domain}/{action}:
+    post:
+      security: [{ fixtureCookie: [] }]
+      description: |
+        Commands accept a UUID idempotency key. An identical accepted command may return its stored result.
+        Use community/create with name, category, description; community/join with id; community/approve or
+        community/reject with id and member; community/invite with id and uses; invite/revoke with id;
+        invite/redeem with code; ride/publish with origin,
+        destination, departure, seats, public, communities; ride/request with id, origin, destination, seats,
+        pickupAt; offer/accept, offer/decline, ride/cancel or booking/cancel with id.
+      parameters:
+        - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking] } }
+        - { name: action, in: path, required: true, schema: { type: string } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Committed command result }
+        '400': { description: Invalid payload }
+        '401': { description: Fixture sign-in required }
+        '403': { description: Origin or actor not permitted }
+        '404': { description: Hidden or unavailable resource }
+        '409': { description: Idempotency or lifecycle conflict }
+components:
+  securitySchemes:
+    fixtureCookie: { type: apiKey, in: cookie, name: safar_local }
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }

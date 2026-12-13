@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+.safar-data
+playwright-report
+test-results

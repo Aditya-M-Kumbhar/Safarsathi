@@ -1,0 +1,38 @@
+name: SafarSathi checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgis:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: safarsathi
+          POSTGRES_USER: safarsathi
+          POSTGRES_PASSWORD: disposable-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U safarsathi -d safarsathi"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm typecheck && pnpm config:check
+      - run: pnpm test && pnpm test:integration && pnpm release:check --ledger-only
+      - run: pnpm db:migrate && pnpm test:integration
+        env:
+          DATABASE_URL: postgres://safarsathi:disposable-ci@127.0.0.1:5432/safarsathi
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - run: docker build .

@@ -1,0 +1,32 @@
+{
+  "version": "2.0",
+  "checkpoint": "local-marketplace",
+  "date": "2026-12-13",
+  "release": "blocked",
+  "migration": "001_market",
+  "verifiedLocal": [
+    "COM-001",
+    "COM-002",
+    "INV-001",
+    "MATCH-007",
+    "MATCH-008",
+    "MATCH-009",
+    "MATCH-010",
+    "BOOK-001",
+    "BOOK-002"
+  ],
+  "next": [
+    "Managed identity and launch policy",
+    "Real spatial provider and matching validity",
+    "Vehicle verification and indexed reservations"
+  ],
+  "pendingExternal": [
+    "Supabase and Geoapify staging credentials",
+    "Pune field testing",
+    "Real-device testing",
+    "Safety operations",
+    "Transport and insurance approvals",
+    "Backup and recovery validation",
+    "Owner pilot approval"
+  ]
+}

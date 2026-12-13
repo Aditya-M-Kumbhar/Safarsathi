@@ -1,0 +1,46 @@
+requirement_id,normative_text,code_path,test_path,test_command,result,evidence_artifact,blocker,reviewer,version
+AUTH-001,Managed OAuth and callback and CSRF rejection,apps/api/main.ts,tests/market.spec.ts,pnpm test:e2e,partial,origin rejection only,Supabase production integration absent,,2.0
+AUTH-002,Expired revoked or forged token and suspended account denied,apps/api/main.ts,,,partial,,Managed identity and suspended accounts absent,,2.0
+COM-001,Directory and private direct-ID isolation,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local private ride visibility case,,,2.0
+COM-002,General and approved memberships are separate scopes,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local private ride visibility case,,,2.0
+COM-003,One physical ride per set of publication scopes,apps/api/sql/001_market.sql,,,implemented,,Dedicated multi-scope search and concurrency evidence pending,,2.0
+INV-001,Valid invitation approves membership,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local final invite use case,,,2.0
+INV-002,Final use is atomic and revoked expired or suspended policies enforced,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,partial,local concurrent final use and revoke passed,Expiry test and suspended memberships pending,,2.0
+GEO-001,Verified real Pune geocoding routing and attribution,apps/web/src/map.tsx,,,partial,,Real routing and field verification pending,,2.0
+GEO-002,Directed routing and walk barriers and quota outage handling,packages/geo/index.ts,,,partial,,Pedestrian routing and quotas absent,,2.0
+MATCH-008,Repeated stop occurrences distinguish the valid order,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,ordered occurrences fixture,,,2.0
+MATCH-009,Reject a trip across the full middle segment,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,capacity sweep fixture,,,2.0
+MATCH-010,Reuse seats after drop-off,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,capacity sweep fixture,,,2.0
+MATCH-007,Reject directionally impossible journeys,packages/geo/index.ts,packages/matching/matching.test.ts,pnpm test,verified,directed route fixture,,,2.0
+BOOK-001,100 simultaneous last seat attempts preserve capacity,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,100 attempts on the embedded PostgreSQL engine,,,2.0
+BOOK-002,Concurrent overlapping passenger commitments reject one,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local same passenger overlapping journeys test,,,2.0
+BOOK-003,Driver or vehicle overlap rejected across trips,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,partial,driver overlap exercised,Vehicle identity and shared vehicle checks absent,,2.0
+BOOK-004,Stale route and late payment cannot corrupt booking,apps/api/market.ts,,,pending,,Versioned route edits and payment flow absent,,2.0
+PRICE-001,Exact rounding policy caps and refund invariants,packages/pricing/index.ts,packages/matching/matching.test.ts,pnpm test,partial,integer pricing and budget case,Financing authority and refund ledger absent,,2.0
+TRACK-001,Real Android GPS and authorized reconnect,,,,pending,,Native client and tracking absent,,2.0
+TRACK-002,Stale GPS indicated and collection ends at trip end,,,,pending,,Tracking absent,,2.0
+ETA-001,Pickup drop and walk ETA calibrated in field,packages/matching/index.ts,,,partial,,Synthetic pickup and drop timing only,,2.0
+SAFE-001,Restricted documents and authorized revocable sharing,,,,pending,,Real security and safety workflows absent,,2.0
+SAFE-002,Authorized incident queue and real support coverage,,,,pending,,Incident queue absent,,2.0
+UX-001,Responsive and keyboard E2E and observed usability,apps/web/src,tests/market.spec.ts,pnpm test:e2e,partial,,Real user testing pending,,2.0
+OPS-001,Fresh local startup and fail-closed production config,apps/api/config.ts,,,partial,,Docker verification pending,,2.0
+OPS-002,Backup restore and private object manifest,,,,pending,,Private storage and owner backup drill absent,,2.0
+OPS-003,Quota race and provider outage recovery,,,,pending,,Provider gateway and quota absent,,2.0
+OPS-004,Security review and rollback and release approval,,,,pending,,Independent reviews and approvals pending,,2.0
+WORKER-001,Durable dispatcher retries and dead-letter handling,apps/api/sql/001_market.sql,,,partial,,Outbox storage only,,2.0
+MOBILE-001,Expo client native build and signing,,,,pending,,Native app not implemented,,2.0
+REC-001,Recurring rides and timezone exceptions,,,,pending,,Recurrence not implemented,,2.0
+MESSAGING-001,Scoped chat and durable delivery,,,,pending,,Request inbox only,,2.0
+ADMIN-001,MFA gated admin and compliance workflows,,,,pending,,Production policy and audit required,,2.0
+I18N-001,English Hindi and Marathi reviewed UI,apps/web/src/ui.tsx,,,partial,,English UI with India locale and time zone formatting only,,2.0
+MATCH-001,On-route pickup and drop dwell,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-002,Driver maximum pickup wait,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-003,Wait and pickup dwell arithmetic,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-004,Preserve committed arrival deadline,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-005,Enforce cumulative detour,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-006,Reject inaccessible walking distance,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-011,Include final walk in arrival deadline,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-012,Explicit quota-limited results,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-013,Reject stale route versions,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-014,Deterministic ranked score,,,,pending,,Exact matching contract incomplete,,2.0
+MATCH-015,Exclude unsafe meeting locations,,,,pending,,Exact matching contract incomplete,,2.0

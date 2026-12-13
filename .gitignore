@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.safar-data/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*service-account*.json
+playwright-report/
+test-results/

@@ -1,0 +1,32 @@
+# SafarSathi implementation status
+
+Checkpoint dated 13 December 2026. The local marketplace implements the foundation and selected Phase 2, 4 and 5 workflows in the master brief. Implementation proceeds from this checkpoint with the first unverified dependency listed below.
+
+## Running code
+
+- React web app with native keyboard controls, responsive five-item navigation, fixture route map and optional OpenFreeMap basemap.
+- Fixture profiles and signed same-origin sessions, General and approved community scopes, community creation, owner approval and rejection, and expiring invitations with atomic usage and revocation.
+- Directed fixed-stop journey preview, private and public publication, segment search, passenger requests, driver consent, participant booking details, cancellation, capacity release and idempotent command handling.
+- PostgreSQL migration 001, embedded local development database, optional networked PostgreSQL driver, container and Compose definitions, CI and a versioned requirements ledger.
+
+## Decisions and limits
+
+The local implementation uses fixed synthetic stops and a global transaction lock for all marketplace mutations. Map rendering and routing are separate. Real location input, vehicles and evidence verification, route edits, recurrence, flexible matching with legal pedestrian paths, and notification delivery are pending. The outbox records committed events. A dispatcher remains to be implemented.
+
+A public release remains blocked. OAuth, real provider adapters, native tracking, admin and safety workflows, independently approved pricing and payment flows, staging and compliance work remain outstanding. Runtime startup rejects non-development profiles.
+
+## Evidence and resume instructions
+
+Run `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration`, `pnpm build`, and `pnpm test:e2e` from the repository root. Install Chromium with `pnpm exec playwright install chromium`. Validate the checkout with `pnpm release:check --ledger-only`. The full release check is expected to fail while gates are open.
+
+Verified locally on Windows with Node 24.21.0 and migration 001. The frozen install, lint, typecheck and web build passed. The five unit tests, four embedded PostgreSQL integration tests, and four Chromium tests passed. The integration suite exercised private direct-ID visibility, atomic final invitation use, revocation, overlapping passenger journeys, and 100 attempts for the last seat. The browser suite exercised search through cancellation, private ride publication, the keyboard entry point, a 320-pixel viewport, and rejection of cross-origin writes. Vite warns about the deferred MapLibre bundle size.
+
+The pure synthetic projection and seat sweep benchmark measured p95 of 0.38 ms, 1.53 ms and 8.05 ms for 100, 1,000 and 10,000 fixture journeys respectively. Those figures cover pure computation. Database and end-to-end performance remain unmeasured.
+
+GitHub Actions is configured to repeat integration tests with a PostGIS service. Docker and PostGIS container verification require a Docker-capable host. Usability with recruited participants, field road and device tests, operations rehearsal, credentials and legal review remain pending.
+
+1. Implement managed Supabase identity, session revocation, account restrictions and audited launch-policy administration.
+2. Add Geoapify and spatial persistence, safe meeting point constraints, quota enforcement, and a bounded exact matching oracle.
+3. Add vehicle verification and indexed resource reservations with PostgreSQL exclusion constraints. Complete the concurrency scenarios and only then build tracking and real-world pilot functionality.
+
+Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/runbooks/pilot.md) before enabling real services.
