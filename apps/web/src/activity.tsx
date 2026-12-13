@@ -1,10 +1,38 @@
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, CarFront, Clock3, Inbox } from 'lucide-react';
 import type { Booking, Ride } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap, type MyRides } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Empty, Failure, formatDate, name, PageTitle, useCommand } from './ui.tsx';
+
+const notificationText: Record<string, string> = {
+  PassengerRequestOpened: 'A passenger requested a seat',
+  BookingConfirmed: 'A booking was confirmed',
+  BookingCancelled: 'A booking was cancelled',
+  RideCancelled: 'A ride was cancelled',
+  CommunityMembershipApproved: 'Your community membership was approved',
+  CommunityMembershipRejected: 'Your community request was declined',
+};
+function Updates({ actor }: { actor: string }) {
+  const client = useQueryClient();
+  const [failure, setFailure] = useState('');
+  const items = useQuery({ queryKey: ['notifications', actor], refetchInterval: 15000,
+    queryFn: () => api<{ event_id: string; kind: string; target_id: string; created_at: string; read_at: string | null }[]>('me/notifications') });
+  if (!items.data?.length && !items.error) return null;
+  return <section className="list-stack section-space"><h2>Updates</h2><Failure value={failure || items.error?.message}/>
+    {items.data?.map(item => <article key={item.event_id} className="ride-row notification-row">
+      <div><h3>{notificationText[item.kind] || 'Ride update'}</h3><p>{formatDate(item.created_at)}{item.read_at ? '' : ' · Unread'}</p></div>
+      {item.kind.startsWith('Booking') && <Link className="text-link" to={'/bookings/' + item.target_id}>Open booking</Link>}
+      {!item.read_at && <button className="secondary" onClick={async () => {
+        setFailure('');
+        try { await api('notifications/' + item.event_id + '/read', {}); await client.invalidateQueries({ queryKey: ['notifications', actor] }); }
+        catch (error) { setFailure((error as Error).message); }
+      }}>Mark read</button>}
+    </article>)}
+  </section>;
+}
 
 export function Activity({ data, inbox = false }: { data: Bootstrap; inbox?: boolean }) {
   const rides = useQuery({ queryKey: ['my-rides', data.actor?.id], enabled: !!data.actor, queryFn: () => api<MyRides>('me/rides') });
@@ -34,6 +62,7 @@ export function Activity({ data, inbox = false }: { data: Bootstrap; inbox?: boo
         <span className="tile-icon"><CarFront size={21}/></span><div><h3>{name(data, ride.origin)} <ArrowRight size={15}/> {name(data, ride.destination)}</h3><p>{formatDate(ride.departure)} · {ride.status}</p></div><ArrowUpRight size={19}/>
       </Link>)}</div> : <Empty title="No journeys offered" icon={<CarFront/>}>Published journeys will appear here.</Empty>}</section>
     </>}
+    {inbox && <Updates actor={data.actor.id}/>}
   </>;
 }
 
@@ -56,6 +85,7 @@ export function BookingDetail({ data }: { data: Bootstrap }) {
       </div>
       {item.status === 'confirmed' && new Date(item.pickup_at).getTime() > Date.now() && <button className="secondary" disabled={cmd.busy}
         onClick={() => { if (window.confirm('Cancel this booking?')) void cmd.run('booking/cancel', { id: item.id }); }}>Cancel booking</button>}
+      {data.support.open && <Link className="text-link" to={'/safety?booking=' + item.id}>Report a concern</Link>}
       <Failure value={cmd.failure}/>
     </section>
   </>;

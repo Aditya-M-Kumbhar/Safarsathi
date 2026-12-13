@@ -23,17 +23,30 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   const jwk = { ...await exportJWK(publicKey), kid: 'key-1', alg: 'ES256' };
   const identityId = randomUUID();
   const sessionId = randomUUID();
-  const signed = (audience = 'authenticated') => new SignJWT({ role: 'authenticated', session_id: sessionId })
+  const signed = (audience = 'authenticated', aal = 'aal1') => new SignJWT({ role: 'authenticated', session_id: sessionId, aal })
     .setProtectedHeader({ alg: 'ES256', kid: 'key-1' }).setSubject(identityId).setIssuer(host + '/auth/v1')
     .setAudience(audience).setIssuedAt().setExpirationTime('10m').sign(privateKey);
   let challenge = '';
   let exchanges = 0;
   let refreshes = 0;
   let invalidAudience = false;
+  let enrolled = false;
+  const factorId = randomUUID();
+  const challengeId = randomUUID();
   const provider: typeof fetch = async (input, options) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith('/jwks.json')) return Response.json({ keys: [jwk] });
-    if (url.pathname.endsWith('/user')) return Response.json({ id: identityId, user_metadata: { full_name: 'Test Account' } });
+    if (url.pathname.endsWith('/user')) return Response.json({ id: identityId, user_metadata: { full_name: 'Test Account' },
+      factors: enrolled ? [{ id: factorId, status: 'unverified', factor_type: 'totp' }] : [] });
+    if (url.pathname.endsWith('/factors')) {
+      enrolled = true;
+      return Response.json({ totp: { secret: 'JBSWY3DPEHPK3PXP' } });
+    }
+    if (url.pathname.endsWith('/challenge')) return Response.json({ id: challengeId });
+    if (url.pathname.endsWith('/verify')) {
+      assert.deepEqual(JSON.parse(String(options?.body)), { challenge_id: challengeId, code: '123456' });
+      return Response.json({ access_token: await signed('authenticated', 'aal2'), refresh_token: 'test-mfa-rotated' });
+    }
     if (url.pathname.endsWith('/logout')) return new Response(null, { status: 204 });
     const grant = url.searchParams.get('grant_type');
     if (grant === 'pkce') {
@@ -64,6 +77,8 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   assert.equal(exchanges, 0);
   const result = await auth.finish(pending.attemptId, 'test-code-value', pending.cookie);
   assert.equal(result.destination, '/find?from=home');
+  assert.ok(auth.acceptsCsrf(result.session, auth.csrf(result.session)));
+  assert.equal(auth.acceptsCsrf(result.session, auth.csrf(randomBytes(32).toString('base64url'))), false);
   await assert.rejects(auth.finish(pending.attemptId, 'test-code-value', pending.cookie), { status: 401 });
   assert.equal(exchanges, 1);
   assert.equal((await auth.actor(result.session))?.id, identityId);
@@ -75,11 +90,15 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   const simultaneous = await Promise.all([auth.actor(result.session), auth.actor(result.session)]);
   assert.equal(simultaneous.filter(actor => actor?.id === identityId).length, 2);
   assert.equal(refreshes, 1);
+  assert.equal((await auth.enroll(result.session)).secret, 'JBSWY3DPEHPK3PXP');
+  const elevated = await auth.verifyFactor(result.session, '123456');
+  assert.equal(await auth.actor(result.session), null);
+  assert.equal((await auth.actor(elevated.session))?.assurance, 'aal2');
   await db.query("UPDATE managed_accounts SET state='suspended'");
-  assert.equal(await auth.actor(result.session), null);
+  assert.equal(await auth.actor(elevated.session), null);
   await db.query("UPDATE managed_accounts SET state='active'");
-  await auth.logout(result.session);
-  assert.equal(await auth.actor(result.session), null);
+  await auth.logout(elevated.session);
+  assert.equal(await auth.actor(elevated.session), null);
 
   invalidAudience = true;
   const other = await begin();

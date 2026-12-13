@@ -329,13 +329,16 @@ export class Market {
   }
 
   private async cancel(db: DatabaseQuery, actor: string, id: string, ride: boolean) {
+    let actors: string[] = [];
     if (ride) {
       const item = await this.ride(actor, id, db);
       if (item.driver_id !== actor) missing();
       if (item.departure <= await now(db)) conflict('This ride is past its departure time.');
       await db.query("UPDATE rides SET status='cancelled' WHERE id=$1", [id]);
       await db.query("UPDATE bookings SET status='cancelled' WHERE ride_id=$1 AND status='confirmed'", [id]);
-      await db.query("UPDATE offers SET status='cancelled' WHERE ride_id=$1 AND status IN ('proposed','confirmed')", [id]);
+      const cancelled = await db.query<{ actor_id: string }>(
+        "UPDATE offers SET status='cancelled' WHERE ride_id=$1 AND status IN ('proposed','confirmed') RETURNING actor_id", [id]);
+      actors = cancelled.rows.map(row => row.actor_id);
     } else {
       const item = (await db.query(`UPDATE bookings b SET status='cancelled' FROM rides r
         WHERE b.id=$1 AND r.id=b.ride_id AND (b.actor_id=$2 OR r.driver_id=$2) AND r.departure>clock_timestamp()
@@ -343,7 +346,7 @@ export class Market {
       if (!item) missing();
       await db.query("UPDATE offers SET status='cancelled' WHERE id=$1", [item.offer_id]);
     }
-    await event(db, ride ? 'RideCancelled' : 'BookingCancelled', { id });
+    await event(db, ride ? 'RideCancelled' : 'BookingCancelled', { id, ...(ride ? { actors } : {}) });
     return { id, status: 'cancelled' };
   }
 

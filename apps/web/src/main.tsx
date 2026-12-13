@@ -9,6 +9,8 @@ import { Finder, OfferRide } from './finder.tsx';
 import { CommunityDetail, CommunityDirectory, NewCommunity } from './groups.tsx';
 import { Activity, BookingDetail, RideDetail } from './activity.tsx';
 import { RoadFinder } from './road.tsx';
+import { Safety, SafetyAdmin } from './safety.tsx';
+import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import './styles.css';
 
@@ -74,14 +76,7 @@ function Profile({ data }: { data: Bootstrap }) {
       try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
-  </section></>;
-}
-function Safety({ local }: { local: boolean }) {
-  return <><PageTitle title="Safety centre" description="Review your ride details before sharing a journey."/>
-    <div className="community-grid"><section className="panel"><ShieldCheck size={23}/><h2>Check your booking</h2>
-      <p>Compare your pickup details and your assigned driver with the booking.</p><Link className="text-link" to="/my-rides">Open my rides <ArrowRight size={16}/></Link></section>
-      <section className="panel"><h2>Emergency assistance</h2><p>{local ? 'This local demo uses sample rides and does not contact emergency services.' :
-        'If you are in immediate danger, contact local emergency services directly.'}</p></section></div></>;
+  </section>{data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
 }
 function Privacy() {
   return <><PageTitle title="Privacy" description="How SafarSathi uses information in this environment."/>
@@ -110,7 +105,8 @@ function App() {
         <Route path="/community/create" element={<NewCommunity data={data}/>}/>
         <Route path="/profile" element={<Profile data={data}/>}/>
         <Route path="/auth" element={<Auth managed={data.mode !== 'development'}/>}/>
-        <Route path="/safety" element={<Safety local={data.mode === 'development'}/>}/>
+        <Route path="/safety" element={<Safety data={data}/>}/>
+        <Route path="/admin/safety" element={<SafetyAdmin data={data}/>}/>
         <Route path="/privacy" element={<Privacy/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
       </Routes> : bootstrap.isPending ? <p role="status">Loading SafarSathi…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}

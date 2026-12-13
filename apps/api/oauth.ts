@@ -6,13 +6,14 @@ import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
 const tokenPair = z.object({ access_token: z.string().max(18000), refresh_token: z.string().min(1).max(2000) });
-const user = z.object({ id: z.uuid(), user_metadata: z.object({ full_name: z.string().optional(), name: z.string().optional() }).optional() });
+const user = z.object({ id: z.uuid(), user_metadata: z.object({ full_name: z.string().optional(), name: z.string().optional() }).optional(),
+  factors: z.array(z.object({ id: z.uuid(), status: z.string(), factor_type: z.string() })).optional() });
 const idShape = /^[A-Za-z0-9_-]{43}$/;
 const randomId = () => randomBytes(32).toString('base64url');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 type Settings = { url: string; publishableKey: string; encryptionKey: string; csrfKey: string };
-type Proof = { subject: string; expires: number; session: string };
+type Proof = { subject: string; expires: number; session: string; assurance: 'aal1' | 'aal2' };
 type Session = Record<string, unknown> & { account_id: string; tokens: string; access_expires: Date };
 
 export function returnPath(raw: unknown) {
@@ -40,12 +41,24 @@ export class ManagedIdentity {
       });
       if (!z.uuid().safeParse(payload.sub).success || !z.uuid().safeParse(payload.session_id).success || payload.role !== 'authenticated')
         throw authFailure();
-      return { subject: payload.sub!, expires: payload.exp!, session: String(payload.session_id) };
+      return { subject: payload.sub!, expires: payload.exp!, session: String(payload.session_id),
+        assurance: payload.aal === 'aal2' ? 'aal2' : 'aal1' };
     };
   }
 
   private signAttempt(attempt: string) {
     return createHmac('sha256', Buffer.from(this.settings.csrfKey, 'hex')).update('oauth-state:' + attempt).digest('hex');
+  }
+
+  csrf(session?: string) {
+    if (!session || !idShape.test(session)) return undefined;
+    return createHmac('sha256', Buffer.from(this.settings.csrfKey, 'hex')).update('web-request:' + session).digest('hex');
+  }
+
+  acceptsCsrf(session?: string, supplied?: string) {
+    const expected = this.csrf(session);
+    return Boolean(expected && supplied && /^[\da-f]{64}$/.test(supplied) &&
+      timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(supplied, 'hex')));
   }
 
   private seal(value: string, context: string) {
@@ -85,7 +98,7 @@ export class ManagedIdentity {
     return { url: authorize.href, cookie: attempt + '.' + this.signAttempt(attempt) };
   }
 
-  private async upstream(path: string, method: 'GET' | 'POST', body?: object, access?: string) {
+  private async upstream(path: string, method: 'GET' | 'POST' | 'DELETE', body?: object, access?: string) {
     let result: Response;
     try {
       result = await this.request(this.issuer + path, { method, redirect: 'error', signal: AbortSignal.timeout(3500),
@@ -167,7 +180,7 @@ export class ManagedIdentity {
       const actor = (await this.db.query<Actor & Record<string, unknown>>(`SELECT p.id,p.name,p.verified FROM people p
         JOIN managed_accounts a ON a.id=p.id JOIN web_sessions s ON s.account_id=a.id
         WHERE p.id=$1 AND s.id=$2 AND s.expires>clock_timestamp() AND a.state='active'`, [row.account_id, id])).rows[0];
-      return actor ?? null;
+      return actor ? { ...actor, assurance: claims.assurance } : null;
     } catch (error) {
       if (!(error instanceof DomainError) || error.status !== 401) throw error;
       return null;
@@ -182,5 +195,65 @@ export class ManagedIdentity {
       try { await this.upstream('/logout?scope=local', 'POST', undefined, this.tokens(row, id).access_token); }
       catch { /* The browser session has already been revoked. */ }
     }
+  }
+
+  async factors(cookie?: string) {
+    const { access, account } = await this.mfaSession(cookie);
+    const registered = user.parse(await this.upstream('/user', 'GET', undefined, access));
+    return { verified: (registered.factors || []).some(item => item.factor_type === 'totp' && item.status === 'verified'),
+      assurance: account.assurance };
+  }
+
+  async enroll(cookie?: string) {
+    const { access } = await this.mfaSession(cookie);
+    const registered = user.parse(await this.upstream('/user', 'GET', undefined, access));
+    const factors = (registered.factors || []).filter(item => item.factor_type === 'totp');
+    if (factors.some(item => item.status === 'verified')) {
+      throw new DomainError(409, 'FACTOR_EXISTS', 'Use an authenticator you already set up.');
+    }
+    for (const factor of factors.filter(item => item.status === 'unverified').slice(0, 5))
+      await this.upstream('/factors/' + factor.id, 'DELETE', undefined, access);
+    const created = z.object({ totp: z.object({ secret: z.string().regex(/^[A-Z2-7=]{8,128}$/i) }) })
+      .parse(await this.upstream('/factors', 'POST', { factor_type: 'totp', friendly_name: 'Safar Sathi' }, access));
+    return { secret: created.totp.secret };
+  }
+
+  async verifyFactor(cookie: string | undefined, code: string) {
+    const current = await this.mfaSession(cookie);
+    const id = digest(cookie!);
+    const registered = user.parse(await this.upstream('/user', 'GET', undefined, current.access));
+    const factors = (registered.factors || []).filter(item => item.factor_type === 'totp');
+    const factor = factors.find(item => item.status === 'verified') || factors.find(item => item.status === 'unverified');
+    if (!factor) throw new DomainError(409, 'FACTOR_REQUIRED', 'Set up an authenticator first.');
+    const challenge = z.object({ id: z.uuid() }).parse(await this.upstream('/factors/' + factor.id + '/challenge', 'POST', {}, current.access));
+    let tokens;
+    try {
+      tokens = tokenPair.parse(await this.upstream('/factors/' + factor.id + '/verify', 'POST',
+        { challenge_id: challenge.id, code }, current.access));
+    } catch (error) {
+      if (error instanceof DomainError && error.status === 401)
+        throw new DomainError(400, 'INVALID_MFA_CODE', 'Check the code in your authenticator and try again.');
+      throw error;
+    }
+    const claims = await this.proof(tokens.access_token);
+    const previous = await this.proof(current.access);
+    if (claims.assurance !== 'aal2' || claims.subject !== current.account.id || claims.session !== previous.session) throw authFailure();
+    const session = randomId();
+    const next = digest(session);
+    const replaced = (await this.db.query<{ max_age: number }>(`UPDATE web_sessions SET id=$2,tokens=$3,access_expires=$4
+      WHERE id=$1 AND tokens=$5 AND expires>clock_timestamp()
+      RETURNING GREATEST(0, floor(extract(epoch FROM expires-clock_timestamp())*1000))::int AS max_age`,
+    [id, next, this.seal(JSON.stringify(tokens), 'session:' + next), new Date(claims.expires * 1000), current.encrypted])).rows[0];
+    if (!replaced) throw authFailure();
+    return { session, maxAge: replaced.max_age };
+  }
+
+  private async mfaSession(cookie?: string) {
+    const account = await this.actor(cookie);
+    if (!account || !cookie) throw authFailure();
+    const id = digest(cookie);
+    const row = (await this.db.query<Session>('SELECT * FROM web_sessions WHERE id=$1 AND expires>clock_timestamp()', [id])).rows[0];
+    if (!row || row.account_id !== account.id) throw authFailure();
+    return { account, access: this.tokens(row, id).access_token, encrypted: row.tokens };
   }
 }

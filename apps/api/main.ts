@@ -11,6 +11,8 @@ import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
 import { ManagedIdentity } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
+import { SafetyOperations } from './safety.ts';
+import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { punePoint, roadPreview } from '../../packages/contracts/road.ts';
 import { matchRoadJourney } from '../../packages/matching/road.ts';
 import { driver, passenger, places } from '../../packages/test-fixtures/index.ts';
@@ -20,6 +22,7 @@ const db = await openDatabase(config.databaseUrl, config.dataDir);
 await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
 const roads = config.geoKey ? new Geoapify(db, config.geoKey) : null;
+const safety = new SafetyOperations(db);
 async function localKey() {
   await mkdir(config.dataDir, { recursive: true });
   const keyPath = resolve(config.dataDir, 'local.key');
@@ -93,12 +96,14 @@ class Api {
     return handle(res, async () => {
       const account = await currentActor(req);
       return { mode: config.mode, mapStyle: config.mapStyle, places: identity ? [] : places, bookingsOpen: !identity,
-        roadPreview: Boolean(config.geoKey), actor: account, communities: await market.communities(account?.id) };
+        roadPreview: Boolean(config.geoKey), actor: account, support: await safety.settings(account),
+        csrfToken: identity?.csrf(cookieValue(req, webCookie)),
+        communities: await market.communities(account?.id) };
     });
   }
   @Get('auth/google/start') async start(@Req() req: Request, @Res() res: Response) {
     res.set('Cache-Control', 'no-store');
-    if (!identity) return res.redirect(303, '/auth');
+    if (!identity || req.get('Sec-Fetch-Site') === 'cross-site') return res.redirect(303, '/auth');
     try {
       const started = await identity.start(req.query.next);
       res.cookie(oauthCookie, started.cookie, { ...secureCookies, maxAge: 600000 });
@@ -138,7 +143,53 @@ class Api {
       return { ok: true };
     });
   }
+  @Get('auth/mfa') factors(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      if (!identity) throw new DomainError(404, 'NOT_FOUND', 'This action is unavailable.');
+      return identity.factors(cookieValue(req, webCookie));
+    });
+  }
+  @Post('auth/mfa/enroll') enroll(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      if (!identity) throw new DomainError(404, 'NOT_FOUND', 'This action is unavailable.');
+      return identity.enroll(cookieValue(req, webCookie));
+    });
+  }
+  @Post('auth/mfa/verify') verifyFactor(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      if (!identity) throw new DomainError(404, 'NOT_FOUND', 'This action is unavailable.');
+      const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).strict().parse(req.body);
+      const result = await identity.verifyFactor(cookieValue(req, webCookie), code);
+      res.cookie(webCookie, result.session, { ...secureCookies, maxAge: result.maxAge });
+      return { ok: true, csrfToken: identity.csrf(result.session) };
+    });
+  }
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
+  @Get('me/notifications') inbox(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => notifications(db, (await actor(req)).id));
+  }
+  @Post('notifications/:id/read') read(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      if (!await markNotificationRead(db, (await actor(req)).id, z.uuid().parse(req.params.id)))
+        throw new DomainError(404, 'NOT_FOUND', 'This update is unavailable.');
+      return { ok: true };
+    });
+  }
+  @Get('safety/reports/me') reports(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => safety.mine(await actor(req)));
+  }
+  @Post('safety/reports') report(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => safety.submit(await actor(req), z.uuid().parse(req.get('Idempotency-Key')), req.body));
+  }
+  @Get('admin/safety/reports') queue(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => safety.queue(await actor(req)));
+  }
+  @Post('admin/safety/reports/:id/close') closeReport(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => safety.close(await actor(req), z.uuid().parse(req.params.id), req.body));
+  }
+  @Post('admin/safety/availability') supportAvailability(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => safety.setAvailability(await actor(req), req.body));
+  }
   @Get('rides/:id') ride(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.viewRide((await actor(req)).id, z.uuid().parse(req.params.id)));
   }
@@ -231,6 +282,10 @@ server.use((req, res, next) => {
       res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the SafarSathi app.' });
       return;
     }
+    if (identity && !identity.acceptsCsrf(cookieValue(req, webCookie), req.get('X-CSRF-Token'))) {
+      res.status(403).json({ code: 'CSRF_REJECTED', message: 'Refresh this page or sign in again to continue.' });
+      return;
+    }
     if (!req.is('application/json')) {
       res.status(415).json({ code: 'UNSUPPORTED_CONTENT_TYPE', message: 'Send this request as JSON.' });
       return;
@@ -252,7 +307,19 @@ server.use(async (req, res, next) => {
 await app.init();
 await app.listen(config.port, config.host);
 console.log(`SafarSathi ${config.mode} API listening on ${config.host}:${config.port}`);
+let dispatch: Promise<void> | undefined;
+function flushOutbox() {
+  if (dispatch) return;
+  dispatch = dispatchNotifications(db).then(() => {}, error => {
+    console.error(JSON.stringify({ error: (error as Error).name, operation: 'dispatch_notifications' }));
+  }).finally(() => { dispatch = undefined; });
+}
+const dispatcher = setInterval(flushOutbox, 5000);
+dispatcher.unref();
+flushOutbox();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, async () => {
+  clearInterval(dispatcher);
   await app.close();
+  await dispatch;
   await db.close();
 });

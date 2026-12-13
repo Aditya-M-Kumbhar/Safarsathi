@@ -1,9 +1,9 @@
 {
   "version": "2.0",
-  "checkpoint": "local-marketplace",
+  "checkpoint": "managed-identity-safety-operations",
   "date": "2026-12-13",
   "release": "blocked",
-  "migration": "001_market",
+  "migration": "004_operations",
   "verifiedLocal": [
     "COM-001",
     "COM-002",
@@ -13,12 +13,13 @@
     "MATCH-009",
     "MATCH-010",
     "BOOK-001",
-    "BOOK-002"
+    "BOOK-002",
+    "WORKER-001"
   ],
   "next": [
-    "Managed identity and launch policy",
-    "Real spatial provider and matching validity",
-    "Vehicle verification and indexed reservations"
+    "Configure isolated managed staging and verify provider consent and field routes",
+    "Implement vehicle verification and managed marketplace launch policy",
+    "Extend ride scheduling and tracking"
   ],
   "pendingExternal": [
     "Supabase and Geoapify staging credentials",

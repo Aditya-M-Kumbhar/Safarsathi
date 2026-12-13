@@ -16,4 +16,10 @@ The comparator uses currently approved rows in `meeting_points`. An operator mus
 
 Identity verification uses signed access tokens and local account status. Local sign-out revokes the server session and attempts upstream revocation. Upstream-only revocation can take effect by the next token refresh. Staging sign-in, real provider and road evidence are required before a pilot. Real rides and payments are disabled pending remaining prerequisites.
 
+## Safety operations
+
+Only grant `operations_admin` and `safety_reviewer` through an approved database administrator to identified managed account IDs. Staff must set up a TOTP authenticator through **Profile** and verify a code in each session before they enter **Safety operations**. Limit the runtime database user's audit access to inserts. Keep intake closed until trained staff and an escalation owner are available. Rehearse intake, least-privilege queue access and closure using synthetic reports before collecting personal information.
+
+The app runs a bounded notification consumer while the web service is awake. To investigate a failed delivery, inspect failed outbox records by event ID and type, repair the event handling issue and requeue the affected record with an audited operations change. A sleeping service does not dispatch background events. [Supabase TOTP MFA](https://supabase.com/docs/guides/auth/auth-mfa/totp) · [India emergency response information](https://www.mha.gov.in/emergency-response-support-system-erss)
+
 [Supabase Google sign-in](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) · [Supabase PKCE flow](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [Geoapify Routing API](https://apidocs.geoapify.com/docs/routing/) · [Render Docker deployment](https://render.com/docs/docker)

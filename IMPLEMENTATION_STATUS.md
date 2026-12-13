@@ -9,13 +9,14 @@ Checkpoint dated 13 December 2026. The local marketplace and managed sign-in and
 - Directed fixed-stop journey preview, private and public publication, segment search, passenger requests, driver consent, participant booking details, cancellation, capacity release and idempotent command handling.
 - PostgreSQL migration 001, embedded local development database, optional networked PostgreSQL driver, container and Compose definitions, CI and a versioned requirements ledger.
 - PostgreSQL migrations 002–003 add deployment isolation, encrypted managed sessions, PKCE attempts, route quotas, and approvals for vetted meeting points. Google OAuth and Geoapify are exercised in automated tests against synthetic upstream responses. Road comparison includes directed walking, timed stops, bounded detour and arrival checks.
+- Migration 004 adds a retrying notification worker, private inbox updates, safety reporting, and an audited staff queue. Supabase TOTP verification rotates the local session before an assigned staff member can review reports or manage intake. Intake is closed by default and does not provide emergency dispatch.
 - The site uses the supplied Safar Sathi brand artwork and a simplified mobile and desktop layout.
 
 ## Decisions and limits
 
-The local implementation uses fixed synthetic stops and a global transaction lock for all marketplace mutations. Map rendering and routing are separate. Real location input, vehicles and evidence verification, route edits, recurrence, flexible matching with legal pedestrian paths, and notification delivery are pending. The outbox records committed events. A dispatcher remains to be implemented.
+The fixture booking implementation uses fixed synthetic stops and a global transaction lock. The managed journey planner accepts addresses and routes through approved meeting points. Provider road coverage and legal pedestrian access still need field verification. Vehicle evidence, route edits, recurrence, live location, and external push delivery remain open.
 
-A public ride release remains blocked. Managed startup validates HTTPS, PostgreSQL TLS, provider settings and the environment’s database identity. Real Google consent and field route validation, native tracking, admin and safety workflows, pricing approval and payments, and staging and compliance work remain outstanding.
+A public ride release remains blocked. Managed startup validates HTTPS, PostgreSQL TLS, provider settings and the environment’s database identity. Real Google consent and MFA on staging, field route validation, native tracking, safety staffing, broader admin workflows, pricing approval and payments, and compliance work remain outstanding.
 
 ## Evidence and resume instructions
 

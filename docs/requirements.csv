@@ -21,13 +21,13 @@ TRACK-001,Real Android GPS and authorized reconnect,,,,pending,,Native client an
 TRACK-002,Stale GPS indicated and collection ends at trip end,,,,pending,,Tracking absent,,2.0
 ETA-001,Pickup drop and walk ETA calibrated in field,packages/matching/index.ts,,,partial,,Synthetic pickup and drop timing only,,2.0
 SAFE-001,Restricted documents and authorized revocable sharing,,,,pending,,Real security and safety workflows absent,,2.0
-SAFE-002,Authorized incident queue and real support coverage,,,,pending,,Incident queue absent,,2.0
+SAFE-002,Authorized incident queue and real support coverage,apps/api/safety.ts,apps/api/operations.test.ts,pnpm test:integration,partial,Staff authorization and report lifecycle verified locally,Real support staffing and rehearsal pending,,2.0
 UX-001,Responsive and keyboard E2E and observed usability,apps/web/src,tests/market.spec.ts,pnpm test:e2e,partial,,Real user testing pending,,2.0
 OPS-001,Fresh local startup and fail-closed production config,apps/api/config.ts,,,partial,,Docker verification pending,,2.0
 OPS-002,Backup restore and private object manifest,,,,pending,,Private storage and owner backup drill absent,,2.0
 OPS-003,Quota race and provider outage recovery,,,,pending,,Provider gateway and quota absent,,2.0
 OPS-004,Security review and rollback and release approval,,,,pending,,Independent reviews and approvals pending,,2.0
-WORKER-001,Durable dispatcher retries and dead-letter handling,apps/api/sql/001_market.sql,,,partial,,Outbox storage only,,2.0
+WORKER-001,Durable dispatcher retries and dead-letter handling,apps/worker/notifications.ts,apps/api/operations.test.ts,pnpm test:integration,verified,Durable in-app consumer replay and retry exhaustion verified locally,,,2.0
 MOBILE-001,Expo client native build and signing,,,,pending,,Native app not implemented,,2.0
 REC-001,Recurring rides and timezone exceptions,,,,pending,,Recurrence not implemented,,2.0
 MESSAGING-001,Scoped chat and durable delivery,,,,pending,,Request inbox only,,2.0
