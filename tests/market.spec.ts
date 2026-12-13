@@ -44,7 +44,9 @@ test('an approved driver previews and publishes a community-only journey', async
 test('mobile layout fits a 320px viewport and the finder works by keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Good journeys. Better together.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Carpool in Pune' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Safar Sathi', exact: true })).toBeVisible();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/safar-sathi.png');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();

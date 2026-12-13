@@ -1,22 +1,59 @@
 import { pathToFileURL } from 'node:url';
 
-export function configuration() {
-  const mode = process.env.APP_ENV || 'development';
-  const port = Number(process.env.PORT || 4310);
+const defaultMap = 'https://tiles.openfreemap.org/styles/liberty';
+
+function httpsUrl(value: string, label: string) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash)
+    throw new Error(label + ' must be an HTTPS URL.');
+  return url;
+}
+
+export function configuration(env: NodeJS.ProcessEnv = process.env) {
+  const mode = env.APP_ENV || 'development';
+  if (mode !== 'development' && mode !== 'pilot' && mode !== 'production') throw new Error('Unknown APP_ENV.');
+  const fixture = mode === 'development';
+  const port = Number(env.PORT || 4310);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.');
-  if (mode !== 'development' || process.env.NODE_ENV === 'production') {
-    throw new Error('Real trips are disabled. Managed identity, provider validation and release-policy enforcement are required.');
+  if (fixture && env.NODE_ENV === 'production') throw new Error('Fixture identity is disabled in production.');
+  if (env.PAYMENTS_ENABLED && env.PAYMENTS_ENABLED !== 'false') throw new Error('Payments are unavailable.');
+  const origin = new URL(env.PUBLIC_APP_URL || `http://localhost:${port}`);
+  if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
+  if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
+    throw new Error('Fixture profiles require a loopback origin.');
+
+  const base = { mode, port, origin: origin.origin, host: env.HOST || '127.0.0.1',
+    databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
+    mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
+    geoKey: env.GEOAPIFY_API_KEY || undefined };
+  if (fixture) return { ...base, identity: null };
+
+  function required(key: string) {
+    const value = env[key];
+    if (!value) throw new Error(key + ' is required in a managed profile.');
+    return value;
   }
-  const origin = new URL(process.env.PUBLIC_APP_URL || `http://localhost:${port}`);
-  if (!['http:', 'https:'].includes(origin.protocol) || !['localhost', '127.0.0.1'].includes(origin.hostname)
-      || origin.href !== origin.origin + '/') throw new Error('The fixture app requires a loopback origin.');
-  return { port, origin: origin.origin, host: process.env.HOST || '127.0.0.1',
-    databaseUrl: process.env.DATABASE_URL,
-    dataDir: process.env.LOCAL_DATA_DIR || '.safar-data',
-    mapStyle: 'https://tiles.openfreemap.org/styles/liberty' };
+  httpsUrl(origin.href, 'PUBLIC_APP_URL');
+  const database = new URL(required('DATABASE_URL'));
+  if (!['postgres:', 'postgresql:'].includes(database.protocol) ||
+      database.searchParams.get('sslmode') !== 'verify-full' ||
+      database.searchParams.get('uselibpqcompat') === 'true') {
+    throw new Error('Managed database connections require verified TLS (sslmode=verify-full).');
+  }
+  const supabase = httpsUrl(required('SUPABASE_URL'), 'SUPABASE_URL');
+  if (supabase.href !== supabase.origin + '/') throw new Error('SUPABASE_URL must contain only the project origin.');
+  const publishableKey = required('SUPABASE_PUBLISHABLE_KEY');
+  if (!publishableKey.startsWith('sb_publishable_')) throw new Error('Use a Supabase publishable key.');
+  const keys = ['SESSION_ENCRYPTION_KEY','INVITE_HMAC_KEY','CSRF_SECRET'].map(required);
+  if (new Set(keys).size !== keys.length || keys.some(key => !/^[\da-f]{64}$/i.test(key))) {
+    throw new Error('Configure three distinct 32-byte hexadecimal secrets.');
+  }
+  return { ...base, geoKey: required('GEOAPIFY_API_KEY'), identity: {
+    url: supabase.origin, publishableKey, encryptionKey: keys[0], inviteKey: keys[1], csrfKey: keys[2],
+  } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  configuration();
-  console.log('Local fixture configuration valid.');
+  const settings = configuration();
+  console.log(`Configuration valid for ${settings.mode}.`);
 }

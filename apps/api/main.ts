@@ -7,36 +7,64 @@ import { NestFactory } from '@nestjs/core';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { configuration } from './config.ts';
-import { openDatabase, migrate } from './db.ts';
+import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
+import { ManagedIdentity } from './oauth.ts';
+import { Geoapify } from './geoapify.ts';
+import { punePoint, roadPreview } from '../../packages/contracts/road.ts';
+import { matchRoadJourney } from '../../packages/matching/road.ts';
 import { driver, passenger, places } from '../../packages/test-fixtures/index.ts';
 
 const config = configuration();
 const db = await openDatabase(config.databaseUrl, config.dataDir);
-await migrate(db);
-await mkdir(config.dataDir, { recursive: true });
-const keyPath = resolve(config.dataDir, 'local.key');
-try { await writeFile(keyPath, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 }); }
-catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-const key = await readFile(keyPath, 'utf8');
-const market = new Market(db, key);
-await market.seed();
+await initializeDatabase(db, config.mode);
+const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
+const roads = config.geoKey ? new Geoapify(db, config.geoKey) : null;
+async function localKey() {
+  await mkdir(config.dataDir, { recursive: true });
+  const keyPath = resolve(config.dataDir, 'local.key');
+  try { await writeFile(keyPath, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  return readFile(keyPath, 'utf8');
+}
+const key = config.identity ? config.identity.csrfKey : await localKey();
+const market = new Market(db, config.identity?.inviteKey || key);
+if (!identity) await market.seed();
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }
+function cookieValue(req: Request, name: string) {
+  const prefix = name + '=';
+  return req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length);
+}
 function session(req: Request) {
-  const cookie = req.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith('safar_local='))?.slice(12);
+  const cookie = cookieValue(req, 'safar_local');
   const parsed = cookie?.match(/^([\da-f-]{36})\.(\d+)\.([\da-f]{64})$/);
   if (!parsed) return undefined;
   const [, id, expiry, signature] = parsed;
   if (Number(expiry) <= Date.now() || !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(sign(id + '.' + expiry), 'hex'))) return undefined;
   return id;
 }
-async function actor(req: Request) {
+const webCookie = '__Host-safar_session';
+const oauthCookie = '__Host-safar_login';
+async function currentActor(req: Request) {
+  if (identity) return identity.actor(cookieValue(req, webCookie));
   const id = session(req);
-  if (!id) throw new DomainError(401, 'SIGN_IN_REQUIRED', 'Choose a local fixture profile to continue.');
-  return market.actor(id);
+  return id ? market.actor(id) : null;
+}
+async function actor(req: Request) {
+  const account = await currentActor(req);
+  if (!account) throw new DomainError(401, 'SIGN_IN_REQUIRED', 'Sign in to continue.');
+  return account;
 }
 const cookies = { httpOnly: true, sameSite: 'strict' as const, secure: config.origin.startsWith('https:'), path: '/' };
+const secureCookies = { ...cookies, secure: true, sameSite: 'lax' as const };
+function requireFixtureTrips() {
+  if (identity) throw new DomainError(409, 'RIDES_NOT_OPEN', 'Ride bookings are not open in this environment.');
+}
+function roadProvider() {
+  if (!roads) throw new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is unavailable in this environment.');
+  return roads;
+}
 async function handle(res: Response, run: () => Promise<unknown> | unknown) {
   const correlationId = randomUUID();
   res.set('Cache-Control', 'no-store').set('X-Request-Id', correlationId);
@@ -57,16 +85,42 @@ async function handle(res: Response, run: () => Promise<unknown> | unknown) {
 
 @Controller('api/v1')
 class Api {
-  @Get('health') health(@Res() res: Response) { return handle(res, () => ({ ready: true, mode: 'development' })); }
+  @Get('health') health(@Res() res: Response) { return handle(res, () => ({ ready: true, mode: config.mode })); }
   @Get('ready') ready(@Res() res: Response) {
     return handle(res, async () => { await db.query('SELECT 1'); return { ready: true }; });
   }
   @Get('bootstrap') bootstrap(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => ({ mode: 'development', mapStyle: config.mapStyle, places,
-      actor: session(req) ? await market.actor(session(req)!) : null, communities: await market.communities(session(req)) }));
+    return handle(res, async () => {
+      const account = await currentActor(req);
+      return { mode: config.mode, mapStyle: config.mapStyle, places: identity ? [] : places, bookingsOpen: !identity,
+        roadPreview: Boolean(config.geoKey), actor: account, communities: await market.communities(account?.id) };
+    });
+  }
+  @Get('auth/google/start') async start(@Req() req: Request, @Res() res: Response) {
+    res.set('Cache-Control', 'no-store');
+    if (!identity) return res.redirect(303, '/auth');
+    try {
+      const started = await identity.start(req.query.next);
+      res.cookie(oauthCookie, started.cookie, { ...secureCookies, maxAge: 600000 });
+      return res.redirect(303, started.url);
+    } catch { return res.redirect(303, '/auth?error=unavailable'); }
+  }
+  @Get('auth/callback') async callback(@Req() req: Request, @Res() res: Response) {
+    res.set('Cache-Control', 'no-store');
+    if (!identity) return res.redirect(303, '/auth');
+    res.clearCookie(oauthCookie, secureCookies);
+    try {
+      const result = await identity.finish(req.query.attempt, req.query.code, cookieValue(req, oauthCookie));
+      await identity.logout(cookieValue(req, webCookie));
+      res.cookie(webCookie, result.session, { ...secureCookies, maxAge: 8 * 3600000 });
+      return res.redirect(303, result.destination);
+    } catch (error) {
+      return res.redirect(303, '/auth?error=' + (error instanceof DomainError && error.status === 503 ? 'unavailable' : 'retry'));
+    }
   }
   @Post('auth/local') login(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
+      if (identity) throw new DomainError(404, 'NOT_FOUND', 'This action is unavailable.');
       const { profile } = z.object({ profile: z.enum(['passenger', 'driver']) }).strict().parse(req.body);
       const user = await market.actor(profile === 'driver' ? driver : passenger);
       const maxAge = 8 * 3600000;
@@ -75,8 +129,14 @@ class Api {
       return user;
     });
   }
-  @Post('auth/logout') logout(@Res() res: Response) {
-    return handle(res, () => { res.clearCookie('safar_local', cookies); return { ok: true }; });
+  @Post('auth/logout') logout(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      if (identity) {
+        await identity.logout(cookieValue(req, webCookie));
+        res.clearCookie(webCookie, secureCookies);
+      } else res.clearCookie('safar_local', cookies);
+      return { ok: true };
+    });
   }
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
   @Get('rides/:id') ride(@Req() req: Request, @Res() res: Response) {
@@ -92,17 +152,64 @@ class Api {
     return handle(res, async () => market.booking((await actor(req)).id, z.uuid().parse(req.params.id)));
   }
   @Post('search') search(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => market.search((await actor(req)).id, req.body));
+    return handle(res, async () => { requireFixtureTrips(); return market.search((await actor(req)).id, req.body); });
   }
   @Post('routes/preview') preview(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => { await actor(req); return market.preview(req.body); });
+    return handle(res, async () => { requireFixtureTrips(); await actor(req); return market.preview(req.body); });
+  }
+  @Post('road/places') roadPlaces(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      const account = await actor(req);
+      const { text } = z.object({ text: z.string().trim().min(3).max(120) }).strict().parse(req.body);
+      return roadProvider().autocomplete(account.id, text);
+    });
+  }
+  @Post('road/preview') roadRoute(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      const account = await actor(req);
+      const { origin, destination } = roadPreview.parse(req.body);
+      const result = await roadProvider().router(account.id).route([origin, destination], 'drive');
+      if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
+      return result;
+    });
+  }
+  @Post('road/compare') compare(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      const account = await actor(req);
+      const pair = z.object({ origin: punePoint, destination: punePoint });
+      const { driver, passenger } = z.object({
+        driver: pair.extend({ departure: z.iso.datetime({ offset: true }) }).strict(),
+        passenger: pair.extend({ ready: z.iso.datetime({ offset: true }) }).strict(),
+      }).strict().parse(req.body);
+      const departure = Math.ceil(Date.parse(driver.departure) / 1000);
+      const ready = Math.ceil(Date.parse(passenger.ready) / 1000);
+      if (Math.abs(departure - ready) > 6 * 3600 ||
+          departure < Date.now() / 1000 - 120 || departure > Date.now() / 1000 + 30 * 86400)
+        throw new DomainError(400, 'INVALID_TIMES', 'Choose nearby departure times within the next 30 days.');
+      const anchors = (await db.query<{ id: string; label: string; lon: number; lat: number }>(`SELECT id,label,lon,lat
+        FROM meeting_points WHERE vetted_at<=clock_timestamp() AND approved_until>clock_timestamp()
+        AND ((lon BETWEEN $1-0.005 AND $1+0.005 AND lat BETWEEN $2-0.005 AND $2+0.005) OR
+             (lon BETWEEN $3-0.005 AND $3+0.005 AND lat BETWEEN $4-0.005 AND $4+0.005)) ORDER BY id LIMIT 61`,
+      [...passenger.origin, ...passenger.destination])).rows;
+      if (!anchors.length) return { matches: [], partial: false, reason: 'NO_VETTED_MEETING_POINTS' };
+      const routing = roadProvider().router(account.id);
+      const baseline = await routing.route([driver.origin, driver.destination], 'drive');
+      if (!baseline) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A driver route could not be found between those locations.');
+      const result = await matchRoadJourney({ ...driver, departure, baseline, extraMetres: 600, extraSeconds: 300, maxWaitSeconds: 120 },
+        { ...passenger, ready, latestPickup: ready + 3600, latestArrival: ready + 3 * 3600, pickupWalkMax: 400, dropWalkMax: 400 },
+        anchors.slice(0, 60).map(anchor => ({ id: anchor.id, label: anchor.label, point: [anchor.lon, anchor.lat] })), routing);
+      return { ...result, partial: result.partial || anchors.length > 60 };
+    });
   }
   @Post('invites/preview') invite(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { await actor(req); return market.previewInvite(req.body); });
   }
   @Post('commands/:domain/:action') command(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
-      req.params.domain + '/' + req.params.action, req.body));
+    return handle(res, async () => {
+      if (req.params.domain !== 'community' && req.params.domain !== 'invite') requireFixtureTrips();
+      return market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
+        req.params.domain + '/' + req.params.action, req.body);
+    });
   }
 }
 
@@ -114,12 +221,13 @@ const server = app.getHttpAdapter().getInstance() as express.Express;
 server.disable('x-powered-by');
 server.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff').set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY');
+  if (identity) res.set('Strict-Transport-Security', 'max-age=31536000');
   if (req.method === 'POST' && req.path.startsWith('/api/')) {
     const origin = req.get('Origin');
     const forwarded = req.get('Host');
     const localDirect = ['localhost:' + config.port, '127.0.0.1:' + config.port].includes(forwarded || '');
     const directOrigin = 'http://' + forwarded;
-    if (!origin || (origin !== config.origin && !(localDirect && origin === directOrigin))) {
+    if (!origin || (origin !== config.origin && !(!identity && localDirect && origin === directOrigin))) {
       res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the SafarSathi app.' });
       return;
     }
@@ -143,7 +251,7 @@ server.use(async (req, res, next) => {
 });
 await app.init();
 await app.listen(config.port, config.host);
-console.log(`SafarSathi local API listening on ${config.host}:${config.port}`);
+console.log(`SafarSathi ${config.mode} API listening on ${config.host}:${config.port}`);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, async () => {
   await app.close();
   await db.close();

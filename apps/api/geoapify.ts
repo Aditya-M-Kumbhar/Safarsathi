@@ -1,0 +1,95 @@
+import { z } from 'zod';
+import { punePoint, wgs84, type Point, type RoadPlace, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
+import { metresBetween } from '../../packages/geo/geometry.ts';
+import type { Database } from './db.ts';
+import { DomainError } from './market.ts';
+
+const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number() });
+const placesSchema = z.object({ features: z.array(z.object({ properties })).max(12) });
+const line = z.array(wgs84).min(2).max(25000);
+const totals = { distance: z.number().min(0).max(250000), time: z.number().min(0).max(43200) };
+const routeSchema = z.object({ features: z.array(z.object({
+  geometry: z.object({ type: z.literal('MultiLineString'), coordinates: z.array(line).max(3) }),
+  properties: z.object({ ...totals, mode: z.enum(['drive','walk']), distance_units: z.literal('meters'),
+    legs: z.array(z.object(totals)).max(3),
+    waypoints: z.array(z.object({ location: wgs84, original_index: z.number().int().min(0) })).max(4) }),
+})).max(4) });
+const quota = () => new DomainError(429, 'ROUTING_LIMIT', 'Route planning is busy. Try again shortly.');
+const upstreamUnavailable = () => new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is temporarily unavailable.');
+
+export class Geoapify {
+  private running = 0;
+  private pauseUntil = 0;
+  constructor(private readonly db: Database, private readonly key: string, private readonly transport = fetch) {}
+
+  private async reserve(actorId: string, cost: number) {
+    await this.db.transaction(async tx => {
+      for (const [category, bucket, limit] of [
+        ['day', "date_trunc('day', clock_timestamp(), 'UTC')", 2400],
+        ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 22]
+      ] as const) {
+        const result = await tx.query(`INSERT INTO route_credits(window_scope,window_start,used)
+          VALUES ($1,${bucket},$2) ON CONFLICT (window_scope,window_start) DO UPDATE
+          SET used=route_credits.used+EXCLUDED.used WHERE route_credits.used+EXCLUDED.used<=$3 RETURNING used`, [category, cost, limit]);
+        if (!result.rows.length) throw quota();
+      }
+    });
+  }
+
+  private async request(actorId: string, endpoint: string, params: Record<string, string>, cost: number) {
+    if (Date.now() < this.pauseUntil) throw upstreamUnavailable();
+    if (this.running >= 3) throw quota();
+    this.running++;
+    try {
+      await this.reserve(actorId, cost);
+      const url = new URL(endpoint, 'https://api.geoapify.com');
+      url.search = new URLSearchParams({ ...params, apiKey: this.key }).toString();
+      let reply: Response;
+      try { reply = await this.transport(url, { signal: AbortSignal.timeout(3500), redirect: 'error' }); }
+      catch { this.pauseUntil = Date.now() + 5000; throw upstreamUnavailable(); }
+      if (reply.status === 400 || reply.status === 404 || reply.status === 422) {
+        if (endpoint === '/v1/routing') return null;
+      }
+      if (!reply.ok) {
+        this.pauseUntil = Date.now() + (reply.status === 429 ? 30000 : 5000);
+        throw upstreamUnavailable();
+      }
+      try { return await reply.json() as unknown; } catch { throw upstreamUnavailable(); }
+    } finally { this.running--; }
+  }
+
+  async autocomplete(actorId: string, text: string): Promise<RoadPlace[]> {
+    const raw = await this.request(actorId, '/v1/geocode/autocomplete', { text, format: 'geojson', limit: '5',
+      filter: 'rect:73.63,18.35,74.08,18.77', bias: 'proximity:73.8567,18.5204', lang: 'en' }, 1);
+    const parsed = placesSchema.safeParse(raw);
+    if (!parsed.success) throw upstreamUnavailable();
+    return parsed.data.features.flatMap(({ properties: place }) => {
+      const point = punePoint.safeParse([place.lon, place.lat]);
+      return point.success ? [{ id: place.place_id, label: place.formatted, point: point.data }] : [];
+    }).slice(0, 5);
+  }
+
+  router(actorId: string): RoutingPort {
+    return { route: (points, mode) => this.route(actorId, points, mode) };
+  }
+
+  private async route(actorId: string, points: Point[], mode: 'drive' | 'walk'): Promise<RoadRoute | null> {
+    if (points.length < 2 || points.length > 4 || points.some(point => !punePoint.safeParse(point).success)) return null;
+    const raw = await this.request(actorId, '/v1/routing', {
+      waypoints: points.map(([lon, lat]) => `${lat},${lon}`).join('|'), mode, units: 'metric', format: 'geojson',
+    }, points.length);
+    if (raw === null) return null;
+    const parsed = routeSchema.safeParse(raw);
+    if (!parsed.success) throw upstreamUnavailable();
+    const feature = parsed.data.features[0];
+    if (!feature) return null;
+    const { properties: metrics, geometry } = feature;
+    if (metrics.mode !== mode || geometry.coordinates.length !== points.length - 1 || metrics.legs.length !== points.length - 1 ||
+        metrics.waypoints.length !== points.length || metrics.waypoints.some((waypoint, i) =>
+          waypoint.original_index !== i || metresBetween(waypoint.location, points[i]) > (mode === 'walk' ? 45 : 75))) return null;
+    if (geometry.coordinates.some((segment, i) => metresBetween(segment[0], metrics.waypoints[i].location) > 30 ||
+      metresBetween(segment.at(-1)!, metrics.waypoints[i+1].location) > 30)) return null;
+    return { metres: Math.ceil(metrics.distance), seconds: Math.ceil(metrics.time), lines: geometry.coordinates,
+      legs: metrics.legs.map(leg => ({ metres: Math.ceil(leg.distance), seconds: Math.ceil(leg.time) })) };
+  }
+}

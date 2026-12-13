@@ -47,8 +47,8 @@ export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean
     if (response) navigate('/inbox', { state: { requested: true } });
   }
   return <>
-    {home ? <div className="hero-heading"><span className="location-chip"><MapPin size={15}/><span>Pune, Maharashtra</span></span>
-      <h1>Good journeys.<br/><em>Better together.</em></h1><p>Find a seat or share a ride you’re already taking.</p></div>
+    {home ? <div className="hero-heading">
+      <h1>Carpool in Pune</h1><p>Find a seat or share a ride you’re already taking.</p></div>
       : <PageTitle title="Find a ride" description="Choose your pickup, destination, and when you’re ready to leave."/>}
     <div className="journey-grid">
       <div className="search-panel">

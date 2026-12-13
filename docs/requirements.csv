@@ -1,13 +1,13 @@
 requirement_id,normative_text,code_path,test_path,test_command,result,evidence_artifact,blocker,reviewer,version
-AUTH-001,Managed OAuth and callback and CSRF rejection,apps/api/main.ts,tests/market.spec.ts,pnpm test:e2e,partial,origin rejection only,Supabase production integration absent,,2.0
-AUTH-002,Expired revoked or forged token and suspended account denied,apps/api/main.ts,,,partial,,Managed identity and suspended accounts absent,,2.0
+AUTH-001,Managed OAuth and callback and CSRF rejection,apps/api/oauth.ts,apps/api/oauth.test.ts,pnpm test:integration,partial,PKCE browser binding and code exchange and replay test,Live Google consent on configured staging pending,,2.0
+AUTH-002,Expired revoked or forged token and suspended account denied,apps/api/oauth.ts,apps/api/oauth.test.ts,pnpm test:integration,partial,JWT verification and rejected audience and revoked session and suspension,Live provider revocation evidence pending,,2.0
 COM-001,Directory and private direct-ID isolation,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local private ride visibility case,,,2.0
 COM-002,General and approved memberships are separate scopes,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local private ride visibility case,,,2.0
 COM-003,One physical ride per set of publication scopes,apps/api/sql/001_market.sql,,,implemented,,Dedicated multi-scope search and concurrency evidence pending,,2.0
 INV-001,Valid invitation approves membership,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,verified,local final invite use case,,,2.0
 INV-002,Final use is atomic and revoked expired or suspended policies enforced,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,partial,local concurrent final use and revoke passed,Expiry test and suspended memberships pending,,2.0
-GEO-001,Verified real Pune geocoding routing and attribution,apps/web/src/map.tsx,,,partial,,Real routing and field verification pending,,2.0
-GEO-002,Directed routing and walk barriers and quota outage handling,packages/geo/index.ts,,,partial,,Pedestrian routing and quotas absent,,2.0
+GEO-001,Verified real Pune geocoding routing and attribution,apps/api/geoapify.ts,apps/api/geoapify.test.ts,pnpm test:integration,partial,Provider contract and coordinates and snap distance fixtures,Real Pune road validation pending,,2.0
+GEO-002,Directed routing and walk barriers and quota outage handling,packages/matching/road.ts,packages/matching/road.test.ts,pnpm test,partial,Walking and direction rejection fixtures,Provider outage drills and field barriers pending,,2.0
 MATCH-008,Repeated stop occurrences distinguish the valid order,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,ordered occurrences fixture,,,2.0
 MATCH-009,Reject a trip across the full middle segment,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,capacity sweep fixture,,,2.0
 MATCH-010,Reuse seats after drop-off,packages/matching/index.ts,packages/matching/matching.test.ts,pnpm test,verified,capacity sweep fixture,,,2.0

@@ -1,6 +1,6 @@
 # SafarSathi implementation status
 
-Checkpoint dated 13 December 2026. The local marketplace implements the foundation and selected Phase 2, 4 and 5 workflows in the master brief. Implementation proceeds from this checkpoint with the first unverified dependency listed below.
+Checkpoint dated 13 December 2026. The local marketplace and managed sign-in and route planning are implemented with provider-contract test evidence.
 
 ## Running code
 
@@ -8,12 +8,14 @@ Checkpoint dated 13 December 2026. The local marketplace implements the foundati
 - Fixture profiles and signed same-origin sessions, General and approved community scopes, community creation, owner approval and rejection, and expiring invitations with atomic usage and revocation.
 - Directed fixed-stop journey preview, private and public publication, segment search, passenger requests, driver consent, participant booking details, cancellation, capacity release and idempotent command handling.
 - PostgreSQL migration 001, embedded local development database, optional networked PostgreSQL driver, container and Compose definitions, CI and a versioned requirements ledger.
+- PostgreSQL migrations 002–003 add deployment isolation, encrypted managed sessions, PKCE attempts, route quotas, and approvals for vetted meeting points. Google OAuth and Geoapify are exercised in automated tests against synthetic upstream responses. Road comparison includes directed walking, timed stops, bounded detour and arrival checks.
+- The site uses the supplied Safar Sathi brand artwork and a simplified mobile and desktop layout.
 
 ## Decisions and limits
 
 The local implementation uses fixed synthetic stops and a global transaction lock for all marketplace mutations. Map rendering and routing are separate. Real location input, vehicles and evidence verification, route edits, recurrence, flexible matching with legal pedestrian paths, and notification delivery are pending. The outbox records committed events. A dispatcher remains to be implemented.
 
-A public release remains blocked. OAuth, real provider adapters, native tracking, admin and safety workflows, independently approved pricing and payment flows, staging and compliance work remain outstanding. Runtime startup rejects non-development profiles.
+A public ride release remains blocked. Managed startup validates HTTPS, PostgreSQL TLS, provider settings and the environment’s database identity. Real Google consent and field route validation, native tracking, admin and safety workflows, pricing approval and payments, and staging and compliance work remain outstanding.
 
 ## Evidence and resume instructions
 
@@ -25,8 +27,8 @@ The pure synthetic projection and seat sweep benchmark measured p95 of 0.38 ms, 
 
 GitHub Actions is configured to repeat integration tests with a PostGIS service. Docker and PostGIS container verification require a Docker-capable host. Usability with recruited participants, field road and device tests, operations rehearsal, credentials and legal review remain pending.
 
-1. Implement managed Supabase identity, session revocation, account restrictions and audited launch-policy administration.
-2. Add Geoapify and spatial persistence, safe meeting point constraints, quota enforcement, and a bounded exact matching oracle.
-3. Add vehicle verification and indexed resource reservations with PostgreSQL exclusion constraints. Complete the concurrency scenarios and only then build tracking and real-world pilot functionality.
+1. Provision isolated managed staging using [the managed runbook](docs/runbooks/managed-staging.md) and verify real Google OAuth and Pune provider responses.
+2. Add spatial persistence, operations review for meeting points and provider-aware marketplace availability.
+3. Add vehicle verification, audited launch-policy administration, and indexed resource reservations with PostgreSQL exclusion constraints.
 
 Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/runbooks/pilot.md) before enabling real services.

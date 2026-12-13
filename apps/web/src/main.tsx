@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, ArrowUpRight, CarFront, CircleHelp, Compass, FlaskConical, Home, Inbox, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { ArrowRight, CarFront, Compass, Home, Inbox, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import type { Actor } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Finder, OfferRide } from './finder.tsx';
 import { CommunityDetail, CommunityDirectory, NewCommunity } from './groups.tsx';
 import { Activity, BookingDetail, RideDetail } from './activity.tsx';
+import { RoadFinder } from './road.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import './styles.css';
 
@@ -17,19 +18,21 @@ const nav = [
   { path: '/communities', text: 'Communities', icon: UsersRound }, { path: '/inbox', text: 'Inbox', icon: Inbox },
   { path: '/profile', text: 'Profile', icon: UserRound },
 ];
+function BrandMark() { return <span className="brand-mark" aria-hidden="true"/>; }
 function Header({ actor }: { actor: Actor | null }) {
   return <header className="site-header"><div className="wrap header-inner">
-    <Link className="brand" to="/"><img src="/safar.svg" width="39" height="39" alt=""/><span>Safar<span>Sathi</span></span></Link>
+    <Link className="brand" to="/"><BrandMark/><span>Safar <span>Sathi</span></span></Link>
     <nav aria-label="Main navigation">{nav.map(({ path, text, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'}>
       <Icon size={19} aria-hidden="true"/><span>{text}</span></NavLink>)}</nav>
     <div className="header-actions"><Link to="/safety" className="safety-link" aria-label="Safety centre"><ShieldCheck size={18}/><span>Safety</span></Link>
       <Link className="session-link" to={actor ? '/profile' : '/auth'}>{actor ? <><span className="avatar">{actor.name[0]}</span><span>{actor.name.split(' ')[0]}</span></> : 'Sign in'}</Link></div>
   </div></header>;
 }
-function Auth() {
+function Auth({ managed }: { managed: boolean }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const next = new URLSearchParams(useLocation().search).get('next');
+  const query = new URLSearchParams(useLocation().search);
+  const next = query.get('next');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   async function login(profile: 'passenger' | 'driver') {
@@ -42,31 +45,50 @@ function Auth() {
     } catch (error) { setFailure((error as Error).message); }
     finally { setBusy(false); }
   }
-  return <section className="panel auth-panel"><img src="/safar.svg" width="52" height="52" alt=""/><h1>Welcome to SafarSathi</h1>
-    <p>Choose a fixture profile to try the local marketplace.</p><button className="primary wide" onClick={() => void login('passenger')} disabled={busy}><UserRound size={18}/> Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
-    <button className="secondary wide" onClick={() => void login('driver')} disabled={busy}><CarFront size={18}/> Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
-    <div className="notice"><FlaskConical size={17}/> Aarav can request seats. Mira can publish trips and accept requests.</div><Failure value={failure}/></section>;
+  return <section className="panel auth-panel"><BrandMark/><h1>{managed ? 'Sign in' : 'Welcome to SafarSathi'}</h1>
+    {managed ? <>
+      <p>Use your Google account to sign in to SafarSathi.</p>
+      <a className="primary wide" href={'/api/v1/auth/google/start?' + new URLSearchParams(next ? { next } : {})}>
+        Continue with Google <ArrowRight size={17}/>
+      </a>
+      <Link className="text-link" to="/privacy">Privacy</Link>
+      <Failure value={query.has('error') ? 'Sign-in did not finish. Try again when you’re ready.' : undefined}/>
+    </> : <>
+      <p>Choose a demo account to try SafarSathi locally.</p>
+      <button className="primary wide" onClick={() => void login('passenger')} disabled={busy}>Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
+      <button className="secondary wide" onClick={() => void login('driver')} disabled={busy}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
+      <Failure value={failure}/>
+    </>}
+  </section>;
 }
 function Profile({ data }: { data: Bootstrap }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [failure, setFailure] = useState('');
   if (!data.actor) return <Navigate to="/auth?next=%2Fprofile" replace/>;
-  return <><PageTitle title="Profile" description="Manage your local fixture session."/><section className="panel form-panel">
+  return <><PageTitle title="Profile" description="Manage your SafarSathi account."/><section className="panel form-panel">
     <span className="avatar large">{data.actor.name[0]}</span><h2>{data.actor.name}</h2>
-    <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Fixture driver approved' : 'Passenger fixture profile'}</p>
-    <Link className="secondary" to="/auth?next=%2Fprofile">Switch fixture profile</Link>
+    <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
+    {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
     <button className="secondary" onClick={async () => {
       try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
   </section></>;
 }
-function Safety() {
+function Safety({ local }: { local: boolean }) {
   return <><PageTitle title="Safety centre" description="Review your ride details before sharing a journey."/>
     <div className="community-grid"><section className="panel"><ShieldCheck size={23}/><h2>Check your booking</h2>
       <p>Compare your pickup details and your assigned driver with the booking.</p><Link className="text-link" to="/my-rides">Open my rides <ArrowRight size={16}/></Link></section>
-      <section className="panel"><CircleHelp size={23}/><h2>Local development</h2><p>This workspace uses fictional profiles and routes. Live trip tracking and emergency services are unavailable here.</p></section></div></>;
+      <section className="panel"><h2>Emergency assistance</h2><p>{local ? 'This local demo uses sample rides and does not contact emergency services.' :
+        'If you are in immediate danger, contact local emergency services directly.'}</p></section></div></>;
+}
+function Privacy() {
+  return <><PageTitle title="Privacy" description="How SafarSathi uses information in this environment."/>
+    <div className="panel list-stack"><h2>Account and route information</h2><p>Google sign-in is handled through Supabase.
+      SafarSathi keeps a session cookie and stores your account identifier and display name.</p>
+      <p>When you look up an address or preview a route, the places you enter are sent to Geoapify. Map tiles are served by the map provider.</p>
+      <p>You can end your session from your profile.</p></div></>;
 }
 function App() {
   const bootstrap = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('bootstrap') });
@@ -74,9 +96,10 @@ function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <main className="wrap main" id="main-content">
       {data ? <Routes>
-        <Route path="/" element={<Finder data={data} home key="home"/>}/>
-        <Route path="/find" element={<Finder data={data} key="find"/>}/>
-        <Route path="/offer/new" element={<OfferRide data={data}/>}/>
+        <Route path="/" element={data.mode === 'development' ? <Finder data={data} home key="home"/> : <RoadFinder data={data} home/>}/>
+        <Route path="/find" element={data.mode === 'development' ? <Finder data={data} key="find"/> : <RoadFinder data={data}/>}/>
+        <Route path="/journey" element={<RoadFinder data={data}/>}/>
+        <Route path="/offer/new" element={data.bookingsOpen ? <OfferRide data={data}/> : <RoadFinder data={data} offer/>}/>
         <Route path="/rides/:id" element={<RideDetail data={data}/>}/>
         <Route path="/bookings/:id" element={<BookingDetail data={data}/>}/>
         <Route path="/my-rides" element={<Activity data={data}/>}/>
@@ -86,12 +109,14 @@ function App() {
         <Route path="/communities/:id/admin" element={<CommunityDetail data={data} admin/>}/>
         <Route path="/community/create" element={<NewCommunity data={data}/>}/>
         <Route path="/profile" element={<Profile data={data}/>}/>
-        <Route path="/auth" element={<Auth/>}/>
-        <Route path="/safety" element={<Safety/>}/>
+        <Route path="/auth" element={<Auth managed={data.mode !== 'development'}/>}/>
+        <Route path="/safety" element={<Safety local={data.mode === 'development'}/>}/>
+        <Route path="/privacy" element={<Privacy/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
       </Routes> : bootstrap.isPending ? <p role="status">Loading SafarSathi…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
     </main>
-    <footer className="wrap site-footer"><span><FlaskConical size={15}/> Development workspace · fictional rides</span><Link to="/safety">Safety centre <ArrowUpRight size={14}/></Link></footer>
+    <footer className="wrap site-footer"><span>{data?.mode === 'development' ? 'Safar Sathi · Local demo' : 'Safar Sathi'}</span>
+      <div className="footer-links"><Link to="/privacy">Privacy</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider>);

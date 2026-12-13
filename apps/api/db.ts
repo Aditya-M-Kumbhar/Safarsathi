@@ -37,13 +37,34 @@ export async function openDatabase(url?: string, directory = 'memory://'): Promi
   } };
 }
 
+const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql'];
+
 export async function migrate(db: Database) {
   await db.transaction(async tx => {
     await tx.exec('SELECT pg_advisory_xact_lock(6723401)');
     await tx.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
-    if (!(await tx.query('SELECT version FROM schema_migrations WHERE version=1')).rows.length) {
-      await tx.exec(await readFile(new URL('./sql/001_market.sql', import.meta.url), 'utf8'));
-      await tx.query('INSERT INTO schema_migrations(version) VALUES (1)');
+    const applied = new Set((await tx.query<{ version: number }>('SELECT version FROM schema_migrations')).rows.map(row => row.version));
+    for (const [index, file] of migrations.entries()) {
+      const version = index + 1;
+      if (applied.has(version)) continue;
+      await tx.exec(await readFile(new URL('./sql/' + file, import.meta.url), 'utf8'));
+      await tx.query('INSERT INTO schema_migrations(version) VALUES ($1)', [version]);
     }
+  });
+}
+
+export async function initializeDatabase(db: Database, mode: string) {
+  if (mode === 'development') await migrate(db);
+  await db.transaction(async tx => {
+    const applied = (await tx.query('SELECT version FROM schema_migrations ORDER BY version')).rows;
+    if (applied.length !== migrations.length || applied.some((row, index) => row.version !== index + 1)) {
+      throw new Error('Apply the expected schema migrations before startup.');
+    }
+    if (mode !== 'development' && (await tx.query(
+      "SELECT id FROM people WHERE id IN ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002')"
+    )).rows.length) throw new Error('This database contains fixture identities.');
+    await tx.query('INSERT INTO instance_mode(singleton,profile) VALUES (true,$1) ON CONFLICT DO NOTHING', [mode]);
+    const current = (await tx.query('SELECT profile FROM instance_mode WHERE singleton')).rows[0];
+    if (current.profile !== mode) throw new Error('The database is assigned to a different deployment profile.');
   });
 }

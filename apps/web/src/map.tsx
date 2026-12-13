@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import type { Place } from '../../../packages/contracts/index.ts';
+import type { Point } from '../../../packages/contracts/road.ts';
 import type { Map as MapInstance, GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -24,17 +25,18 @@ const minorRoads = Array.from({ length: 21 }, (_, i) => {
   return `M${col} -20Q${col - 60 + (i % 4) * 35} 130 ${col + 15} 252T${col + 32} 540`;
 }));
 
-export function JourneyMap({ places, path, styleUrl, heading = 'Pune', caption = 'Explore the ride area' }: {
-  places: Place[]; path: string[]; styleUrl: string; heading?: string; caption?: string;
+export function JourneyMap({ places, path, styleUrl, heading = 'Pune', caption = 'Explore the ride area', realLines }: {
+  places: Place[]; path: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
 }) {
   const container = useRef<HTMLDivElement>(null);
   const engine = useRef<MapInstance | null>(null);
   const [mode, setMode] = useState<'schematic' | 'loading' | 'live' | 'failed'>('schematic');
-  const [mapRequested, setMapRequested] = useState(false);
+  const real = realLines !== undefined;
+  const [mapRequested, setMapRequested] = useState(real);
   const [zoom, setZoom] = useState(1);
   const selected = path.map(id => places.find(place => place.id === id)).filter((place): place is Place => !!place);
   const coordinates = selected.map(place => [place.lon, place.lat]);
-  const geometryKey = JSON.stringify(coordinates);
+  const geometryKey = JSON.stringify(realLines || [coordinates]);
 
   useEffect(() => {
     if (!styleUrl || !mapRequested || !container.current) return;
@@ -65,11 +67,12 @@ export function JourneyMap({ places, path, styleUrl, heading = 'Pune', caption =
   useEffect(() => {
     const map = engine.current;
     if (!map || mode !== 'live') return;
-    const points = JSON.parse(geometryKey) as [number, number][];
+    const lines = (JSON.parse(geometryKey) as Point[][]).filter(line => line.length >= 2);
+    const points = lines.flat();
     const route = map.getSource<GeoJSONSource>('safar-route');
     const stops = [points[0], points.at(-1)].filter((point): point is [number, number] => !!point);
     route?.setData({ type: 'FeatureCollection', features: points.length < 2 ? [] : [
-      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: points } },
+      { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } },
       ...stops.map(point => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'Point' as const, coordinates: point } }))
     ] });
     if (points.length >= 2) {
@@ -86,9 +89,9 @@ export function JourneyMap({ places, path, styleUrl, heading = 'Pune', caption =
   const line = selected.map(toPoint).map(point => point.join(',')).join(' ');
   const mapFocus = selected.length > 1 ? selected : places.filter(place => ['wakad', 'coep'].includes(place.id));
 
-  return <section className="map-panel" aria-label="Journey map">
+  return <section className={`map-panel ${real ? 'map-panel-real' : ''}`} aria-label="Journey map">
     <div className={`live-map ${mode === 'live' ? 'shown' : ''}`} ref={container} aria-hidden={mode !== 'live'} />
-    {mode !== 'live' && <svg viewBox="0 0 760 520" preserveAspectRatio="xMidYMid slice" className="schematic" aria-label="Illustrated Pune fixture map" role="img">
+    {!real && mode !== 'live' && <svg viewBox="0 0 760 520" preserveAspectRatio="xMidYMid slice" className="schematic" aria-label="Illustrated Pune demo map" role="img">
       <rect width="760" height="520" fill="#e8ebe1"/>
       <g transform={`translate(380 260) scale(${zoom}) translate(-380 -260)`}>
         <path d="M0 0H221L196 83 137 128 0 132ZM569 0H760V97L670 102 624 59ZM0 361L121 360 204 430 148 520H0ZM343 321l61 18 9 87-80 31-53-36Z" fill="#d3e2c8"/>
@@ -111,14 +114,15 @@ export function JourneyMap({ places, path, styleUrl, heading = 'Pune', caption =
         <text x="559" y="403" className="city-label">PUNE</text>
       </g>
     </svg>}
-    <div className="map-heading"><span className="map-icon"><MapPin size={21}/></span><span><strong>{heading}</strong><small>{caption}</small></span></div>
-    <div className="map-controls">
+    <div className="map-heading"><MapPin size={17}/><span><strong>{heading}</strong><small>{caption}</small></span></div>
+    {real && mode !== 'live' && <div className="map-placeholder" role="status">{mode === 'loading' ? 'Loading map…' : 'Map unavailable'}</div>}
+    {(!real || mode === 'live') && <div className="map-controls">
       <button title="Zoom in" aria-label="Zoom in" onClick={() => adjust(1)}><Plus size={18}/></button>
       <button title="Zoom out" aria-label="Zoom out" onClick={() => adjust(-1)}><Minus size={18}/></button>
       <button title="Reset map view" aria-label="Reset map view" onClick={() => { setZoom(1); engine.current?.jumpTo({ center: [73.824, 18.552], zoom: 10.9 }); }}><LocateFixed size={17}/></button>
-    </div>
+    </div>}
     <div className="map-footer">
-      <span>{mode === 'live' ? 'OpenFreeMap · OpenStreetMap' : 'Illustrated map · fixture stops'}</span>
+      <span>{mode === 'live' ? 'OpenFreeMap · OpenStreetMap' : real ? '' : 'Illustrated demo map'}</span>
       {mode !== 'live' && <button onClick={() => setMapRequested(value => !value)} disabled={mode === 'loading'}>
         {mode === 'loading' ? 'Loading map…' : mode === 'failed' && mapRequested ? 'Reset map' : 'Open street map'} <ArrowUpRight size={13}/>
       </button>}

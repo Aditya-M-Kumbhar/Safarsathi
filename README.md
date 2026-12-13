@@ -25,6 +25,8 @@ With Docker installed, `docker compose up --build` starts the fixture app and a 
 
 The illustrated map works without an external map service. **Open street map** requests tiles from OpenFreeMap. The fixture route times and paths remain illustrative in either view.
 
+The managed profile supports Google sign-in, Pune address lookup, road-route preview, and comparison through approved meeting points. Configure a separate staging environment using the [managed staging runbook](docs/runbooks/managed-staging.md). Real bookings remain closed.
+
 ## Verify
 
 `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:integration`, and `pnpm build` run the local checks. Install Chromium with `pnpm exec playwright install chromium` before running `pnpm test:e2e`.

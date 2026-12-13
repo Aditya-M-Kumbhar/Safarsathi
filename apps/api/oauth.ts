@@ -1,0 +1,186 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
+import { z } from 'zod';
+import type { Actor } from '../../packages/contracts/index.ts';
+import type { Database } from './db.ts';
+import { DomainError } from './market.ts';
+
+const tokenPair = z.object({ access_token: z.string().max(18000), refresh_token: z.string().min(1).max(2000) });
+const user = z.object({ id: z.uuid(), user_metadata: z.object({ full_name: z.string().optional(), name: z.string().optional() }).optional() });
+const idShape = /^[A-Za-z0-9_-]{43}$/;
+const randomId = () => randomBytes(32).toString('base64url');
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+type Settings = { url: string; publishableKey: string; encryptionKey: string; csrfKey: string };
+type Proof = { subject: string; expires: number; session: string };
+type Session = Record<string, unknown> & { account_id: string; tokens: string; access_expires: Date };
+
+export function returnPath(raw: unknown) {
+  if (typeof raw !== 'string' || raw.length > 600 || !raw.startsWith('/') || /[\u0000-\u0020\u007f\\]/.test(raw)) return '/profile';
+  const root = new URL('https://app.invalid/');
+  const target = new URL(raw, root);
+  if (target.origin !== root.origin || target.pathname.startsWith('/api/')) return '/profile';
+  return target.pathname + target.search + target.hash;
+}
+
+function authFailure() { return new DomainError(401, 'SIGN_IN_REQUIRED', 'Sign in again to continue.'); }
+function unavailable() { return new DomainError(503, 'IDENTITY_UNAVAILABLE', 'Sign-in is temporarily unavailable.'); }
+
+export class ManagedIdentity {
+  private readonly issuer: string;
+  private readonly validateToken: (token: string) => Promise<Proof>;
+  constructor(private readonly db: Database, private readonly settings: Settings, private readonly origin: string,
+    private readonly request = fetch) {
+    this.issuer = settings.url + '/auth/v1';
+    const keys = createRemoteJWKSet(new URL(this.issuer + '/.well-known/jwks.json'), { timeoutDuration: 2500, [customFetch]: request });
+    this.validateToken = async token => {
+      const { payload } = await jwtVerify(token, keys, {
+        issuer: this.issuer, audience: 'authenticated', algorithms: ['ES256', 'RS256'],
+        requiredClaims: ['sub','exp','iat','session_id'], clockTolerance: 5,
+      });
+      if (!z.uuid().safeParse(payload.sub).success || !z.uuid().safeParse(payload.session_id).success || payload.role !== 'authenticated')
+        throw authFailure();
+      return { subject: payload.sub!, expires: payload.exp!, session: String(payload.session_id) };
+    };
+  }
+
+  private signAttempt(attempt: string) {
+    return createHmac('sha256', Buffer.from(this.settings.csrfKey, 'hex')).update('oauth-state:' + attempt).digest('hex');
+  }
+
+  private seal(value: string, context: string) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', Buffer.from(this.settings.encryptionKey, 'hex'), iv);
+    cipher.setAAD(Buffer.from(context));
+    const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+    return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join('.');
+  }
+
+  private open(sealed: string, context: string) {
+    const [version, iv, tag, ciphertext] = sealed.split('.');
+    if (version !== 'v1' || !iv || !tag || !ciphertext) throw authFailure();
+    const cipher = createDecipheriv('aes-256-gcm', Buffer.from(this.settings.encryptionKey, 'hex'), Buffer.from(iv, 'base64url'));
+    cipher.setAAD(Buffer.from(context));
+    cipher.setAuthTag(Buffer.from(tag, 'base64url'));
+    return Buffer.concat([cipher.update(Buffer.from(ciphertext, 'base64url')), cipher.final()]).toString('utf8');
+  }
+
+  async start(destination: unknown) {
+    const attempt = randomId();
+    const verifier = randomId();
+    const id = digest(attempt);
+    await this.db.transaction(async tx => {
+      await tx.exec('DELETE FROM login_attempts WHERE expires <= clock_timestamp()');
+      await tx.exec('DELETE FROM web_sessions WHERE expires <= clock_timestamp()');
+      await tx.query('INSERT INTO login_attempts(id,verifier,destination) VALUES ($1,$2,$3)',
+        [id, this.seal(verifier, 'pkce:' + id), returnPath(destination)]);
+    });
+    const callback = new URL('/api/v1/auth/callback', this.origin);
+    callback.searchParams.set('attempt', attempt);
+    const authorize = new URL(this.issuer + '/authorize');
+    authorize.search = new URLSearchParams({
+      provider: 'google', redirect_to: callback.href, code_challenge_method: 's256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    }).toString();
+    return { url: authorize.href, cookie: attempt + '.' + this.signAttempt(attempt) };
+  }
+
+  private async upstream(path: string, method: 'GET' | 'POST', body?: object, access?: string) {
+    let result: Response;
+    try {
+      result = await this.request(this.issuer + path, { method, redirect: 'error', signal: AbortSignal.timeout(3500),
+        headers: { apikey: this.settings.publishableKey, 'Content-Type': 'application/json',
+          ...(access ? { Authorization: 'Bearer ' + access } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch { throw unavailable(); }
+    if (result.status === 429 || result.status >= 500) throw unavailable();
+    if (!result.ok) throw authFailure();
+    if (result.status === 204) return undefined;
+    try { return await result.json() as unknown; } catch { throw unavailable(); }
+  }
+
+  private async proof(access: string) {
+    try { return await this.validateToken(access); }
+    catch (error) {
+      if ((error as { code?: string }).code === 'ERR_JWKS_TIMEOUT' || error instanceof TypeError) throw unavailable();
+      throw authFailure();
+    }
+  }
+
+  async finish(attempt: unknown, code: unknown, cookie?: string) {
+    if (typeof attempt !== 'string' || !idShape.test(attempt) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(code))
+      throw authFailure();
+    const expected = Buffer.from(attempt + '.' + this.signAttempt(attempt));
+    const actual = Buffer.from(cookie ?? '');
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw authFailure();
+
+    const id = digest(attempt);
+    const row = (await this.db.query<{ verifier: string; destination: string }>(
+      'DELETE FROM login_attempts WHERE id=$1 AND expires>clock_timestamp() RETURNING verifier,destination', [id])).rows[0];
+    if (!row) throw authFailure();
+    const tokens = tokenPair.parse(await this.upstream('/token?grant_type=pkce', 'POST',
+      { auth_code: code, code_verifier: this.open(row.verifier, 'pkce:' + id) }));
+    const claims = await this.proof(tokens.access_token);
+    const record = user.parse(await this.upstream('/user', 'GET', undefined, tokens.access_token));
+    if (claims.subject !== record.id) throw authFailure();
+    const name = (record.user_metadata?.full_name || record.user_metadata?.name || '').trim().slice(0, 70) || 'SafarSathi member';
+    const session = randomId();
+    const sessionId = digest(session);
+    await this.db.transaction(async tx => {
+      await tx.query('INSERT INTO people(id,name,verified) VALUES ($1,$2,false) ON CONFLICT (id) DO NOTHING', [record.id, name]);
+      await tx.query('INSERT INTO managed_accounts(id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [record.id]);
+      const account = (await tx.query('SELECT state FROM managed_accounts WHERE id=$1', [record.id])).rows[0];
+      if (account.state !== 'active') throw authFailure();
+      await tx.query('INSERT INTO web_sessions(id,account_id,tokens,access_expires) VALUES ($1,$2,$3,$4)',
+        [sessionId, record.id, this.seal(JSON.stringify(tokens), 'session:' + sessionId), new Date(claims.expires * 1000)]);
+    });
+    return { session, destination: row.destination };
+  }
+
+  private tokens(row: Session, id: string) {
+    return tokenPair.parse(JSON.parse(this.open(row.tokens, 'session:' + id)));
+  }
+
+  async actor(cookie?: string): Promise<Actor | null> {
+    if (!cookie || !idShape.test(cookie)) return null;
+    const id = digest(cookie);
+    const live = "SELECT s.* FROM web_sessions s JOIN managed_accounts a ON a.id=s.account_id WHERE s.id=$1 AND s.expires>clock_timestamp() AND a.state='active'";
+    let row = (await this.db.query<Session>(live, [id])).rows[0];
+    if (!row) return null;
+    try {
+      if (row.access_expires.getTime() <= Date.now() + 15000) {
+        row = await this.db.transaction(async tx => {
+          const locked = (await tx.query<Session>(live + ' FOR UPDATE OF s', [id])).rows[0];
+          if (!locked) throw authFailure();
+          if (locked.access_expires.getTime() > Date.now() + 15000) return locked;
+          const tokens = tokenPair.parse(await this.upstream('/token?grant_type=refresh_token', 'POST',
+            { refresh_token: this.tokens(locked, id).refresh_token }));
+          const claims = await this.proof(tokens.access_token);
+          if (claims.subject !== locked.account_id) throw authFailure();
+          const encrypted = this.seal(JSON.stringify(tokens), 'session:' + id);
+          const expiry = new Date(claims.expires * 1000);
+          await tx.query('UPDATE web_sessions SET tokens=$2,access_expires=$3 WHERE id=$1', [id, encrypted, expiry]);
+          return { ...locked, tokens: encrypted, access_expires: expiry };
+        });
+      }
+      const claims = await this.proof(this.tokens(row, id).access_token);
+      if (claims.subject !== row.account_id) return null;
+      const actor = (await this.db.query<Actor & Record<string, unknown>>(`SELECT p.id,p.name,p.verified FROM people p
+        JOIN managed_accounts a ON a.id=p.id JOIN web_sessions s ON s.account_id=a.id
+        WHERE p.id=$1 AND s.id=$2 AND s.expires>clock_timestamp() AND a.state='active'`, [row.account_id, id])).rows[0];
+      return actor ?? null;
+    } catch (error) {
+      if (!(error instanceof DomainError) || error.status !== 401) throw error;
+      return null;
+    }
+  }
+
+  async logout(cookie?: string) {
+    if (!cookie || !idShape.test(cookie)) return;
+    const id = digest(cookie);
+    const row = (await this.db.query<Session>('DELETE FROM web_sessions WHERE id=$1 RETURNING *', [id])).rows[0];
+    if (row) {
+      try { await this.upstream('/logout?scope=local', 'POST', undefined, this.tokens(row, id).access_token); }
+      catch { /* The browser session has already been revoked. */ }
+    }
+  }
+}

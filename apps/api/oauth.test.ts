@@ -1,0 +1,88 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { migrate, openDatabase, type Database } from './db.ts';
+import { ManagedIdentity, returnPath } from './oauth.ts';
+import { configuration } from './config.ts';
+
+let db: Database;
+before(async () => { db = await openDatabase(); await migrate(db); });
+after(async () => { await db?.close(); });
+
+test('rejects production fixture profiles, bad database TLS and off-domain redirects', () => {
+  assert.throws(() => configuration({ NODE_ENV: 'production' }), /Fixture identity/);
+  assert.throws(() => configuration({ APP_ENV: 'pilot', PUBLIC_APP_URL: 'https://pilot.example', DATABASE_URL: 'postgres://db/test?sslmode=require' }), /verified TLS/);
+  assert.equal(returnPath('/my-rides?state=upcoming'), '/my-rides?state=upcoming');
+  for (const value of ['//other.example/', '/\\other.example/', '/api/v1/auth/logout', 'https://other.example']) assert.equal(returnPath(value), '/profile');
+});
+
+test('PKCE is bound to one browser and one attempt; sessions rotate, enforce account state, and revoke', async () => {
+  const host = 'https://provider.example';
+  const { publicKey, privateKey } = await generateKeyPair('ES256');
+  const jwk = { ...await exportJWK(publicKey), kid: 'key-1', alg: 'ES256' };
+  const identityId = randomUUID();
+  const sessionId = randomUUID();
+  const signed = (audience = 'authenticated') => new SignJWT({ role: 'authenticated', session_id: sessionId })
+    .setProtectedHeader({ alg: 'ES256', kid: 'key-1' }).setSubject(identityId).setIssuer(host + '/auth/v1')
+    .setAudience(audience).setIssuedAt().setExpirationTime('10m').sign(privateKey);
+  let challenge = '';
+  let exchanges = 0;
+  let refreshes = 0;
+  let invalidAudience = false;
+  const provider: typeof fetch = async (input, options) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/jwks.json')) return Response.json({ keys: [jwk] });
+    if (url.pathname.endsWith('/user')) return Response.json({ id: identityId, user_metadata: { full_name: 'Test Account' } });
+    if (url.pathname.endsWith('/logout')) return new Response(null, { status: 204 });
+    const grant = url.searchParams.get('grant_type');
+    if (grant === 'pkce') {
+      exchanges++;
+      const body = JSON.parse(String(options?.body));
+      assert.equal(createHash('sha256').update(body.code_verifier).digest('base64url'), challenge);
+      return Response.json({ access_token: await signed(invalidAudience ? 'other' : undefined), refresh_token: 'test-refresh-first' });
+    }
+    if (grant === 'refresh_token') {
+      refreshes++;
+      assert.deepEqual(JSON.parse(String(options?.body)), { refresh_token: 'test-refresh-first' });
+      return Response.json({ access_token: await signed(), refresh_token: 'test-refresh-rotated' });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const auth = new ManagedIdentity(db, { url: host, publishableKey: 'test-publishable-key',
+    encryptionKey: randomBytes(32).toString('hex'), csrfKey: randomBytes(32).toString('hex') }, 'https://app.example', provider);
+  async function begin() {
+    const attempt = await auth.start('/find?from=home');
+    const url = new URL(attempt.url);
+    challenge = url.searchParams.get('code_challenge')!;
+    assert.equal(url.searchParams.get('code_challenge_method'), 's256');
+    const callback = new URL(url.searchParams.get('redirect_to')!);
+    return { attemptId: callback.searchParams.get('attempt'), cookie: attempt.cookie };
+  }
+  const pending = await begin();
+  await assert.rejects(auth.finish(pending.attemptId, 'test-code-value', 'wrong-browser'), { status: 401 });
+  assert.equal(exchanges, 0);
+  const result = await auth.finish(pending.attemptId, 'test-code-value', pending.cookie);
+  assert.equal(result.destination, '/find?from=home');
+  await assert.rejects(auth.finish(pending.attemptId, 'test-code-value', pending.cookie), { status: 401 });
+  assert.equal(exchanges, 1);
+  assert.equal((await auth.actor(result.session))?.id, identityId);
+  const stored = (await db.query('SELECT id,tokens FROM web_sessions')).rows[0];
+  assert.notEqual(stored.id, result.session);
+  assert.doesNotMatch(String(stored.tokens), /test-refresh-first/);
+
+  await db.query('UPDATE web_sessions SET access_expires=clock_timestamp()');
+  const simultaneous = await Promise.all([auth.actor(result.session), auth.actor(result.session)]);
+  assert.equal(simultaneous.filter(actor => actor?.id === identityId).length, 2);
+  assert.equal(refreshes, 1);
+  await db.query("UPDATE managed_accounts SET state='suspended'");
+  assert.equal(await auth.actor(result.session), null);
+  await db.query("UPDATE managed_accounts SET state='active'");
+  await auth.logout(result.session);
+  assert.equal(await auth.actor(result.session), null);
+
+  invalidAudience = true;
+  const other = await begin();
+  await assert.rejects(auth.finish(other.attemptId, 'test-code-value', other.cookie), { status: 401 });
+  assert.equal((await db.query('SELECT * FROM web_sessions')).rows.length, 0);
+});
