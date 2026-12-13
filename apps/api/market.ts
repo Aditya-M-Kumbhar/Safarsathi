@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { type Actor, type Ride, rideInput, searchInput, communityInput } from '../../packages/contracts/index.ts';
 import { places, fixtureEdges, passenger, driver, community } from '../../packages/test-fixtures/index.ts';
 import { shortestPath } from '../../packages/geo/index.ts';
+import { scheduledDates } from '../../packages/geo/schedules.ts';
 import { availableSeats, projectOrdered, stopTimes } from '../../packages/matching/index.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 
 type Row = Record<string, unknown>;
 type Trip = Row & { id: string; driver_id: string; driver: string; origin: string; destination: string; departure: Date; arrival: Date;
+  series_id: string | null;
   path: string[]; times: number[]; status: string; seats: number };
 type Candidate = { pickup: number; dropoff: number; pickupAt: string; dropoffAt: string; available: number };
 type Offer = Row & { id: string; ride_id: string; actor_id: string; driver_id: string; expires: Date; status: string;
@@ -29,7 +31,8 @@ function missing(): never { throw new DomainError(404, 'NOT_FOUND', 'This item i
 function conflict(message: string): never { throw new DomainError(409, 'CONFLICT', message); }
 function safeTrip(trip: Trip): Ride {
   return { id: trip.id, driverId: trip.driver_id, driver: trip.driver, origin: trip.origin, destination: trip.destination,
-    departure: trip.departure.toISOString(), arrival: trip.arrival.toISOString(), seats: trip.seats, path: trip.path, status: trip.status };
+    departure: trip.departure.toISOString(), arrival: trip.arrival.toISOString(), seats: trip.seats, path: trip.path, status: trip.status,
+    ...(trip.series_id ? { seriesId: trip.series_id } : {}) };
 }
 
 async function now(db: DatabaseQuery) {
@@ -91,13 +94,13 @@ export class Market {
   }
 
   async members(actorId: string, communityId: string) {
-    await this.requireOwner(this.db, actorId, communityId);
+    await this.requireRole(this.db, actorId, communityId, ['owner','administrator','moderator']);
     return (await this.db.query(`SELECT p.id,p.name,m.status,m.role FROM memberships m JOIN people p ON p.id=m.actor_id
       WHERE m.community_id=$1 ORDER BY p.name`, [communityId])).rows;
   }
 
   async invitations(actorId: string, communityId: string) {
-    await this.requireOwner(this.db, actorId, communityId);
+    await this.requireRole(this.db, actorId, communityId, ['owner','administrator']);
     return (await this.db.query(`SELECT id, expires, remaining, revoked FROM invites
       WHERE community_id=$1 ORDER BY expires DESC, id LIMIT 100`, [communityId])).rows;
   }
@@ -122,10 +125,11 @@ export class Market {
           const id = fields.id;
           if (!(await tx.query('SELECT 1 FROM communities WHERE id=$1', [id])).rows.length) missing();
           if (action === 'community/join') {
+            if ((await this.member(tx, actor.id, id))?.status === 'suspended') denied();
             await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','pending') ON CONFLICT DO NOTHING", [id, actor.id]);
             return { id };
           }
-          await this.requireOwner(tx, actor.id, id);
+          await this.requireRole(tx, actor.id, id, action === 'community/invite' ? ['owner','administrator'] : ['owner','administrator','moderator']);
           if (action === 'community/approve' || action === 'community/reject') {
             if (!fields.member) invalid('Choose a membership request.');
             const sql = action === 'community/approve'
@@ -142,11 +146,27 @@ export class Market {
           await tx.query("INSERT INTO invites VALUES ($1,$2,$3,clock_timestamp()+interval '7 days',$4,false)", [inviteId, id, this.digest(code), fields.uses ?? 1]);
           return { id: inviteId };
         }
+        case 'community/leave': {
+          const { id } = z.object({ id: z.uuid() }).strict().parse(payload);
+          const membership = await this.member(tx, actor.id, id);
+          if (!membership || membership.status === 'suspended') denied();
+          if (membership.role === 'owner') conflict('Transfer ownership before leaving this community.');
+          await tx.query('DELETE FROM memberships WHERE actor_id=$1 AND community_id=$2', [actor.id, id]);
+          return { id };
+        }
+        case 'community/role':
+        case 'community/suspend':
+        case 'community/restore':
+        case 'community/transfer-owner': {
+          const fields = z.object({ id: z.uuid(), member: z.uuid(),
+            role: z.enum(['member','moderator','administrator']).optional() }).strict().parse(payload);
+          return this.updateMembership(tx, actor, action, fields);
+        }
         case 'invite/revoke': {
           const { id } = z.object({ id: z.uuid() }).strict().parse(payload);
           const invite = (await tx.query<{ community_id: string }>('SELECT community_id FROM invites WHERE id=$1', [id])).rows[0];
           if (!invite) missing();
-          await this.requireOwner(tx, actor.id, invite.community_id);
+          await this.requireRole(tx, actor.id, invite.community_id, ['owner','administrator']);
           await tx.query('UPDATE invites SET revoked=true WHERE id=$1', [id]);
           await event(tx, 'InviteRevoked', { invitationId: id, communityId: invite.community_id });
           return { id };
@@ -159,6 +179,7 @@ export class Market {
           const id = invite.community_id;
           const membership = (await tx.query('SELECT status FROM memberships WHERE community_id=$1 AND actor_id=$2', [id, actor.id])).rows[0];
           if (membership?.status === 'approved') return { id };
+          if (membership?.status === 'suspended') missing();
           if (!invite.remaining) missing();
           await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','approved') ON CONFLICT (community_id,actor_id) DO UPDATE SET status='approved'", [id, actor.id]);
           await tx.query('UPDATE invites SET remaining=remaining-1 WHERE id=$1', [invite.id]);
@@ -167,7 +188,7 @@ export class Market {
         }
         case 'ride/publish':
           if (!actor.verified) denied();
-          return { id: await this.insertRide(tx, actor.id, rideInput.parse(payload)) };
+          return this.publish(tx, actor.id, rideInput.parse(payload));
         case 'ride/request':
           return this.request(tx, actor.id, z.object({ id: z.uuid(), origin: z.string(), destination: z.string(), seats: z.number().int().min(1).max(6), pickupAt: z.iso.datetime() }).strict().parse(payload));
         case 'offer/accept':
@@ -193,11 +214,57 @@ export class Market {
     return result ?? missing();
   }
 
-  private async requireOwner(db: DatabaseQuery, actor: string, id: string) {
-    if (!(await db.query("SELECT 1 FROM memberships WHERE actor_id=$1 AND community_id=$2 AND role='owner' AND status='approved'", [actor, id])).rows.length) denied();
+  private async member(db: DatabaseQuery, actor: string, id: string) {
+    return (await db.query<{ role: string; status: string }>('SELECT role,status FROM memberships WHERE actor_id=$1 AND community_id=$2', [actor, id])).rows[0];
   }
 
-  private async insertRide(db: DatabaseQuery, actorId: string, value: z.infer<typeof rideInput>) {
+  private async requireRole(db: DatabaseQuery, actor: string, id: string, roles: string[]) {
+    const membership = await this.member(db, actor, id);
+    if (!membership || membership.status !== 'approved' || !roles.includes(membership.role)) denied();
+  }
+
+  private async updateMembership(db: DatabaseQuery, actor: Actor, action: string,
+    fields: { id: string; member: string; role?: 'member' | 'moderator' | 'administrator' }) {
+    const { id, member, role } = fields;
+    await this.requireRole(db, actor.id, id, ['owner']);
+    const target = await this.member(db, member, id);
+    if (actor.id === member || !target || target.role === 'owner') denied();
+    if (action === 'community/transfer-owner') {
+      if ((actor.assurance && actor.assurance !== 'aal2') || target.status !== 'approved') denied();
+      await db.query("UPDATE memberships SET role='administrator' WHERE actor_id=$1 AND community_id=$2", [actor.id, id]);
+      await db.query("UPDATE memberships SET role='owner' WHERE actor_id=$1 AND community_id=$2", [member, id]);
+    } else if (action === 'community/role') {
+      if (!role || target.status !== 'approved') denied();
+      await db.query('UPDATE memberships SET role=$3 WHERE actor_id=$1 AND community_id=$2', [member, id, role]);
+    } else {
+      const restoring = action === 'community/restore';
+      if (target.status !== (restoring ? 'suspended' : 'approved')) denied();
+      await db.query('UPDATE memberships SET status=$3 WHERE actor_id=$1 AND community_id=$2', [member, id, restoring ? 'approved' : 'suspended']);
+    }
+    await db.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES ($1,$2,$3,$4,$5)',
+      [randomUUID(), actor.id, action, member, 'Community ' + id]);
+    return { id };
+  }
+
+  private async publish(db: DatabaseQuery, actorId: string, value: z.infer<typeof rideInput>) {
+    if (!value.repeat) return { id: await this.insertRide(db, actorId, value) };
+    const schedule = scheduledDates(new Date(value.departure), value.repeat.until, value.repeat.days);
+    if (!schedule?.length) invalid('Include the first departure’s weekday and an end date within 30 days.');
+    const seriesId = randomUUID();
+    await db.query('INSERT INTO ride_series(id,driver_id,timezone,weekdays,first_day,end_day) VALUES ($1,$2,$3,$4,$5,$6)',
+      [seriesId, actorId, 'Asia/Kolkata', JSON.stringify([...new Set(value.repeat.days)].sort()), schedule[0].day, value.repeat.until]);
+    const ids: string[] = [];
+    for (const occurrence of schedule) {
+      try { ids.push(await this.insertRide(db, actorId, { ...value, departure: occurrence.departure }, { id: seriesId, day: occurrence.day })); }
+      catch (error) {
+        if (error instanceof DomainError && error.status === 409) conflict('This schedule overlaps another ride on ' + occurrence.day + '.');
+        throw error;
+      }
+    }
+    return { id: ids[0], seriesId, count: ids.length };
+  }
+
+  private async insertRide(db: DatabaseQuery, actorId: string, value: z.infer<typeof rideInput>, series?: { id: string; day: string }) {
     const path = shortestPath(fixtureEdges, value.origin, value.destination);
     if (!path) invalid('Choose two connected fixture stops.');
     const departure = new Date(value.departure);
@@ -210,8 +277,10 @@ export class Market {
     const scopes = [...new Set(value.communities)];
     if (scopes.some(id => !allowed.has(id))) denied();
     const id = randomUUID();
-    await db.query('INSERT INTO rides(id,driver_id,origin,destination,departure,arrival,seats,path,times,public) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-      [id, actorId, value.origin, value.destination, departure, arrival, value.seats, JSON.stringify(path.stops), JSON.stringify(times), value.public]);
+    await db.query(`INSERT INTO rides(id,driver_id,origin,destination,departure,arrival,seats,path,times,public,series_id,occurrence_day)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [id, actorId, value.origin, value.destination, departure, arrival, value.seats, JSON.stringify(path.stops), JSON.stringify(times),
+      value.public, series?.id || null, series?.day || null]);
     for (const scope of scopes) await db.query('INSERT INTO ride_scopes VALUES ($1,$2)', [id, scope]);
     await event(db, 'RidePublished', { rideId: id });
     return id;
@@ -335,6 +404,8 @@ export class Market {
       if (item.driver_id !== actor) missing();
       if (item.departure <= await now(db)) conflict('This ride is past its departure time.');
       await db.query("UPDATE rides SET status='cancelled' WHERE id=$1", [id]);
+      if (item.series_id) await db.query(`INSERT INTO ride_series_exceptions(series_id,occurrence_day)
+        SELECT series_id,occurrence_day FROM rides WHERE id=$1 ON CONFLICT DO NOTHING`, [id]);
       await db.query("UPDATE bookings SET status='cancelled' WHERE ride_id=$1 AND status='confirmed'", [id]);
       const cancelled = await db.query<{ actor_id: string }>(
         "UPDATE offers SET status='cancelled' WHERE ride_id=$1 AND status IN ('proposed','confirmed') RETURNING actor_id", [id]);

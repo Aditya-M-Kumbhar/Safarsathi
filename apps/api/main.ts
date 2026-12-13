@@ -115,7 +115,7 @@ class Api {
     if (!identity) return res.redirect(303, '/auth');
     res.clearCookie(oauthCookie, secureCookies);
     try {
-      const result = await identity.finish(req.query.attempt, req.query.code, cookieValue(req, oauthCookie));
+      const result = await identity.finish(req.query.code, cookieValue(req, oauthCookie));
       await identity.logout(cookieValue(req, webCookie));
       res.cookie(webCookie, result.session, { ...secureCookies, maxAge: 8 * 3600000 });
       return res.redirect(303, result.destination);

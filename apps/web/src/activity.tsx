@@ -59,7 +59,8 @@ export function Activity({ data, inbox = false }: { data: Bootstrap; inbox?: boo
           onClick={() => { if (window.confirm('Cancel this booking?')) void cmd.run('booking/cancel', { id: booking.id }); }}>Cancel booking</button>}
       </article>)}</div> : <Empty title="No bookings yet" icon={<CalendarDays/>}>Find a ride to request a seat.</Empty>}</section>
       <section className="section-space"><h2>Offered journeys</h2>{rides.data.rides.length ? <div className="list-stack">{rides.data.rides.map(ride => <Link className="ride-row" key={ride.id} to={'/rides/' + ride.id}>
-        <span className="tile-icon"><CarFront size={21}/></span><div><h3>{name(data, ride.origin)} <ArrowRight size={15}/> {name(data, ride.destination)}</h3><p>{formatDate(ride.departure)} · {ride.status}</p></div><ArrowUpRight size={19}/>
+        <span className="tile-icon"><CarFront size={21}/></span><div><h3>{name(data, ride.origin)} <ArrowRight size={15}/> {name(data, ride.destination)}</h3>
+          <p>{formatDate(ride.departure)} · {ride.status}{ride.seriesId ? ' · Recurring' : ''}</p></div><ArrowUpRight size={19}/>
       </Link>)}</div> : <Empty title="No journeys offered" icon={<CarFront/>}>Published journeys will appear here.</Empty>}</section>
     </>}
     {inbox && <Updates actor={data.actor.id}/>}
@@ -100,10 +101,13 @@ export function RideDetail({ data }: { data: Bootstrap }) {
   return <><Link className="text-link" to="/my-rides"><ArrowLeft size={17}/> My rides</Link>
     <PageTitle title={name(data, ride.origin) + ' to ' + name(data, ride.destination)} description={ride.driver + ' · ' + formatDate(ride.departure)}/>
     <div className="journey-grid"><div className="panel list-stack"><h2>Journey itinerary</h2><span className="state">{ride.status}</span>
+      {ride.seriesId && <p>This departure belongs to a recurring schedule.</p>}
       <ol className="itinerary">{ride.path.map((stop, index) => <li key={index}>{name(data, stop)}</li>)}</ol>
       <p><Clock3 size={16}/> Estimated arrival {formatDate(ride.arrival)}</p>
       {ride.driverId === data.actor.id && ride.status === 'published' && new Date(ride.departure).getTime() > Date.now() && <button className="secondary" disabled={cmd.busy}
-        onClick={() => { if (window.confirm('Cancel this ride and any bookings attached to it?')) void cmd.run('ride/cancel', { id: ride.id }); }}>Cancel ride</button>}
+        onClick={() => { if (window.confirm('Cancel this departure and its bookings?')) void cmd.run('ride/cancel', { id: ride.id }); }}>
+        {ride.seriesId ? 'Cancel this departure' : 'Cancel ride'}</button>}
+      {ride.driverId === data.actor.id && data.bookingsOpen && <Link className="text-link" to={'/offer/new?' + new URLSearchParams({ start: ride.destination, end: ride.origin })}>Plan a return ride</Link>}
       <Failure value={cmd.failure}/></div><JourneyMap places={data.places} path={ride.path} styleUrl={data.mapStyle}/></div>
   </>;
 }

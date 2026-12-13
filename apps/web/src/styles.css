@@ -169,5 +169,8 @@ a.ride-row:hover{background:#f7fcf6}
 .suggestions button:hover{background:var(--soft)}
 .suggestions svg{flex:none}
 .booking-note{font-size:.83rem;color:var(--muted);margin-top:13px}
+.weekday-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));column-gap:8px}
+.reported-summary p,.setup-key{overflow-wrap:anywhere}
+.notification-row>div:first-child{flex:1}
 @media (min-width:1150px){.hero-heading h1{font-size:clamp(3.9rem,4.5vw,4.6rem)}}
 @media (max-width:730px){.hero-heading h1{font-size:clamp(2.4rem,8vw,3.9rem);margin:3px 0 8px}.map-heading{right:9px;left:auto}}

@@ -41,6 +41,24 @@ test('an approved driver previews and publishes a community-only journey', async
   await expect(page.getByRole('alert')).toHaveText('This item is unavailable.');
 });
 
+test('a driver can publish a weekly schedule and cancel just the selected departure', async ({ page }) => {
+  await signIn(page, 'Mira');
+  await page.getByRole('link', { name: 'Offer a ride' }).click();
+  const local = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+  await page.getByLabel('Departure').fill(local.format(Date.now() + 3 * 86400000).replace(' ', 'T'));
+  await page.getByLabel('Repeat weekly').check();
+  await page.getByRole('button', { name: 'Preview journey' }).click();
+  await page.getByRole('button', { name: 'Publish recurring rides' }).click();
+  await expect(page.getByText('This departure belongs to a recurring schedule.')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Cancel this departure' }).click();
+  await expect(page.getByText('cancelled', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'My rides' }).first().click();
+  await expect(page.getByText(/published · Recurring/).first()).toBeVisible();
+});
+
 test('mobile layout fits a 320px viewport and the finder works by keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/');

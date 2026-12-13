@@ -69,17 +69,17 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
     const url = new URL(attempt.url);
     challenge = url.searchParams.get('code_challenge')!;
     assert.equal(url.searchParams.get('code_challenge_method'), 's256');
-    const callback = new URL(url.searchParams.get('redirect_to')!);
-    return { attemptId: callback.searchParams.get('attempt'), cookie: attempt.cookie };
+    assert.equal(url.searchParams.get('redirect_to'), 'https://app.example/api/v1/auth/callback');
+    return attempt.cookie;
   }
   const pending = await begin();
-  await assert.rejects(auth.finish(pending.attemptId, 'test-code-value', 'wrong-browser'), { status: 401 });
+  await assert.rejects(auth.finish('test-code-value', 'wrong-browser'), { status: 401 });
   assert.equal(exchanges, 0);
-  const result = await auth.finish(pending.attemptId, 'test-code-value', pending.cookie);
+  const result = await auth.finish('test-code-value', pending);
   assert.equal(result.destination, '/find?from=home');
   assert.ok(auth.acceptsCsrf(result.session, auth.csrf(result.session)));
   assert.equal(auth.acceptsCsrf(result.session, auth.csrf(randomBytes(32).toString('base64url'))), false);
-  await assert.rejects(auth.finish(pending.attemptId, 'test-code-value', pending.cookie), { status: 401 });
+  await assert.rejects(auth.finish('test-code-value', pending), { status: 401 });
   assert.equal(exchanges, 1);
   assert.equal((await auth.actor(result.session))?.id, identityId);
   const stored = (await db.query('SELECT id,tokens FROM web_sessions')).rows[0];
@@ -102,6 +102,6 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
 
   invalidAudience = true;
   const other = await begin();
-  await assert.rejects(auth.finish(other.attemptId, 'test-code-value', other.cookie), { status: 401 });
+  await assert.rejects(auth.finish('test-code-value', other), { status: 401 });
   assert.equal((await db.query('SELECT * FROM web_sessions')).rows.length, 0);
 });

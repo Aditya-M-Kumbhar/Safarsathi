@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: SafarSathi local marketplace
-  version: 0.1.0
-  description: Fictional development market. Mutations require the app origin and a JSON body.
+  title: Safar Sathi
+  version: 0.3.0
+  description: Managed route planning and the fixture booking environment. Managed mutations require the app origin, JSON and the session-bound X-CSRF-Token returned by bootstrap.
 servers:
   - url: http://localhost:4310/api/v1
 paths:
@@ -31,6 +31,42 @@ paths:
                 profile: { enum: [driver, passenger] }
       responses:
         '200': { description: Fixture actor and signed session cookie }
+  /auth/google/start:
+    get:
+      parameters:
+        - { name: next, in: query, schema: { type: string }, description: Same-site return path }
+      responses:
+        '303': { description: Google sign-in through Supabase with a browser-bound PKCE attempt }
+  /auth/callback:
+    get:
+      parameters:
+        - { name: code, in: query, schema: { type: string }, description: Supabase authorization code }
+      responses:
+        '303': { description: Application return path or sign-in retry }
+  /auth/mfa:
+    get:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: TOTP enrollment and session verification level }
+  /auth/mfa/enroll:
+    post:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: TOTP setup key returned on enrollment }
+  /auth/mfa/verify:
+    post:
+      security: [{ managedCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200': { description: Elevated cookie and regenerated CSRF token }
   /auth/logout:
     post:
       security: [{ fixtureCookie: [] }]
@@ -41,6 +77,18 @@ paths:
       security: [{ fixtureCookie: [] }]
       responses:
         '200': { description: Owner or participant rides and requests and bookings }
+  /me/notifications:
+    get:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      responses:
+        '200': { description: Private recent in-app updates }
+  /notifications/{id}/read:
+    post:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Update marked as read }
+        '404': { description: Hidden or unavailable update }
   /rides/{id}:
     get:
       security: [{ fixtureCookie: [] }]
@@ -87,6 +135,60 @@ paths:
                 scope: { type: string, description: General or an approved community ID }
       responses:
         '200': { description: Ordered fixture matches with segment pickup and drop times and partial flag }
+  /road/places:
+    post:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 3, maxLength: 120 }
+      responses:
+        '200': { description: Pune address suggestions }
+        '429': { description: Quota or concurrency limit }
+        '503': { description: Routing unavailable }
+  /road/preview:
+    post:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoadEndpoints' }
+      responses:
+        '200': { description: Routed journey distance time and geometry }
+        '422': { description: No valid road route }
+  /road/compare:
+    post:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      description: Estimates shared segments between two trips through approved meeting points.
+      responses:
+        '200': { description: Estimated connections and search completeness }
+        '422': { description: No valid driver road route }
+  /safety/reports:
+    post:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      description: Creates a report when staffed intake is open. Requires a UUID Idempotency-Key.
+      responses:
+        '200': { description: Report recorded }
+        '409': { description: Report key conflict }
+        '503': { description: Intake closed }
+  /safety/reports/me:
+    get:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      responses:
+        '200': { description: Report statuses visible to the signed-in reporter }
+  /admin/safety/reports:
+    get:
+      security: [{ managedCookie: [] }]
+      description: Requires an assigned safety reviewer and AAL2.
+      responses:
+        '200': { description: Restricted open report queue }
+        '403': { description: Staff role and current MFA required }
   /routes/preview:
     post:
       security: [{ fixtureCookie: [] }]
@@ -122,10 +224,11 @@ paths:
       security: [{ fixtureCookie: [] }]
       description: |
         Commands accept a UUID idempotency key. An identical accepted command may return its stored result.
-        Use community/create with name, category, description; community/join with id; community/approve or
+        Use community/create with name, category, description; community/join or community/leave with id; community/approve or
         community/reject with id and member; community/invite with id and uses; invite/revoke with id;
+        community/role, community/suspend, community/restore and community/transfer-owner with id and member;
         invite/redeem with code; ride/publish with origin,
-        destination, departure, seats, public, communities; ride/request with id, origin, destination, seats,
+        destination, departure, seats, public, communities and optional repeat days and until; ride/request with id, origin, destination, seats,
         pickupAt; offer/accept, offer/decline, ride/cancel or booking/cancel with id.
       parameters:
         - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking] } }
@@ -146,5 +249,21 @@ paths:
 components:
   securitySchemes:
     fixtureCookie: { type: apiKey, in: cookie, name: safar_local }
+    managedCookie: { type: apiKey, in: cookie, name: __Host-safar_session }
+  schemas:
+    RoadPoint:
+      type: array
+      minItems: 2
+      maxItems: 2
+      description: Longitude followed by latitude in the Pune service area.
+      prefixItems:
+        - { type: number, minimum: 73.63, maximum: 74.08 }
+        - { type: number, minimum: 18.35, maximum: 18.77 }
+    RoadEndpoints:
+      type: object
+      required: [origin, destination]
+      properties:
+        origin: { $ref: '#/components/schemas/RoadPoint' }
+        destination: { $ref: '#/components/schemas/RoadPoint' }
   parameters:
     id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }

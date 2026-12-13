@@ -27,6 +27,7 @@ jobs:
           node-version: 24.21.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level high
       - run: pnpm lint && pnpm typecheck && pnpm config:check
       - run: pnpm test && pnpm test:integration && pnpm release:check --ledger-only
       - run: pnpm db:migrate && pnpm test:integration

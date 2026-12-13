@@ -89,7 +89,6 @@ export class ManagedIdentity {
         [id, this.seal(verifier, 'pkce:' + id), returnPath(destination)]);
     });
     const callback = new URL('/api/v1/auth/callback', this.origin);
-    callback.searchParams.set('attempt', attempt);
     const authorize = new URL(this.issuer + '/authorize');
     authorize.search = new URLSearchParams({
       provider: 'google', redirect_to: callback.href, code_challenge_method: 's256',
@@ -119,8 +118,9 @@ export class ManagedIdentity {
     }
   }
 
-  async finish(attempt: unknown, code: unknown, cookie?: string) {
-    if (typeof attempt !== 'string' || !idShape.test(attempt) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(code))
+  async finish(code: unknown, cookie?: string) {
+    const attempt = cookie?.split('.', 1)[0];
+    if (!attempt || !idShape.test(attempt) || typeof code !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(code))
       throw authFailure();
     const expected = Buffer.from(attempt + '.' + this.signAttempt(attempt));
     const actual = Buffer.from(cookie ?? '');

@@ -101,3 +101,44 @@ test('two drivers cannot confirm overlapping journeys for the same passenger', a
   assert.equal(outcomes.filter(outcome => outcome.status === 'fulfilled').length, 1);
   assert.ok(outcomes.some(outcome => outcome.status === 'rejected' && isStatus(409)(outcome.reason)));
 });
+
+test('recurrence creates one ride per local weekday and keeps an individual cancellation', async () => {
+  const actor = await market.actor(driver);
+  const departure = future(72);
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+  const firstDay = date.format(new Date(departure));
+  const weekday = new Date(firstDay + 'T00:00:00Z').getUTCDay();
+  const key = randomUUID();
+  const schedule = { ...publish, departure, public: true, repeat: { days: [weekday], until: date.format(new Date(future(72 + 14 * 24))) } };
+  const result = await market.command(actor, key, 'ride/publish', schedule) as { id: string; seriesId: string; count: number };
+  assert.equal(result.count, 3);
+  assert.deepEqual(await market.command(actor, key, 'ride/publish', schedule), result);
+  await market.command(actor, randomUUID(), 'ride/cancel', { id: result.id });
+  const occurrences = (await db.query('SELECT id,status FROM rides WHERE series_id=$1 ORDER BY occurrence_day', [result.seriesId])).rows;
+  assert.deepEqual(occurrences.map(ride => ride.status), ['cancelled','published','published']);
+  assert.equal((await db.query('SELECT 1 FROM ride_series_exceptions WHERE series_id=$1', [result.seriesId])).rows.length, 1);
+  await assert.rejects(market.command(actor, randomUUID(), 'ride/publish', schedule), isStatus(409));
+  assert.equal((await db.query('SELECT 1 FROM ride_series WHERE driver_id=$1', [actor.id])).rows.length, 1);
+});
+
+test('community roles prevent escalation and invitations cannot bypass a suspension', async () => {
+  const owner = await market.actor(driver);
+  const rider = await market.actor(passenger);
+  const group = await market.command(owner, randomUUID(), 'community/create',
+    { name: 'Fixture role checks', category: 'Campus', description: 'Scope and ownership tests.' });
+  const id = group.id;
+  const code = await market.command(owner, randomUUID(), 'community/invite', { id, uses: 3 }) as { code: string };
+  await market.command(rider, randomUUID(), 'invite/redeem', { code: code.code });
+  await market.command(owner, randomUUID(), 'community/role', { id, member: rider.id, role: 'moderator' });
+  assert.equal((await market.members(rider.id, id)).length, 2);
+  await assert.rejects(market.invitations(rider.id, id), isStatus(403));
+  await assert.rejects(market.command(rider, randomUUID(), 'community/role', { id, member: owner.id, role: 'administrator' }), isStatus(403));
+  await market.command(owner, randomUUID(), 'community/suspend', { id, member: rider.id });
+  await assert.rejects(market.command(rider, randomUUID(), 'invite/redeem', { code: code.code }), isStatus(404));
+  await assert.rejects(market.command(rider, randomUUID(), 'community/leave', { id }), isStatus(403));
+  await market.command(owner, randomUUID(), 'community/restore', { id, member: rider.id });
+  await assert.rejects(market.command({ ...owner, assurance: 'aal1' }, randomUUID(), 'community/transfer-owner', { id, member: rider.id }), isStatus(403));
+  await market.command({ ...owner, assurance: 'aal2' }, randomUUID(), 'community/transfer-owner', { id, member: rider.id });
+  assert.equal((await market.members(rider.id, id)).find(member => member.id === rider.id)?.role, 'owner');
+  await assert.rejects(market.command(rider, randomUUID(), 'community/leave', { id }), isStatus(409));
+});

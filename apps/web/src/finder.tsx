@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowDownUp, ArrowRight, ArrowUpRight, CarFront, Globe2, MapPin, Route, Search } from 'lucide-react';
 import { shortestPath, type Path } from '../../../packages/geo/index.ts';
 import { fixtureEdges } from '../../../packages/test-fixtures/index.ts';
+import { scheduledDates } from '../../../packages/geo/schedules.ts';
 import { api, type Bootstrap, type Match, type Results } from './api.ts';
 import { CommunityCard } from './groups.tsx';
 import { JourneyMap } from './map.tsx';
@@ -90,12 +91,16 @@ export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean
 }
 
 export function OfferRide({ data }: { data: Bootstrap }) {
-  const [origin, setOrigin] = useState('wakad');
-  const [destination, setDestination] = useState('station');
+  const query = new URLSearchParams(useLocation().search);
+  const [origin, setOrigin] = useState(query.get('start') || 'wakad');
+  const [destination, setDestination] = useState(query.get('end') || 'station');
   const [departure, setDeparture] = useState(localInput(5));
   const [seats, setSeats] = useState(2);
   const [isPublic, setPublic] = useState(true);
   const [communities, setCommunities] = useState<string[]>([]);
+  const [repeat, setRepeat] = useState(false);
+  const [days, setDays] = useState<number[]>([]);
+  const [until, setUntil] = useState(localInput(14 * 24).slice(0, 10));
   const [preview, setPreview] = useState<Path | null>(null);
   const [failure, setFailure] = useState('');
   const [loading, setLoading] = useState(false);
@@ -103,6 +108,7 @@ export function OfferRide({ data }: { data: Bootstrap }) {
   const navigate = useNavigate();
   const approved = data.communities.filter(group => group.status === 'approved');
   const canPublish = !!data.actor?.verified;
+  const occurrences = repeat && departure && until ? scheduledDates(new Date(instant(departure)), until, days) : null;
   if (!data.actor) return <Navigate to="/auth?next=%2Foffer%2Fnew" replace/>;
   async function review(event: FormEvent) {
     event.preventDefault();
@@ -113,8 +119,9 @@ export function OfferRide({ data }: { data: Bootstrap }) {
     finally { setLoading(false); }
   }
   async function publish() {
-    if (!preview) return;
-    const outcome = await cmd.run<{ id: string }>('ride/publish', { origin, destination, departure: instant(departure), seats, public: isPublic, communities });
+    if (!preview || (repeat && !occurrences?.length)) return;
+    const outcome = await cmd.run<{ id: string }>('ride/publish', { origin, destination, departure: instant(departure), seats, public: isPublic, communities,
+      ...(repeat ? { repeat: { days, until } } : {}) });
     if (outcome) navigate('/rides/' + outcome.id);
   }
   return <><PageTitle title="Offer a ride" description="Share seats on a journey you’re already taking."/>
@@ -129,10 +136,26 @@ export function OfferRide({ data }: { data: Bootstrap }) {
         {approved.map(group => <label className="check" key={group.id}><input type="checkbox" checked={communities.includes(group.id)}
           onChange={event => setCommunities(value => event.target.checked ? [...value, group.id] : value.filter(id => id !== group.id))}/> {group.name}</label>)}</fieldset>
         : <p className="inline-info"><Globe2 size={17}/> General Platform</p>}
+      <fieldset><legend>Schedule</legend>
+        <label className="check"><input type="checkbox" checked={repeat} onChange={event => {
+          setRepeat(event.target.checked);
+          if (event.target.checked && !days.length && departure) setDays([new Date(departure.slice(0, 10) + 'T00:00:00Z').getUTCDay()]);
+        }}/> Repeat weekly</label>
+        {repeat && <>
+          <div className="weekday-list">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day, index) =>
+            <label className="check" key={day}><input type="checkbox" checked={days.includes(index)} onChange={event =>
+              setDays(value => event.target.checked ? [...value, index] : value.filter(item => item !== index))}/> {day}</label>)}</div>
+          <label>Last day<input type="date" required value={until} min={departure.slice(0, 10)} max={localInput(29 * 24).slice(0, 10)}
+            onChange={event => setUntil(event.target.value)}/></label>
+          <p className="booking-note">{occurrences?.length ? `${occurrences.length} departures at the chosen local time.` :
+            'Select the first departure’s weekday and an end date within 30 days.'}</p>
+        </>}
+      </fieldset>
       <button className="secondary wide" disabled={loading || (!isPublic && !communities.length)}><Route size={17}/>{loading ? 'Calculating…' : 'Preview journey'}</button>
       {preview && <div className="review"><h3>{preview.stops.map(stop => name(data, stop)).join(' → ')}</h3>
         <p>{(preview.metres / 1000).toFixed(1)} km · {Math.ceil((preview.seconds + preview.edges.length * 75) / 60)} min estimated · {seats} {seats === 1 ? 'seat' : 'seats'} · ₹0</p>
-        <button className="primary wide" type="button" onClick={() => void publish()} disabled={!canPublish || cmd.busy}>Publish ride <ArrowRight size={17}/></button></div>}
+        <button className="primary wide" type="button" onClick={() => void publish()} disabled={!canPublish || cmd.busy || (repeat && !occurrences?.length)}>
+          {repeat ? 'Publish recurring rides' : 'Publish ride'} <ArrowRight size={17}/></button></div>}
       <Failure value={failure || cmd.failure}/>
     </form></div><JourneyMap places={data.places} path={preview?.stops ?? [origin, destination]} styleUrl={data.mapStyle} heading="Journey preview" caption="Development fixture route"/></div>
   </>;

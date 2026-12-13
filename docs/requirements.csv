@@ -29,7 +29,7 @@ OPS-003,Quota race and provider outage recovery,,,,pending,,Provider gateway and
 OPS-004,Security review and rollback and release approval,,,,pending,,Independent reviews and approvals pending,,2.0
 WORKER-001,Durable dispatcher retries and dead-letter handling,apps/worker/notifications.ts,apps/api/operations.test.ts,pnpm test:integration,verified,Durable in-app consumer replay and retry exhaustion verified locally,,,2.0
 MOBILE-001,Expo client native build and signing,,,,pending,,Native app not implemented,,2.0
-REC-001,Recurring rides and timezone exceptions,,,,pending,,Recurrence not implemented,,2.0
+REC-001,Recurring rides and timezone exceptions,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,partial,Bounded IST scheduling and single-departure cancellation,Series editing and additional timezones pending,,2.0
 MESSAGING-001,Scoped chat and durable delivery,,,,pending,,Request inbox only,,2.0
 ADMIN-001,MFA gated admin and compliance workflows,,,,pending,,Production policy and audit required,,2.0
 I18N-001,English Hindi and Marathi reviewed UI,apps/web/src/ui.tsx,,,partial,,English UI with India locale and time zone formatting only,,2.0

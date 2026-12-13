@@ -37,7 +37,7 @@ export async function openDatabase(url?: string, directory = 'memory://'): Promi
   } };
 }
 
-const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql'];
+const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql', '005_schedules_and_roles.sql'];
 
 export async function migrate(db: Database) {
   await db.transaction(async tx => {

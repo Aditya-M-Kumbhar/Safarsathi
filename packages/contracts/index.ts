@@ -10,6 +10,7 @@ export const rideInput = z.object({
   seats: z.number().int().min(1).max(6),
   public: z.boolean(),
   communities: z.array(id).max(10),
+  repeat: z.object({ days: z.array(z.number().int().min(0).max(6)).min(1).max(7), until: z.iso.date() }).strict().optional(),
 }).strict().refine(value => value.origin !== value.destination, 'Choose different stops')
   .refine(value => value.public || value.communities.length > 0, 'Choose a visibility scope');
 
@@ -32,7 +33,7 @@ export interface Membership { id: string; name: string; category: string; descri
 export interface Actor { id: string; name: string; verified: boolean; assurance?: 'aal1' | 'aal2' }
 export interface Ride {
   id: string; driver: string; driverId: string; origin: string; destination: string;
-  departure: string; arrival: string; seats: number; path: string[]; status: string;
+  departure: string; arrival: string; seats: number; path: string[]; status: string; seriesId?: string;
 }
 export interface Match extends Ride { pickup: string; dropoff: string; pickupAt: string; dropoffAt: string; available: number; origin: never; destination: never }
 export interface Offer {
