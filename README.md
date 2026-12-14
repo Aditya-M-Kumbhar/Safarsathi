@@ -11,21 +11,21 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open [SafarSathi](http://127.0.0.1:5173). An embedded PostgreSQL engine stores development state in `.safar-data`. A fresh checkout does not require service credentials. To try the built app on the same origin as the API, run `pnpm build` followed by `pnpm start` and open [the built app](http://localhost:4310).
+Open [Safar Sathi](http://127.0.0.1:5173). The street map, pin selection, and private journey drafts work without map credentials. To enable address suggestions and road estimates locally, copy `.env.example` to `.env`, set `GEOAPIFY_API_KEY`, and restart `pnpm dev`. An embedded PostgreSQL engine stores development state in `.safar-data`. To try the built app on the same origin as the API, run `pnpm build` followed by `pnpm start` and open [the built app](http://localhost:4310).
 
 With Docker installed, `docker compose up --build` starts the fixture app and a PostGIS database at [localhost:4310](http://localhost:4310).
 
 ## Try the marketplace
 
-1. Sign in as **Aarav**, then open **Find a ride** and search **Wakad → COEP area**.
+1. Open **Booking demo** in the footer, sign in as **Aarav**, and search **Wakad → COEP area**.
 2. Request a seat with **Mira Deshpande**. The request appears in **Inbox** as awaiting the driver.
 3. Switch to **Mira** from **Profile** and accept the request in **Inbox**.
 4. Switch back to **Aarav** and open **My rides** to see the confirmed booking. You can cancel it before departure.
-5. As **Mira**, use **Offer a ride** to inspect a fixture route and publish it to General, an approved community, or both.
+5. As **Mira**, use **Offer a demo ride** in **My rides** to inspect a fixture route and publish it to General, an approved community, or both.
 
-The illustrated map works without an external map service. **Open street map** requests tiles from OpenFreeMap. The fixture route times and paths remain illustrative in either view.
+The default street map displays OpenStreetMap data through OpenFreeMap. Fixture routes appear only in the booking demo with an illustrative route label. On the main site, search and choose any supported Pune address or use **Other ways to set pickup/destination** for pins and coordinates.
 
-The managed profile supports Google sign-in, Pune address lookup, road-route preview, and comparison through approved meeting points. Configure a separate staging environment using the [managed staging runbook](docs/runbooks/managed-staging.md). Real bookings remain closed.
+The managed profile supports Google sign-in, public Pune address suggestions, private journey drafts, road-route preview, and comparison through approved meeting points. Configure a separate staging service using the supplied Dockerfile, Render Blueprint, and [managed staging runbook](docs/runbooks/managed-staging.md). Real bookings remain closed.
 
 ## Verify
 

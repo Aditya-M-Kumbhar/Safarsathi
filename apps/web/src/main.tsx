@@ -83,6 +83,7 @@ function Privacy() {
     <div className="panel list-stack"><h2>Account and route information</h2><p>Google sign-in is handled through Supabase.
       SafarSathi keeps a session cookie and stores your account identifier and display name.</p>
       <p>When you look up an address or preview a route, the places you enter are sent to Geoapify. Map tiles are served by the map provider.</p>
+      <p>Saving a journey draft stores the selected locations, departure and seats in your account. You can remove it from the journey planner.</p>
       <p>You can end your session from your profile.</p></div></>;
 }
 function App() {
@@ -91,10 +92,14 @@ function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <main className="wrap main" id="main-content">
       {data ? <Routes>
-        <Route path="/" element={data.mode === 'development' ? <Finder data={data} home key="home"/> : <RoadFinder data={data} home/>}/>
-        <Route path="/find" element={data.mode === 'development' ? <Finder data={data} key="find"/> : <RoadFinder data={data}/>}/>
+        <Route path="/" element={<RoadFinder data={data} home/>}/>
+        <Route path="/find" element={<RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
-        <Route path="/offer/new" element={data.bookingsOpen ? <OfferRide data={data}/> : <RoadFinder data={data} offer/>}/>
+        <Route path="/offer/new" element={<RoadFinder data={data} offer/>}/>
+        {data.mode === 'development' && <>
+          <Route path="/demo/find" element={<Finder data={data}/>}/>
+          <Route path="/demo/offer" element={<OfferRide data={data}/>}/>
+        </>}
         <Route path="/rides/:id" element={<RideDetail data={data}/>}/>
         <Route path="/bookings/:id" element={<BookingDetail data={data}/>}/>
         <Route path="/my-rides" element={<Activity data={data}/>}/>
@@ -111,8 +116,9 @@ function App() {
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
       </Routes> : bootstrap.isPending ? <p role="status">Loading SafarSathi…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
     </main>
-    <footer className="wrap site-footer"><span>{data?.mode === 'development' ? 'Safar Sathi · Local demo' : 'Safar Sathi'}</span>
-      <div className="footer-links"><Link to="/privacy">Privacy</Link><Link to="/safety">Safety centre</Link></div></footer>
+    <footer className="wrap site-footer"><span>Safar Sathi</span>
+      <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
+        <Link to="/privacy">Privacy</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider>);

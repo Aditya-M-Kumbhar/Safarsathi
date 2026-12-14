@@ -40,7 +40,7 @@ export function Activity({ data, inbox = false }: { data: Bootstrap; inbox?: boo
   const location = useLocation();
   if (!data.actor) return <Navigate to={`/auth?next=${encodeURIComponent(inbox ? '/inbox' : '/my-rides')}`} replace/>;
   return <><PageTitle title={inbox ? 'Inbox' : 'My rides'} description={inbox ? 'Manage requests and see their latest status.' : 'Your offered journeys and confirmed bookings.'}
-    action={!inbox && <Link className="primary" to="/offer/new"><CarFront size={18}/> Offer a ride</Link>}/>
+    action={!inbox && <Link className="primary" to={data.bookingsOpen ? '/demo/offer' : '/offer/new'}><CarFront size={18}/>{data.bookingsOpen ? 'Offer a demo ride' : 'Offer a ride'}</Link>}/>
     {location.state?.requested && <p className="notice success" role="status">Request sent. Your seat is confirmed once the driver accepts.</p>}
     {rides.isPending && <p role="status">Loading your rides…</p>}<Failure value={rides.error?.message || cmd.failure}/>
     {inbox ? rides.data && (rides.data.offers.length ? <div className="list-stack">{rides.data.offers.map(offer => <article className="ride-row" key={offer.id}>
@@ -107,7 +107,7 @@ export function RideDetail({ data }: { data: Bootstrap }) {
       {ride.driverId === data.actor.id && ride.status === 'published' && new Date(ride.departure).getTime() > Date.now() && <button className="secondary" disabled={cmd.busy}
         onClick={() => { if (window.confirm('Cancel this departure and its bookings?')) void cmd.run('ride/cancel', { id: ride.id }); }}>
         {ride.seriesId ? 'Cancel this departure' : 'Cancel ride'}</button>}
-      {ride.driverId === data.actor.id && data.bookingsOpen && <Link className="text-link" to={'/offer/new?' + new URLSearchParams({ start: ride.destination, end: ride.origin })}>Plan a return ride</Link>}
-      <Failure value={cmd.failure}/></div><JourneyMap places={data.places} path={ride.path} styleUrl={data.mapStyle}/></div>
+      {ride.driverId === data.actor.id && data.bookingsOpen && <Link className="text-link" to={'/demo/offer?' + new URLSearchParams({ start: ride.destination, end: ride.origin })}>Plan a return ride</Link>}
+      <Failure value={cmd.failure}/></div><JourneyMap places={data.places} path={ride.path} styleUrl={data.mapStyle} caption="Illustrative demo route"/></div>
   </>;
 }

@@ -36,4 +36,11 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
-      - run: docker build .
+      - run: docker build -t safarsathi:ci .
+      - name: Smoke test the runtime container
+        shell: bash
+        run: |
+          docker run -d --rm --name safarsathi-smoke -p 127.0.0.1:4410:4310 -e PUBLIC_APP_URL=http://localhost:4410 safarsathi:ci
+          trap 'docker logs safarsathi-smoke && docker stop safarsathi-smoke' EXIT
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:4410/api/v1/ready
+          curl --fail http://127.0.0.1:4410/ | grep -F 'id="root"'

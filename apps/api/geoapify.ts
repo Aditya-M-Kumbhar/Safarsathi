@@ -24,10 +24,15 @@ export class Geoapify {
 
   private async reserve(actorId: string, cost: number) {
     await this.db.transaction(async tx => {
-      for (const [category, bucket, limit] of [
+      const buckets = [
         ['day', "date_trunc('day', clock_timestamp(), 'UTC')", 2400],
-        ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 22]
-      ] as const) {
+        ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 22],
+        ...(actorId.startsWith('guest:') ? [
+          ['autocomplete-day', "date_trunc('day', clock_timestamp(), 'UTC')", 1600] as const,
+          ['autocomplete-minute', "date_trunc('minute', clock_timestamp())", 90] as const,
+        ] : []),
+      ] as const;
+      for (const [category, bucket, limit] of buckets) {
         const result = await tx.query(`INSERT INTO route_credits(window_scope,window_start,used)
           VALUES ($1,${bucket},$2) ON CONFLICT (window_scope,window_start) DO UPDATE
           SET used=route_credits.used+EXCLUDED.used WHERE route_credits.used+EXCLUDED.used<=$3 RETURNING used`, [category, cost, limit]);

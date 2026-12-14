@@ -7,7 +7,7 @@
     "node": ">=24.0.0 <25"
   },
   "scripts": {
-    "dev": "node --watch scripts/dev.mjs",
+    "dev": "node --env-file-if-exists=.env --watch scripts/dev.mjs",
     "build": "vite build apps/web",
     "start": "tsx apps/api/main.ts",
     "typecheck": "tsc --noEmit",
@@ -15,8 +15,9 @@
     "test": "tsx --test packages/matching/*.test.ts",
     "test:integration": "tsx --test apps/api/*.test.ts",
     "test:e2e": "playwright test",
-    "db:migrate": "tsx apps/api/migrate.ts",
-    "config:check": "tsx apps/api/config.ts",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx apps/api/migrate.ts",
+    "config:check": "node --env-file-if-exists=.env --import tsx apps/api/config.ts",
+    "deployment:check": "node --env-file-if-exists=.env --import tsx apps/api/deployment.ts",
     "release:check": "node scripts/release-check.mjs",
     "benchmark:matching": "tsx scripts/benchmark.ts"
   },

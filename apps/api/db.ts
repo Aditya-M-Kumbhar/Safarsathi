@@ -37,7 +37,7 @@ export async function openDatabase(url?: string, directory = 'memory://'): Promi
   } };
 }
 
-const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql', '005_schedules_and_roles.sql'];
+const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql', '005_schedules_and_roles.sql', '006_road_drafts.sql'];
 
 export async function migrate(db: Database) {
   await db.transaction(async tx => {
@@ -53,13 +53,16 @@ export async function migrate(db: Database) {
   });
 }
 
+export async function assertSchema(db: DatabaseQuery) {
+  const applied = (await db.query('SELECT version FROM schema_migrations ORDER BY version')).rows;
+  if (applied.length !== migrations.length || applied.some((row, index) => row.version !== index + 1))
+    throw new Error('Apply the expected schema migrations before startup.');
+}
+
 export async function initializeDatabase(db: Database, mode: string) {
   if (mode === 'development') await migrate(db);
   await db.transaction(async tx => {
-    const applied = (await tx.query('SELECT version FROM schema_migrations ORDER BY version')).rows;
-    if (applied.length !== migrations.length || applied.some((row, index) => row.version !== index + 1)) {
-      throw new Error('Apply the expected schema migrations before startup.');
-    }
+    await assertSchema(tx);
     if (mode !== 'development' && (await tx.query(
       "SELECT id FROM people WHERE id IN ('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002')"
     )).rows.length) throw new Error('This database contains fixture identities.');

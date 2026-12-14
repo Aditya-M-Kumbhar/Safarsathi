@@ -1,60 +1,169 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useId, useState, type FormEvent } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, MapPin } from 'lucide-react';
-import type { Point, RoadPlace, RoadRoute } from '../../../packages/contracts/road.ts';
+import { ArrowRight, LocateFixed, MapPin } from 'lucide-react';
+import { isPunePoint } from '../../../packages/contracts/point.ts';
+import type { Point, RoadPlace, RoadRoute, RoadDraft } from '../../../packages/contracts/road.ts';
 import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
-import { Failure, formatDate, instant, localInput, PageTitle } from './ui.tsx';
+import { Failure, formatDate, instant, localInput, PageTitle, useCommand } from './ui.tsx';
 
-function Address({ label, value, onSelect }: { label: string; value: RoadPlace | null; onSelect: (value: RoadPlace | null) => void }) {
-  const [text, setText] = useState(value?.label || '');
+type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
+type Field = { text: string; place: RoadPlace | null };
+type Fields = Record<Slot, Field>;
+const labels: Record<Slot, string> = { pickup: 'Pickup', destination: 'Destination', riderOrigin: 'Passenger pickup', riderDestination: 'Passenger destination' };
+const slots = Object.keys(labels) as Slot[];
+const emptyFields = (): Fields => ({
+  pickup: { text: '', place: null }, destination: { text: '', place: null },
+  riderOrigin: { text: '', place: null }, riderDestination: { text: '', place: null },
+});
+const draftKey = 'safarsathi-pending-journey';
+function restoreDraft(path: string): Fields {
+  const fields = emptyFields();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
+    if (saved?.path !== path || saved.expires < Date.now()) return fields;
+    for (const slot of slots) {
+      const place = saved.fields?.[slot]?.place;
+      if (typeof place?.id === 'string' && typeof place.label === 'string' && place.label.length <= 300 && isPunePoint(place.point))
+        fields[slot] = { text: place.label, place: { id: place.id, label: place.label, point: place.point } };
+    }
+  } catch { /* The planner can be used with browser storage disabled. */ }
+  return fields;
+}
+
+function Address({ label, field, canSearch, picking, locate, onText, onSelect, onPick, onCoordinates }: {
+  label: string; field: Field; canSearch: boolean; picking: boolean; locate?: () => void; onText: (text: string) => void;
+  onSelect: (value: RoadPlace) => void; onPick: () => void; onCoordinates: (point: Point) => boolean;
+}) {
   const [debounced, setDebounced] = useState('');
+  const [longitude, setLongitude] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [coordinateError, setCoordinateError] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
+  const suggestionsId = useId();
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(text.trim()), 350);
+    const timer = setTimeout(() => setDebounced(field.text.trim()), 350);
     return () => clearTimeout(timer);
-  }, [text]);
-  const enabled = !value && text.trim() === debounced && debounced.length >= 3;
+  }, [field.text]);
+  const enabled = focused && canSearch && !field.place && field.text.trim() === debounced && debounced.length >= 3;
   const results = useQuery({ queryKey: ['road-places', debounced], enabled, gcTime: 0,
     queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced }, undefined, signal) });
+  const items = enabled ? results.data ?? [] : [];
+  const active = items[highlight];
+  function confirm(place: RoadPlace) { onSelect(place); setHighlight(-1); setFocused(false); }
   return <div className="address-field">
-    <label>{label}<input value={text} autoComplete="off" maxLength={120} placeholder="Enter an address or landmark"
-      onChange={event => { setText(event.target.value); onSelect(null); }}/></label>
+    <label>{label}<input value={field.text} autoComplete="off" maxLength={120}
+      role="combobox" aria-autocomplete="list" aria-controls={suggestionsId}
+      aria-expanded={items.length > 0} aria-activedescendant={active ? suggestionsId + '-' + highlight : undefined}
+      placeholder="Enter an address, landmark or neighbourhood"
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onChange={event => { setFocused(true); setHighlight(-1); onText(event.target.value); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && focused) { event.preventDefault(); setFocused(false); setHighlight(-1); }
+        if (!items.length) return;
+        if (event.key === 'ArrowDown') { event.preventDefault(); setHighlight(index => (index + 1) % items.length); }
+        if (event.key === 'ArrowUp') { event.preventDefault(); setHighlight(index => (index <= 0 ? items.length : index) - 1); }
+        if (event.key === 'Enter') { event.preventDefault(); confirm(active ?? items[0]); }
+      }}/></label>
     {enabled && results.isFetching && <small role="status">Searching addresses…</small>}
-    {enabled && results.data && (results.data.length ? <ul className="suggestions" aria-label={label + ' suggestions'}>
-      {results.data.map(place => <li key={place.id}><button type="button" onClick={() => { setText(place.label); onSelect(place); }}>
-        <MapPin size={15} aria-hidden="true"/>{place.label}</button></li>)}
-    </ul> : <small>No results in the Pune service area.</small>)}
+    <ul className="suggestions" role="listbox" id={suggestionsId} aria-label={label + ' suggestions'} hidden={!items.length}>
+      {items.map((place, index) => <li key={place.id} role="presentation"><button type="button" tabIndex={-1}
+        role="option" id={suggestionsId + '-' + index} aria-selected={highlight === index}
+        onPointerDown={event => event.preventDefault()} onClick={() => confirm(place)}>{place.label}</button></li>)}
+    </ul>
+    {enabled && results.data?.length === 0 && <small>No addresses found. Try a nearby landmark or a different spelling.</small>}
     {enabled && <Failure value={results.error?.message}/>}
+    {field.place && <small role="status">Location set · {field.place.point[1].toFixed(5)}, {field.place.point[0].toFixed(5)}</small>}
+    <details className="manual-pins">
+      <summary>Other ways to set {label.toLowerCase()}</summary>
+      <div className="address-actions">
+      <button type="button" className="secondary" aria-label={'Pick ' + label.toLowerCase() + ' on map'} aria-pressed={picking} onClick={onPick}>
+        <MapPin size={16}/>{picking ? 'Selecting on map' : 'Pick on map'}
+      </button>
+      {locate && <button type="button" className="secondary" onClick={locate}><LocateFixed size={16}/> Use my location</button>}
+      </div>
+      <div className="two-fields equal-fields">
+        <label>{label} latitude<input inputMode="decimal" value={latitude} onChange={event => setLatitude(event.target.value)}/></label>
+        <label>{label} longitude<input inputMode="decimal" value={longitude} onChange={event => setLongitude(event.target.value)}/></label>
+      </div>
+      <button type="button" className="secondary" onClick={() => {
+        const ok = latitude.trim() && longitude.trim() && onCoordinates([Number(longitude), Number(latitude)]);
+        setCoordinateError(ok ? '' : 'Enter valid coordinates within the Pune service area.');
+      }}>Set {label.toLowerCase()}</button>
+      <Failure value={coordinateError}/>
+    </details>
   </div>;
 }
+
 const distance = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
 const km = (metres: number) => distance.format(metres / 1000);
 const mins = (seconds: number) => Math.ceil(seconds / 60);
+function Attribution() {
+  return <p className="provider-attribution">Powered by <a href="https://www.geoapify.com/">Geoapify</a> ·
+    {' '}<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p>;
+}
 
 export function RoadFinder({ data, home = false, offer = false }: { data: Bootstrap; home?: boolean; offer?: boolean }) {
   const location = useLocation();
-  const [start, setStart] = useState<RoadPlace | null>(null);
-  const [end, setEnd] = useState<RoadPlace | null>(null);
-  const [riderOrigin, setRiderOrigin] = useState<RoadPlace | null>(null);
-  const [riderDestination, setRiderDestination] = useState<RoadPlace | null>(null);
+  const navigate = useNavigate();
+  const [fields, setFields] = useState(() => restoreDraft(location.pathname));
+  const [picking, setPicking] = useState<Slot | null>(null);
   const [departure, setDeparture] = useState(localInput(1));
   const [ready, setReady] = useState(localInput(1));
-  const [mode, setMode] = useState<'preview' | 'compare'>('preview');
+  const [seats, setSeats] = useState(1);
+  const [comparing, setComparing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [draftNote, setDraftNote] = useState('');
   const [route, setRoute] = useState<RoadRoute | null>(null);
   const [comparison, setComparison] = useState<{ matches: RoadMatch[]; partial: boolean; reason?: string } | null>(null);
   const [selected, setSelected] = useState<RoadMatch | null>(null);
   const lines: Point[][] = selected?.path || route?.lines || [];
+  const start = fields.pickup.place;
+  const end = fields.destination.place;
+  const riderOrigin = fields.riderOrigin.place;
+  const riderDestination = fields.riderDestination.place;
+  const canRoute = !!data.actor && data.roadPreview;
   const logIn = '/auth?next=' + encodeURIComponent(location.pathname);
-  const allowed = !!data.actor && data.roadPreview;
-  const comparing = mode === 'compare';
+  const command = useCommand();
+  const drafts = useQuery({ queryKey: ['road-drafts', data.actor?.id], enabled: offer && !!data.actor,
+    queryFn: () => api<RoadDraft[]>('me/road-drafts') });
+
+  useEffect(() => {
+    if (!data.actor) return;
+    try { sessionStorage.removeItem(draftKey); } catch { /* Browser storage is optional. */ }
+  }, [data.actor]);
+
+  function clearResult() { setRoute(null); setComparison(null); setSelected(null); }
+  function signInWithPlaces() {
+    try { sessionStorage.setItem(draftKey, JSON.stringify({ path: location.pathname, expires: Date.now() + 600000, fields })); }
+    catch { /* Sign-in remains available without browser storage. */ }
+    navigate(logIn);
+  }
+  function select(slot: Slot, place: RoadPlace) {
+    setFields(value => ({ ...value, [slot]: { text: place.label, place } }));
+    setPicking(null);
+    setError('');
+    clearResult();
+  }
+  function selectPoint(slot: Slot, raw: Point) {
+    if (!isPunePoint(raw)) { setError('Choose a point within the Pune service area.'); return false; }
+    select(slot, { id: 'pin:' + raw.join(','), label: fields[slot].text.trim() || labels[slot] + ' pin', point: raw });
+    return true;
+  }
+  function locate() {
+    if (!navigator.geolocation) { setError('Location is unavailable in this browser. You can place a pin instead.'); return; }
+    navigator.geolocation.getCurrentPosition(({ coords }) => selectPoint('pickup', [coords.longitude, coords.latitude]),
+      () => setError('Your location could not be read. You can place a pin instead.'), { timeout: 8000, maximumAge: 30000 });
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!start || !end || !allowed) return;
-    setBusy(true); setError(''); setRoute(null); setComparison(null); setSelected(null);
+    if (!start || !end || !canRoute || (comparing && (!riderOrigin || !riderDestination))) return;
+    setBusy(true); setPicking(null); setError(''); clearResult();
     try {
       const driver = { origin: start.point, destination: end.point };
       if (comparing && riderOrigin && riderDestination) {
@@ -68,44 +177,70 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
+
+  function address(slot: Slot) {
+    return <Address label={labels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot}
+      locate={slot === 'pickup' ? locate : undefined}
+      onText={text => { setFields(value => ({ ...value, [slot]: { text, place: null } })); clearResult(); }}
+      onSelect={place => select(slot, place)}
+      onPick={() => { setError(''); setPicking(value => value === slot ? null : slot); }}
+      onCoordinates={point => selectPoint(slot, point)}/>;
+  }
+  const pins = (comparing && !selected ? [start, end, riderOrigin, riderDestination] : [start, end])
+    .flatMap(place => place ? [place.point] : []);
   return <>
-    {home ? <div className="hero-heading"><h1>Carpool in Pune</h1><p>Plan a journey and see where your routes meet.</p></div> :
-      <PageTitle title={offer ? 'Plan a ride to offer' : 'Plan a journey'} description="Choose addresses inside the Pune service area."/>}
+    {home ? <div className="hero-heading"><h1>Carpool in Pune</h1><p>Choose your pickup and destination.</p></div> :
+      <PageTitle title={offer ? 'Plan a ride to offer' : 'Plan a journey'} description="Search Pune addresses or place pins on the street map."/>}
     <div className="journey-grid">
       <section className="search-panel">
-        {!allowed ? <div className="list-stack"><h2>Plan your route</h2>
-          {!data.roadPreview ? <p>Road routing is unavailable in this environment.</p> :
-            <><p>Sign in to look up addresses and compare routes.</p><Link className="primary" to={logIn}>Sign in <ArrowRight size={17}/></Link></>}
-        </div> : <>
-          <div className="trip-tabs" aria-label="Journey planner mode">
-            <button type="button" className={mode === 'preview' ? 'selected' : ''} aria-pressed={!comparing} disabled={busy} onClick={() => setMode('preview')}>Route preview</button>
-            <button type="button" className={comparing ? 'selected' : ''} aria-pressed={comparing} disabled={busy} onClick={() => setMode('compare')}>Compare trips</button>
+        <nav className="trip-tabs" aria-label="Choose a journey action">
+          <NavLink end to="/find" className={!offer ? 'selected' : ''}>Find a ride</NavLink>
+          <NavLink end to="/offer/new" className={offer ? 'selected' : ''}>Offer a ride</NavLink>
+        </nav>
+        <form className="search-form" onSubmit={submit}>
+          <fieldset className="journey-fields" disabled={busy}>
+            <legend>{comparing ? 'Driver’s journey' : 'Your journey'}</legend>
+            {address('pickup')}{address('destination')}
+            {canRoute && <label className="check"><input type="checkbox" checked={comparing} onChange={event => { setComparing(event.target.checked); setPicking(null); clearResult(); }}/>
+              Compare with a second journey</label>}
+            {comparing && !offer && <label>Driver departs<input type="datetime-local" value={departure} onChange={event => { setDeparture(event.target.value); clearResult(); }} required/></label>}
+          </fieldset>
+          {comparing && <fieldset className="journey-fields" disabled={busy}>
+            <legend>Passenger’s journey</legend>
+            {address('riderOrigin')}{address('riderDestination')}
+            <label>Passenger ready at<input type="datetime-local" value={ready} onChange={event => { setReady(event.target.value); clearResult(); }} required/></label>
+          </fieldset>}
+          {canRoute ? <button className="primary wide" disabled={busy || !start || !end || (comparing && (!riderOrigin || !riderDestination))}>
+            {busy ? 'Calculating…' : comparing ? 'Compare journeys' : 'Preview road route'} <ArrowRight className="end-icon" size={17}/>
+          </button> : data.roadPreview ? <button type="button" className="primary wide" disabled={!start || !end} onClick={signInWithPlaces}>Sign in to preview route <ArrowRight size={17}/></button> :
+            <p className="booking-note">Map pins and coordinates are available. Address search and road estimates are pending provider setup.</p>}
+          {picking && <p role="status">Select {labels[picking].toLowerCase()} on the map.</p>}
+          <Failure value={error}/>
+          {data.roadPreview && <Attribution/>}
+        </form>
+        {offer && <section className="draft-controls" aria-label="Offer draft">
+          <div className="two-fields">
+            <label>Departure<input type="datetime-local" value={departure} onChange={event => { setDeparture(event.target.value); setDraftNote(''); }}/></label>
+            <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); setDraftNote(''); }}>
+              {[1,2,3,4,5,6].map(number => <option key={number}>{number}</option>)}</select></label>
           </div>
-          <form className="search-form" onSubmit={submit}>
-            <fieldset className="journey-fields" disabled={busy}>
-              <legend>{comparing ? 'Driver’s journey' : 'Your journey'}</legend>
-              <Address label="Start" value={start} onSelect={setStart}/>
-              <Address label="Destination" value={end} onSelect={setEnd}/>
-              {comparing && <label>Driver departs<input type="datetime-local" value={departure} onChange={event => setDeparture(event.target.value)} required/></label>}
-            </fieldset>
-            {comparing && <fieldset className="journey-fields" disabled={busy}>
-              <legend>Passenger’s journey</legend>
-              <Address label="Passenger pickup area" value={riderOrigin} onSelect={setRiderOrigin}/>
-              <Address label="Passenger destination" value={riderDestination} onSelect={setRiderDestination}/>
-              <label>Passenger ready at<input type="datetime-local" value={ready} onChange={event => setReady(event.target.value)} required/></label>
-            </fieldset>}
-            <button className="primary wide" disabled={busy || !start || !end || (comparing && (!riderOrigin || !riderDestination))}>
-              {busy ? 'Calculating…' : comparing ? 'Compare journeys' : 'Find route'} <ArrowRight className="end-icon" size={17}/>
-            </button>
-            <Failure value={error}/>
-          </form>
-        </>}
-        {!data.bookingsOpen && <p className="booking-note">Ride booking will open after pilot approval.</p>}
+          <button type="button" className="secondary wide" disabled={!start || !end || !departure || command.busy} onClick={async () => {
+            if (!start || !end || !departure) return;
+            if (!data.actor) { signInWithPlaces(); return; }
+            setDraftNote('');
+            const saved = await command.run('road-draft/create', { origin: start, destination: end, departure: instant(departure), seats });
+            if (saved) setDraftNote('Journey saved to your private drafts.');
+          }}>{data.actor ? 'Save private draft' : 'Sign in to save a draft'}</button>
+          {draftNote && <p role="status">{draftNote}</p>}
+          <Failure value={command.failure}/>
+        </section>}
       </section>
-      <JourneyMap places={[]} path={[]} realLines={lines} styleUrl={data.mapStyle} heading="Pune" caption={lines.length ? 'Estimated road route' : 'Journey map'}/>
+      <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Pune"
+        caption={lines.length ? 'Estimated road route' : 'Street map'}
+        selection={picking ? { label: labels[picking], onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>
     </div>
     {route && <section className="panel section-space" aria-live="polite"><h2>Route estimate</h2>
-      <p>{km(route.metres)} km · {mins(route.seconds)} min driving</p><p>Routing by Geoapify. Actual travel times vary.</p></section>}
+      <p>{km(route.metres)} km · {mins(route.seconds)} min driving</p><Attribution/></section>}
     {comparison && <section className="panel section-space" aria-live="polite"><h2>Suggested connections</h2>
       {comparison.reason === 'NO_VETTED_MEETING_POINTS' ? <p>There are no approved pickup or drop-off points for this comparison yet.</p> :
         !comparison.matches.length && <p>No connections fit the walking, timing, and detour limits.</p>}
@@ -113,7 +248,28 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
       <div className="list-stack">{comparison.matches.map(match => <article key={match.pickup.id + match.dropoff.id} className="ride-row">
         <div><h3>{match.pickup.label} → {match.dropoff.label}</h3><p>{formatDate(new Date(match.pickupAt * 1000).toISOString())} · {match.walkingMetres} m walking · {mins(match.driverExtraSeconds)} min extra driving and stops</p></div>
         <button type="button" className="secondary" onClick={() => setSelected(match)}>Show route</button>
-      </article>)}</div>
+      </article>)}</div><Attribution/>
     </section>}
+    {offer && data.actor && <section className="section-space"><h2>Private journey drafts</h2>
+      <Failure value={drafts.error?.message}/>
+      {drafts.isPending && <p role="status">Loading drafts…</p>}
+      {drafts.data?.length === 0 && <p>Choose two locations and save a draft to return to it later.</p>}
+      <div className="list-stack">{drafts.data?.map(draft => <article key={draft.id} className="ride-row">
+        <div><h3>{draft.origin.label} → {draft.destination.label}</h3><p>{formatDate(draft.departure)} · {draft.seats} {draft.seats === 1 ? 'seat' : 'seats'}</p></div>
+        <div className="row-actions"><button type="button" className="secondary" onClick={() => {
+          setFields(value => ({ ...value, pickup: { text: draft.origin.label, place: draft.origin },
+            destination: { text: draft.destination.label, place: draft.destination } }));
+          setSeats(draft.seats); clearResult(); setPicking(null); setDraftNote('Locations loaded into the planner.');
+          setDeparture(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit' }).format(new Date(draft.departure)).replace(' ', 'T'));
+          document.querySelector('.search-panel')?.scrollIntoView({ block: 'nearest' });
+        }}>Load locations</button><button type="button" className="secondary" disabled={command.busy} onClick={() => {
+          if (window.confirm('Remove this private draft?')) void command.run('road-draft/remove', { id: draft.id });
+        }}>Remove</button></div>
+      </article>)}</div>{!!drafts.data?.length && <Attribution/>}
+    </section>}
+    {!home && <p className="booking-note">Public ride booking will open after pilot approval.</p>}
+    {home && <div className="section-heading section-space"><div><h2>Carpool communities</h2><p>Find people who travel the same way.</p></div>
+      <Link className="text-link" to="/communities">Browse communities <ArrowRight size={16}/></Link></div>}
   </>;
 }

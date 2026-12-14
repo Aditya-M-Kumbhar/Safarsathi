@@ -165,6 +165,9 @@ class Api {
     });
   }
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
+  @Get('me/road-drafts') drafts(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => market.roadDrafts((await actor(req)).id));
+  }
   @Get('me/notifications') inbox(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => notifications(db, (await actor(req)).id));
   }
@@ -210,9 +213,10 @@ class Api {
   }
   @Post('road/places') roadPlaces(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
-      const account = await actor(req);
       const { text } = z.object({ text: z.string().trim().min(3).max(120) }).strict().parse(req.body);
-      return roadProvider().autocomplete(account.id, text);
+      const search = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+      const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
+      return roadProvider().autocomplete('guest:' + bucket, search);
     });
   }
   @Post('road/preview') roadRoute(@Req() req: Request, @Res() res: Response) {
@@ -257,7 +261,7 @@ class Api {
   }
   @Post('commands/:domain/:action') command(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
-      if (req.params.domain !== 'community' && req.params.domain !== 'invite') requireFixtureTrips();
+      if (!['community','invite','road-draft'].includes(String(req.params.domain))) requireFixtureTrips();
       return market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
         req.params.domain + '/' + req.params.action, req.body);
     });
@@ -270,6 +274,7 @@ class AppModule {}
 const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'], bodyParser: false });
 const server = app.getHttpAdapter().getInstance() as express.Express;
 server.disable('x-powered-by');
+if (config.trustProxyHops) server.set('trust proxy', config.trustProxyHops);
 server.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff').set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY');
   if (identity) res.set('Strict-Transport-Security', 'max-age=31536000');
@@ -282,7 +287,7 @@ server.use((req, res, next) => {
       res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the SafarSathi app.' });
       return;
     }
-    if (identity && !identity.acceptsCsrf(cookieValue(req, webCookie), req.get('X-CSRF-Token'))) {
+    if (identity && req.path !== '/api/v1/road/places' && !identity.acceptsCsrf(cookieValue(req, webCookie), req.get('X-CSRF-Token'))) {
       res.status(403).json({ code: 'CSRF_REJECTED', message: 'Refresh this page or sign in again to continue.' });
       return;
     }

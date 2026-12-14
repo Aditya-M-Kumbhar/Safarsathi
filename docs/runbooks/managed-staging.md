@@ -5,8 +5,21 @@ Use a separate Supabase project and database for the managed profile. Safar Sath
 1. Enable Google under Supabase Authentication > Sign In / Providers. Add the Supabase Google callback shown in its dashboard as an authorized Google OAuth redirect URI. Set the Supabase Site URL to the exact hosted app origin and allowlist `https://your-app.example/api/v1/auth/callback`. The fixed callback uses a signed HttpOnly cookie for its one-use PKCE attempt. Use a current asymmetric ES256 or RS256 signing key and a Supabase publishable key. Set only the necessary OAuth test users until approval.
 2. Use authenticated PostgreSQL with `sslmode=verify-full` and a trusted certificate chain. Use a privileged migration account for `pnpm db:migrate` and a separate runtime account with usage on the application schema and DML on app-owned tables only. Revoke implicit application-table access from public client roles. Use a session pooler where the host requires IPv4.
 3. Add the variables from `.env.example` through the service dashboard. Generate three distinct 32-byte keys with `openssl rand -hex 32`. Never send or commit keys. Use a dedicated Geoapify project and confirm its quota, geographic conditions, and applicable attribution and caching terms.
-4. Build the repository Dockerfile on an owner-approved Render service and use `APP_ENV=pilot`, `HOST=0.0.0.0`, and the exact HTTPS `PUBLIC_APP_URL`. Configure the health check on `/api/v1/ready`. Set approved migrations to run outside startup. Keep booking approval closed. The managed mode supports sign-in and route planning.
+4. Use the repository's `render.yaml` to create a manually deployed pilot Web Service, or create a Docker Web Service pointing at the root Dockerfile. Use `APP_ENV=pilot`, `HOST=0.0.0.0`, and the exact HTTPS `PUBLIC_APP_URL`. Use `/api/v1/ready` for the health check. Run migrations before deployment from an isolated environment. Leave `TRUST_PROXY_HOPS=0` unless the app is reachable exclusively through one trusted reverse proxy whose forwarding behavior has been verified.
 5. Run the real Google consent, cancel, wrong-browser callback, refresh and sign-out scenarios using a staging test account. Verify a few known Pune addresses and walking routes. Assess the local service terms and record evidence before adding any vetted meeting-point records.
+
+## Configuration to collect
+
+| Setting | Source |
+| --- | --- |
+| `GEOAPIFY_API_KEY` | Create a project in [Geoapify MyProjects](https://myprojects.geoapify.com/), then copy its server-side key from **API keys**. A single key serves autocomplete and routing. The free plan advertises 3,000 daily credits and requires attribution. [Geoapify pricing](https://www.geoapify.com/pricing/) |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Open the Supabase project's **Connect** dialog or **Settings → API Keys**. Use the project HTTPS URL and the publishable key. [Supabase keys](https://supabase.com/docs/guides/getting-started/api-keys) |
+| Google OAuth client ID and secret | Create a **Web application** OAuth client in [Google Cloud](https://console.cloud.google.com/apis/credentials). Use the callback from Supabase's Google provider settings. Paste the values into Supabase's Google provider settings. [Provider setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) |
+| `DATABASE_URL`, `DATABASE_MIGRATION_URL` | Use the project database connection details from Supabase **Connect**. Supply a restricted runtime account and a separate migration account with verified TLS. Keep the migration URL out of the web service configuration. |
+| `SESSION_ENCRYPTION_KEY`, `INVITE_HMAC_KEY`, `CSRF_SECRET` | Run `openssl rand -hex 32` separately for each setting. |
+| `PUBLIC_APP_URL` | The exact HTTPS origin assigned by the host. |
+
+OpenFreeMap supplies the basemap without a key. Typed search runs over a separately bounded server-side quota, including before sign-in. The service never forwards its Geoapify key to the browser. [OpenFreeMap](https://openfreemap.org/)
 
 ## Meeting point operations
 

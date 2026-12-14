@@ -82,6 +82,11 @@ paths:
       security: [{ managedCookie: [] }, { fixtureCookie: [] }]
       responses:
         '200': { description: Private recent in-app updates }
+  /me/road-drafts:
+    get:
+      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      responses:
+        '200': { description: Account-owned road journey drafts with selected locations and departure }
   /notifications/{id}/read:
     post:
       security: [{ managedCookie: [] }, { fixtureCookie: [] }]
@@ -137,7 +142,8 @@ paths:
         '200': { description: Ordered fixture matches with segment pickup and drop times and partial flag }
   /road/places:
     post:
-      security: [{ managedCookie: [] }, { fixtureCookie: [] }]
+      security: []
+      description: Same-origin autocomplete available before sign-in with a separate quota.
       requestBody:
         required: true
         content:
@@ -224,6 +230,8 @@ paths:
       security: [{ fixtureCookie: [] }]
       description: |
         Commands accept a UUID idempotency key. An identical accepted command may return its stored result.
+        road-draft/create accepts origin and destination place objects with id, label and point, plus departure and seats.
+        road-draft/remove accepts the id of an account-owned draft.
         Use community/create with name, category, description; community/join or community/leave with id; community/approve or
         community/reject with id and member; community/invite with id and uses; invite/revoke with id;
         community/role, community/suspend, community/restore and community/transfer-owner with id and member;
@@ -231,7 +239,7 @@ paths:
         destination, departure, seats, public, communities and optional repeat days and until; ride/request with id, origin, destination, seats,
         pickupAt; offer/accept, offer/decline, ride/cancel or booking/cancel with id.
       parameters:
-        - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking] } }
+        - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking, road-draft] } }
         - { name: action, in: path, required: true, schema: { type: string } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
       requestBody:

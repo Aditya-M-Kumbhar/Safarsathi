@@ -1,21 +1,22 @@
 # SafarSathi implementation status
 
-Checkpoint dated 13 December 2026. The local marketplace and managed sign-in and route planning are implemented with provider-contract test evidence.
+Checkpoint dated 14 December 2026. The booking demo and managed sign-in and route planner have provider-contract and browser-test evidence.
 
 ## Running code
 
-- React web app with native keyboard controls, responsive five-item navigation, fixture route map and optional OpenFreeMap basemap.
+- React web app with keyboard controls, responsive navigation and a live OpenFreeMap basemap by default. The main site uses typed Pune address suggestions once Geoapify is configured, plus map pins and coordinate entry. Preset stops are confined to the booking demo.
 - Fixture profiles and signed same-origin sessions, General and approved community scopes, community creation, owner approval and rejection, and expiring invitations with atomic usage and revocation.
 - Directed fixed-stop journey preview, private and public publication, segment search, passenger requests, driver consent, participant booking details, cancellation, capacity release and idempotent command handling.
 - PostgreSQL migration 001, embedded local development database, optional networked PostgreSQL driver, container and Compose definitions, CI and a versioned requirements ledger.
 - PostgreSQL migrations 002–003 add deployment isolation, encrypted managed sessions, PKCE attempts, route quotas, and approvals for vetted meeting points. Google OAuth and Geoapify are exercised in automated tests against synthetic upstream responses. Road comparison includes directed walking, timed stops, bounded detour and arrival checks.
 - Migration 004 adds a retrying notification worker, private inbox updates, safety reporting, and an audited staff queue. Supabase TOTP verification rotates the local session before an assigned staff member can review reports or manage intake. Intake is closed by default and does not provide emergency dispatch.
 - Migration 005 adds bounded recurring departures in India Standard Time, per-departure exceptions, and community roles with audited access changes and protected ownership transfer. A published series materializes its selected departures together. An overlap rejects the series and leaves existing rides intact.
+- Migration 006 adds privately saved road-journey drafts. Guest autocomplete runs through the same-origin API and a durable quota. Browser tests exercise keyboard selection, arbitrary coordinates, map pins and draft persistence. Docker and the Render Blueprint include readiness checks.
 - The site uses the supplied Safar Sathi brand artwork and a simplified mobile and desktop layout.
 
 ## Decisions and limits
 
-The fixture booking implementation uses fixed synthetic stops and a global transaction lock. The managed journey planner accepts addresses and routes through approved meeting points. Provider road coverage and legal pedestrian access still need field verification. Vehicle evidence, route edits, recurring-series edits, live location, and external push delivery remain open.
+The fixture booking implementation uses fixed synthetic stops and a global transaction lock. The managed journey planner accepts real addresses and user-selected coordinates, and compares routes through approved meeting points. The local live map rendered OpenFreeMap tiles. Address and routing provider tests used simulated responses. Real marketplace publication, provider road coverage, legal pedestrian access, vehicle evidence, recurring-series edits, live location, and external push delivery remain open.
 
 A public ride release remains blocked. Managed startup validates HTTPS, PostgreSQL TLS, provider settings and the environment’s database identity. Real Google consent and MFA on staging, field route validation, native tracking, safety staffing, broader admin workflows, pricing approval and payments, and compliance work remain outstanding.
 

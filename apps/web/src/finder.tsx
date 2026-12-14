@@ -1,11 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowDownUp, ArrowRight, ArrowUpRight, CarFront, Globe2, MapPin, Route, Search } from 'lucide-react';
+import { ArrowDownUp, ArrowRight, CarFront, Globe2, Route, Search } from 'lucide-react';
 import { shortestPath, type Path } from '../../../packages/geo/index.ts';
 import { fixtureEdges } from '../../../packages/test-fixtures/index.ts';
 import { scheduledDates } from '../../../packages/geo/schedules.ts';
 import { api, type Bootstrap, type Match, type Results } from './api.ts';
-import { CommunityCard } from './groups.tsx';
 import { JourneyMap } from './map.tsx';
 import { Empty, Failure, formatDate, instant, localInput, name, PageTitle, PlaceField, useCommand } from './ui.tsx';
 
@@ -15,7 +14,7 @@ function SeatSelect({ value, change }: { value: number; change: (value: number) 
   </select></label>;
 }
 
-export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean }) {
+export function Finder({ data }: { data: Bootstrap }) {
   const query = new URLSearchParams(useLocation().search);
   const [origin, setOrigin] = useState(query.get('origin') || 'wakad');
   const [destination, setDestination] = useState(query.get('destination') || 'coep');
@@ -32,9 +31,8 @@ export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean
   function reset() { setResult(null); setFocus([]); }
   async function search(event: FormEvent) {
     event.preventDefault();
-    const next = '/find?' + new URLSearchParams({ origin, destination, earliest });
+    const next = '/demo/find?' + new URLSearchParams({ origin, destination, earliest });
     if (!data.actor) { navigate('/auth?next=' + encodeURIComponent(next)); return; }
-    if (home) { navigate(next); return; }
     setFailure('');
     reset();
     if (origin === destination) { setFailure('Choose a different destination.'); return; }
@@ -48,31 +46,28 @@ export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean
     if (response) navigate('/inbox', { state: { requested: true } });
   }
   return <>
-    {home ? <div className="hero-heading">
-      <h1>Carpool in Pune</h1><p>Find a seat or share a ride you’re already taking.</p></div>
-      : <PageTitle title="Find a ride" description="Choose your pickup, destination, and when you’re ready to leave."/>}
+    <PageTitle title="Find a demo ride" description="Try the booking flow with sample journeys and stops."/>
     <div className="journey-grid">
       <div className="search-panel">
-        <div className="trip-tabs"><span className="selected"><Search size={17}/> Find a ride</span><Link to="/offer/new"><CarFront size={19}/> Offer a ride</Link></div>
+        <div className="trip-tabs"><span className="selected"><Search size={17}/> Find a demo ride</span><Link to="/demo/offer"><CarFront size={19}/> Offer a demo ride</Link></div>
         <form onSubmit={search} className="search-form" onChange={reset}>
           <div className="field-pair">
             <PlaceField label="Pickup" value={origin} change={setOrigin} data={data}/>
             <button className="swap" aria-label="Swap pickup and destination" type="button" onClick={() => { setOrigin(destination); setDestination(origin); reset(); }}><ArrowDownUp size={17}/></button>
             <PlaceField destination label="Destination" value={destination} change={setDestination} data={data}/>
           </div>
-          {!home && <div className="two-fields">
+          <div className="two-fields">
             <label>Ready to leave <input type="datetime-local" value={earliest} onChange={event => setEarliest(event.target.value)} required/></label>
             <SeatSelect value={seats} change={setSeats}/>
-          </div>}
-          {!home && memberships.length > 0 && <label>Search in <select value={scope} onChange={event => setScope(event.target.value)}>
+          </div>
+          {memberships.length > 0 && <label>Search in <select value={scope} onChange={event => setScope(event.target.value)}>
             <option value="general">General Platform</option>{memberships.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
           <button className="primary wide" disabled={busy}><Search size={18}/>{busy ? 'Searching…' : 'Search rides'}<ArrowRight size={18} className="end-icon"/></button>
-          {home && <div className="quick-picks"><small>Explore stops</small>{['baner', 'hinjawadi', 'station'].map(id => <button key={id} type="button" onClick={() => setDestination(id)}><MapPin size={13}/>{name(data, id)}</button>)}</div>}
           <Failure value={failure || cmd.failure}/>
         </form>
       </div>
       <JourneyMap places={data.places} path={focus.length ? focus : shortestPath(fixtureEdges, origin, destination)?.stops ?? [origin, destination]}
-        styleUrl={data.mapStyle} heading="Pune ride map" caption={`${name(data, origin)} to ${name(data, destination)}`}/>
+        styleUrl={data.mapStyle} heading="Pune ride map" caption="Illustrative demo route"/>
     </div>
     {result && <section className="section-space" aria-live="polite"><h2>Available rides</h2>
       {result.partial && <p className="notice">This search checked the first 40 eligible departures.</p>}
@@ -83,10 +78,6 @@ export function Finder({ data, home = false }: { data: Bootstrap; home?: boolean
           <div className="row-actions"><button className="secondary" onClick={() => setFocus(match.path)}>Show route</button><button className="primary" disabled={cmd.busy} onClick={() => void request(match)}>Request seat</button></div>
         </article>)}</div>}
     </section>}
-    {home && <div className="home-below"><div className="section-heading"><div><h2>Find your community</h2><p>Share everyday journeys with people who go your way.</p></div>
-      <Link className="text-link" to="/communities">Explore communities <ArrowUpRight size={16}/></Link></div>
-      <div className="community-grid">{data.communities.slice(0, 3).map(group => <CommunityCard key={group.id} group={group}/>)}</div>
-    </div>}
   </>;
 }
 
@@ -109,7 +100,7 @@ export function OfferRide({ data }: { data: Bootstrap }) {
   const approved = data.communities.filter(group => group.status === 'approved');
   const canPublish = !!data.actor?.verified;
   const occurrences = repeat && departure && until ? scheduledDates(new Date(instant(departure)), until, days) : null;
-  if (!data.actor) return <Navigate to="/auth?next=%2Foffer%2Fnew" replace/>;
+  if (!data.actor) return <Navigate to="/auth?next=%2Fdemo%2Foffer" replace/>;
   async function review(event: FormEvent) {
     event.preventDefault();
     setLoading(true);
@@ -125,7 +116,7 @@ export function OfferRide({ data }: { data: Bootstrap }) {
     if (outcome) navigate('/rides/' + outcome.id);
   }
   return <><PageTitle title="Offer a ride" description="Share seats on a journey you’re already taking."/>
-    {!canPublish && <p className="notice">Publishing requires the verified fixture driver. <Link to="/auth?next=%2Foffer%2Fnew">Switch profile</Link></p>}
+    {!canPublish && <p className="notice">Publishing requires the verified demo driver. <Link to="/auth?next=%2Fdemo%2Foffer">Switch profile</Link></p>}
     <div className="journey-grid"><div className="search-panel"><form className="search-form" onSubmit={review} onChange={() => setPreview(null)}>
       <PlaceField label="Start" value={origin} change={setOrigin} data={data}/>
       <PlaceField destination label="Destination" value={destination} change={setDestination} data={data}/>

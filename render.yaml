@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: safar-sathi-pilot
+    runtime: docker
+    plan: free
+    autoDeployTrigger: "off"
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: APP_ENV
+        value: pilot
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY_HOPS
+        value: "0"
+      - key: PAYMENTS_ENABLED
+        value: "false"
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: SESSION_ENCRYPTION_KEY
+        sync: false
+      - key: INVITE_HMAC_KEY
+        sync: false
+      - key: CSRF_SECRET
+        sync: false

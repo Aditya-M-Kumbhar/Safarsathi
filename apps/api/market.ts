@@ -4,6 +4,7 @@ import { type Actor, type Ride, rideInput, searchInput, communityInput } from '.
 import { places, fixtureEdges, passenger, driver, community } from '../../packages/test-fixtures/index.ts';
 import { shortestPath } from '../../packages/geo/index.ts';
 import { scheduledDates } from '../../packages/geo/schedules.ts';
+import { roadDraftInput } from '../../packages/contracts/road.ts';
 import { availableSeats, projectOrdered, stopTimes } from '../../packages/matching/index.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 
@@ -105,9 +106,32 @@ export class Market {
       WHERE community_id=$1 ORDER BY expires DESC, id LIMIT 100`, [communityId])).rows;
   }
 
+  async roadDrafts(actorId: string) {
+    return (await this.db.query(`SELECT id,origin,destination,departure,seats
+      FROM road_drafts WHERE actor_id=$1 ORDER BY created_at DESC, id LIMIT 25`, [actorId])).rows;
+  }
+
   async command(actor: Actor, key: string, action: string, payload: unknown) {
     const result = await this.mutate(actor, key, action, payload, async tx => {
       switch (action) {
+        case 'road-draft/create': {
+          const value = roadDraftInput.parse(payload);
+          const departure = new Date(value.departure);
+          const clock = await now(tx);
+          if (departure <= clock || departure.getTime() > clock.getTime() + 30 * 86400000)
+            invalid('Choose a departure within the next 30 days.');
+          const count = (await tx.query<{ total: number }>('SELECT count(*)::int AS total FROM road_drafts WHERE actor_id=$1', [actor.id])).rows[0].total;
+          if (count >= 25) conflict('Remove an older journey draft before saving another.');
+          const id = randomUUID();
+          await tx.query('INSERT INTO road_drafts(id,actor_id,origin,destination,departure,seats) VALUES ($1,$2,$3,$4,$5,$6)',
+            [id, actor.id, JSON.stringify(value.origin), JSON.stringify(value.destination), departure, value.seats]);
+          return { id };
+        }
+        case 'road-draft/remove': {
+          const { id } = z.object({ id: z.uuid() }).strict().parse(payload);
+          if (!(await tx.query('DELETE FROM road_drafts WHERE id=$1 AND actor_id=$2 RETURNING id', [id, actor.id])).rows.length) missing();
+          return { id };
+        }
         case 'community/create': {
           const value = communityInput.parse(payload);
           if ((await tx.query('SELECT 1 FROM communities WHERE lower(name)=lower($1)', [value.name])).rows.length)

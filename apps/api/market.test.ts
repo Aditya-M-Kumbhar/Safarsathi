@@ -142,3 +142,18 @@ test('community roles prevent escalation and invitations cannot bypass a suspens
   assert.equal((await market.members(rider.id, id)).find(member => member.id === rider.id)?.role, 'owner');
   await assert.rejects(market.command(rider, randomUUID(), 'community/leave', { id }), isStatus(409));
 });
+
+test('a road draft stores arbitrary selected locations privately and supports idempotent retries', async () => {
+  const owner = await market.actor(driver);
+  const other = await market.actor(passenger);
+  const input = { origin: { id: 'pin1', label: 'Main gate', point: [73.845,18.523] },
+    destination: { id: 'pin2', label: 'North entrance', point: [73.81,18.56] }, seats: 2, departure: future(6) };
+  const key = randomUUID();
+  const draft = await market.command(owner, key, 'road-draft/create', input);
+  assert.deepEqual(await market.command(owner, key, 'road-draft/create', input), draft);
+  assert.equal((await market.roadDrafts(owner.id)).length, 1);
+  assert.deepEqual(await market.roadDrafts(other.id), []);
+  await assert.rejects(market.command(other, randomUUID(), 'road-draft/remove', { id: draft.id }), isStatus(404));
+  await market.command(owner, randomUUID(), 'road-draft/remove', { id: draft.id });
+  assert.deepEqual(await market.roadDrafts(owner.id), []);
+});

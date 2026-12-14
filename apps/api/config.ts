@@ -14,6 +14,9 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (mode !== 'development' && mode !== 'pilot' && mode !== 'production') throw new Error('Unknown APP_ENV.');
   const fixture = mode === 'development';
   const port = Number(env.PORT || 4310);
+  const trustProxyHops = Number(env.TRUST_PROXY_HOPS || 0);
+  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 1)
+    throw new Error('TRUST_PROXY_HOPS must be 0 or 1.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.');
   if (fixture && env.NODE_ENV === 'production') throw new Error('Fixture identity is disabled in production.');
   if (env.PAYMENTS_ENABLED && env.PAYMENTS_ENABLED !== 'false') throw new Error('Payments are unavailable.');
@@ -22,7 +25,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
 
-  const base = { mode, port, origin: origin.origin, host: env.HOST || '127.0.0.1',
+  const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
     geoKey: env.GEOAPIFY_API_KEY || undefined };
