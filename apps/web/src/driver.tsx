@@ -29,7 +29,10 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
           <p>Bring your documents to the review. This form collects vehicle details only.</p>
           <button className="primary" disabled={command.busy}>Request verification</button>
         </form>}
-      {vehicle.data?.state === 'approved' && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
+      <div className="row-actions">
+        <Link className="secondary" to="/journey/offer">Plan a ride and save a draft</Link>
+        {vehicle.data?.state === 'approved' && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
+      </div>
     </section>
   </>;
 }

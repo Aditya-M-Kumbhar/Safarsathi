@@ -39,6 +39,10 @@ test('driver review request sends vehicle details and shows pending status', asy
   await page.getByLabel('Passenger seats').fill('2');
   await page.getByRole('button',{name:'Request verification'}).click();
   await expect(page.getByText('Your request is in the review queue.',{exact:false})).toBeVisible();
+  await page.route('**/api/v1/me/road-drafts', route => route.fulfill({ json:[] }));
+  await page.getByRole('link',{ name:'Plan a ride and save a draft' }).click();
+  await expect(page).toHaveURL(/\/journey\/offer$/);
+  await expect(page.getByRole('button',{ name:'Save private draft' })).toBeVisible();
 });
 
 test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
