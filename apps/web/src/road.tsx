@@ -33,14 +33,30 @@ function restoreDraft(path: string): Fields {
   return fields;
 }
 
+function CoordinateEntry({ label, point, confirm }: {
+  label: string; point?: Point; confirm: (point: Point) => boolean;
+}) {
+  const [latitude, setLatitude] = useState(point ? String(point[1]) : '');
+  const [longitude, setLongitude] = useState(point ? String(point[0]) : '');
+  const [error, setError] = useState('');
+  return <>
+    <div className="two-fields equal-fields">
+      <label>{label} latitude<input inputMode="decimal" value={latitude} onChange={event => setLatitude(event.target.value)}/></label>
+      <label>{label} longitude<input inputMode="decimal" value={longitude} onChange={event => setLongitude(event.target.value)}/></label>
+    </div>
+    <button type="button" className="secondary" onClick={() => {
+      const ok = latitude.trim() && longitude.trim() && confirm([Number(longitude), Number(latitude)]);
+      setError(ok ? '' : 'Enter valid coordinates within the Pune service area.');
+    }}>Set {label.toLowerCase()}</button>
+    <Failure value={error}/>
+  </>;
+}
+
 function Address({ label, field, canSearch, picking, locate, onText, onSelect, onPick, onCoordinates }: {
   label: string; field: Field; canSearch: boolean; picking: boolean; locate?: () => void; onText: (text: string) => void;
   onSelect: (value: RoadPlace) => void; onPick: () => void; onCoordinates: (point: Point) => boolean;
 }) {
   const [debounced, setDebounced] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [coordinateError, setCoordinateError] = useState('');
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const suggestionsId = useId();
@@ -53,6 +69,7 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
     queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced }, undefined, signal) });
   const items = enabled ? results.data ?? [] : [];
   const active = items[highlight];
+  const point = field.place?.point;
   function confirm(place: RoadPlace) { onSelect(place); setHighlight(-1); setFocused(false); }
   return <div className="address-field">
     <label>{label}<input value={field.text} autoComplete="off" maxLength={120}
@@ -76,7 +93,8 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
     </ul>
     {enabled && results.data?.length === 0 && <small>No addresses found. Try a nearby landmark or a different spelling.</small>}
     {enabled && <Failure value={results.error?.message}/>}
-    {field.place && <small role="status">Location set · {field.place.point[1].toFixed(5)}, {field.place.point[0].toFixed(5)}</small>}
+    {point && <small role="status">{field.place?.id.startsWith('pin:') ? 'Pin set' : 'Location set'}{' · '}
+      Lat {point[1].toFixed(6)} · Lng {point[0].toFixed(6)}</small>}
     <details className="manual-pins">
       <summary>Other ways to set {label.toLowerCase()}</summary>
       <div className="address-actions">
@@ -85,15 +103,8 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
       </button>
       {locate && <button type="button" className="secondary" onClick={locate}><LocateFixed size={16}/> Use my location</button>}
       </div>
-      <div className="two-fields equal-fields">
-        <label>{label} latitude<input inputMode="decimal" value={latitude} onChange={event => setLatitude(event.target.value)}/></label>
-        <label>{label} longitude<input inputMode="decimal" value={longitude} onChange={event => setLongitude(event.target.value)}/></label>
-      </div>
-      <button type="button" className="secondary" onClick={() => {
-        const ok = latitude.trim() && longitude.trim() && onCoordinates([Number(longitude), Number(latitude)]);
-        setCoordinateError(ok ? '' : 'Enter valid coordinates within the Pune service area.');
-      }}>Set {label.toLowerCase()}</button>
-      <Failure value={coordinateError}/>
+      <CoordinateEntry key={field.place ? field.place.id + ':' + point?.join(',') : 'empty'}
+        label={label} point={point} confirm={onCoordinates}/>
     </details>
   </div>;
 }
@@ -210,9 +221,9 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
             {address('riderOrigin')}{address('riderDestination')}
             <label>Passenger ready at<input type="datetime-local" value={ready} onChange={event => { setReady(event.target.value); clearResult(); }} required/></label>
           </fieldset>}
-          {canRoute ? <button className="primary wide" disabled={busy || !start || !end || (comparing && (!riderOrigin || !riderDestination))}>
+          {canRoute ? <button className="primary wide" disabled={busy || !!picking || !start || !end || (comparing && (!riderOrigin || !riderDestination))}>
             {busy ? 'Calculating…' : comparing ? 'Compare journeys' : 'Preview road route'} <ArrowRight className="end-icon" size={17}/>
-          </button> : data.roadPreview ? <button type="button" className="primary wide" disabled={!start || !end} onClick={signInWithPlaces}>Sign in to preview route <ArrowRight size={17}/></button> :
+          </button> : data.roadPreview ? <button type="button" className="primary wide" disabled={!!picking || !start || !end} onClick={signInWithPlaces}>Sign in to preview route <ArrowRight size={17}/></button> :
             <p className="booking-note">Map pins and coordinates are available. Address search and road estimates are pending provider setup.</p>}
           {picking && <p role="status">Select {labels[picking].toLowerCase()} on the map.</p>}
           <Failure value={error}/>
@@ -237,7 +248,8 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
       </section>
       <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Pune"
         caption={lines.length ? 'Estimated road route' : 'Street map'}
-        selection={picking ? { label: labels[picking], onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>
+        selection={picking ? { label: labels[picking], point: fields[picking].place?.point,
+          onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>
     </div>
     {route && <section className="panel section-space" aria-live="polite"><h2>Route estimate</h2>
       <p>{km(route.metres)} km · {mins(route.seconds)} min driving</p><Attribution/></section>}

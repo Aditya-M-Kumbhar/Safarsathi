@@ -8,7 +8,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 const puneCentre: Point = [73.8567, 18.5204];
 const defaultZoom = 12.35;
 
-type Selection = { label: string; onPick: (point: Point) => void; onCancel: () => void };
+type Selection = { label: string; point?: Point; onPick: (point: Point) => void; onCancel: () => void };
 
 export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune', caption, realLines, pins = [], selection }: {
   places?: Place[]; path?: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
@@ -26,6 +26,8 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
   const geometryKey = JSON.stringify(realLines ?? [fixturePoints]);
   const pinsKey = JSON.stringify(pins);
   const selecting = Boolean(selection);
+  const selectionLabel = selection?.label;
+  const selectionPoint = selection?.point;
   const demo = realLines === undefined;
 
   useEffect(() => {
@@ -96,10 +98,14 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
   }, [mode, selection]);
 
   useEffect(() => {
-    if (selecting && matchMedia('(max-width: 760px)').matches)
+    if (!selectionLabel) return;
+    if (matchMedia('(max-width: 760px)').matches)
       section.current?.scrollIntoView({ block: 'nearest' });
-    if (selecting && mode === 'live') engine.current?.getCanvas().focus({ preventScroll: true });
-  }, [mode, selecting]);
+    const map = engine.current;
+    if (!map || mode !== 'live') return;
+    if (selectionPoint) map.jumpTo({ center: selectionPoint, zoom: Math.max(map.getZoom(), 17) });
+    map.getCanvas().focus({ preventScroll: true });
+  }, [mode, selectionLabel, selectionPoint]);
 
   function useCentre() {
     const centre = engine.current?.getCenter().wrap();

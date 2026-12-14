@@ -74,7 +74,7 @@ test('mobile layout fits a 320px viewport and the finder works by keyboard', asy
   await page.getByLabel('Pickup longitude').fill('73.85123');
   await page.getByRole('button', { name: 'Set pickup', exact: true }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('Pickup pin');
-  await expect(page.getByText(/Location set · 18.53123, 73.85123/)).toBeVisible();
+  await expect(page.getByText('Pin set · Lat 18.531230 · Lng 73.851230')).toBeVisible();
   await page.getByRole('link', { name: 'Offer a ride', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plan a ride to offer' })).toBeVisible();
 });
@@ -91,32 +91,64 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
   await page.getByRole('button', { name: 'Pick pickup on map' }).click();
   await map.getByRole('button', { name: 'Set pickup at map centre' }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('College main gate');
-  await expect(page.getByText(/Location set · 18.52040, 73.85670/)).toBeVisible();
+  await expect(page.getByText('Pin set · Lat 18.520400 · Lng 73.856700')).toBeVisible();
 });
 
-test('the journey planner sends selected address and pin coordinates to road routing', async ({ page }) => {
-  const origin = [73.85712, 18.52471];
-  const destination = [73.895, 18.548];
+test('refining either search result updates its coordinates and the road routing request', async ({ page }) => {
+  const places = {
+    'Kasba Peth': { id: 'loc-123', label: 'Kasba Peth, Pune', point: [73.85712, 18.52471] },
+    'Yerawada': { id: 'loc-456', label: 'Yerawada, Pune', point: [73.895, 18.548] },
+  };
+  await page.route('https://tiles.openfreemap.org/styles/liberty', route => route.fulfill({ json: {
+    version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf1ea' } }],
+  }, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), roadPreview: true } });
   });
   await page.route('**/api/v1/road/places', async route => {
-    expect(route.request().postDataJSON()).toEqual({ text: 'Kasba Peth' });
-    await route.fulfill({ json: [{ id: 'loc-123', label: 'Kasba Peth, Pune', point: origin }] });
+    const { text } = route.request().postDataJSON() as { text: keyof typeof places };
+    expect(places[text]).toBeDefined();
+    await route.fulfill({ json: [places[text]] });
   });
+  await signIn(page, 'Aarav');
+  await page.goto('/find');
+  const map = page.getByRole('region', { name: 'Journey map' });
+  await expect(map.getByRole('button', { name: 'Zoom in' })).toBeVisible({ timeout: 16000 });
+  for (const [slot, text] of [['Pickup', 'Kasba Peth'], ['Destination', 'Yerawada']] as const) {
+    await page.getByRole('combobox', { name: slot }).fill(text);
+    await page.getByRole('option', { name: places[text].label }).click();
+    await page.getByText('Other ways to set ' + slot.toLowerCase(), { exact: true }).click();
+    await expect(page.getByLabel(slot + ' latitude')).toHaveValue(String(places[text].point[1]));
+    await expect(page.getByLabel(slot + ' longitude')).toHaveValue(String(places[text].point[0]));
+  }
+  async function refinePin(slot: 'Pickup' | 'Destination', original: number[]) {
+    await page.getByRole('button', { name: 'Pick ' + slot.toLowerCase() + ' on map' }).click();
+    await expect(page.getByRole('button', { name: 'Preview road route' })).toBeDisabled();
+    const canvas = map.locator('canvas');
+    const size = await canvas.boundingBox();
+    if (!size) throw new Error('Map canvas is unavailable');
+    await canvas.click({ position: { x: size.width / 2 + 48, y: size.height / 2 + 35 } });
+    await expect(map.getByRole('button', { name: /at map centre/ })).toHaveCount(0);
+    const longitude = Number(await page.getByLabel(slot + ' longitude').inputValue());
+    const latitude = Number(await page.getByLabel(slot + ' latitude').inputValue());
+    expect(longitude).not.toBe(original[0]);
+    expect(latitude).not.toBe(original[1]);
+    expect(Math.abs(longitude - original[0])).toBeLessThan(.003);
+    expect(Math.abs(latitude - original[1])).toBeLessThan(.003);
+    await expect(page.getByText('Pin set · Lat ' + latitude.toFixed(6) + ' · Lng ' + longitude.toFixed(6))).toBeVisible();
+    return [longitude, latitude];
+  }
+  const origin = await refinePin('Pickup', places['Kasba Peth'].point);
+  await expect(page.getByLabel('Destination latitude')).toHaveValue(String(places.Yerawada.point[1]));
+  const destination = await refinePin('Destination', places.Yerawada.point);
+  await expect(page.getByLabel('Pickup longitude')).toHaveValue(String(origin[0]));
+  await expect(page.getByRole('combobox', { name: 'Pickup' })).toHaveValue(places['Kasba Peth'].label);
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveValue(places.Yerawada.label);
   await page.route('**/api/v1/road/preview', async route => {
     expect(route.request().postDataJSON()).toEqual({ origin, destination });
     await route.fulfill({ json: { metres: 2864, seconds: 561, lines: [[origin, destination]], legs: [{ metres: 2864, seconds: 561 }] } });
   });
-  await signIn(page, 'Aarav');
-  await page.goto('/find');
-  await page.getByLabel('Pickup', { exact: true }).fill('Kasba Peth');
-  await page.getByRole('option', { name: 'Kasba Peth, Pune' }).click();
-  await page.getByText('Other ways to set destination', { exact: true }).click();
-  await page.getByLabel('Destination latitude').fill(String(destination[1]));
-  await page.getByLabel('Destination longitude').fill(String(destination[0]));
-  await page.getByRole('button', { name: 'Set destination', exact: true }).click();
   await page.getByRole('button', { name: 'Preview road route' }).click();
   await expect(page.getByRole('heading', { name: 'Route estimate' })).toBeVisible();
   await expect(page.getByText('2.9 km · 10 min driving')).toBeVisible();
@@ -141,7 +173,7 @@ test('guests can type and choose a suggestion with the keyboard before sign-in',
   await pickup.press('ArrowDown');
   await pickup.press('Enter');
   await expect(pickup).toHaveValue('Mhatre Wasti, test result');
-  await expect(page.getByText(/Location set · 18.57900, 73.81500/)).toBeVisible();
+  await expect(page.getByText('Location set · Lat 18.579000 · Lng 73.815000')).toBeVisible();
 });
 
 test('a private ride draft persists after reload and can be removed', async ({ page }) => {
