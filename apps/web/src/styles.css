@@ -172,6 +172,10 @@ a.ride-row:hover{background:#f7fcf6}
 .journey-fields{display:grid;gap:10px;border:0;padding:0}
 .journey-fields legend{padding:0 0 5px}
 .address-field small{display:block;color:var(--muted);margin-top:6px}
+.address-box{margin-top:4px;border:1px solid #cbd8cd;border-radius:8px;background:#fff}
+.address-box:focus-within{outline:3px solid #0b8c67;outline-offset:3px}
+.address-box input:not([type=checkbox]){border:0;background:transparent;outline:0}
+.address-box .address-coordinates{margin:0;padding:0 9px 7px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .suggestions{margin:4px 0 0;padding:2px;border:1px solid var(--line);border-radius:8px;list-style:none}
 .suggestions button{width:100%;text-align:left;display:flex;align-items:center;gap:6px;border:0;background:white;color:var(--ink);padding:8px;min-height:44px;font-size:.85rem;border-radius:5px}
 .suggestions button:hover,.suggestions button[aria-selected=true]{background:var(--soft)}

@@ -59,7 +59,9 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
   const [debounced, setDebounced] = useState('');
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState(-1);
-  const suggestionsId = useId();
+  const inputId = useId();
+  const suggestionsId = inputId + '-suggestions';
+  const coordinatesId = inputId + '-coordinates';
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(field.text.trim()), 350);
     return () => clearTimeout(timer);
@@ -72,19 +74,24 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
   const point = field.place?.point;
   function confirm(place: RoadPlace) { onSelect(place); setHighlight(-1); setFocused(false); }
   return <div className="address-field">
-    <label>{label}<input value={field.text} autoComplete="off" maxLength={120}
-      role="combobox" aria-autocomplete="list" aria-controls={suggestionsId}
-      aria-expanded={items.length > 0} aria-activedescendant={active ? suggestionsId + '-' + highlight : undefined}
-      placeholder="Enter an address, landmark or neighbourhood"
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      onChange={event => { setFocused(true); setHighlight(-1); onText(event.target.value); }}
-      onKeyDown={event => {
-        if (event.key === 'Escape' && focused) { event.preventDefault(); setFocused(false); setHighlight(-1); }
-        if (!items.length) return;
-        if (event.key === 'ArrowDown') { event.preventDefault(); setHighlight(index => (index + 1) % items.length); }
-        if (event.key === 'ArrowUp') { event.preventDefault(); setHighlight(index => (index <= 0 ? items.length : index) - 1); }
-        if (event.key === 'Enter') { event.preventDefault(); confirm(active ?? items[0]); }
-      }}/></label>
+    <label htmlFor={inputId}>{label}</label>
+    <div className="address-box">
+      <input id={inputId} value={field.text} autoComplete="off" maxLength={120}
+        role="combobox" aria-autocomplete="list" aria-controls={suggestionsId} aria-describedby={point ? coordinatesId : undefined}
+        aria-expanded={items.length > 0} aria-activedescendant={active ? suggestionsId + '-' + highlight : undefined}
+        placeholder="Enter an address, landmark or neighbourhood"
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        onChange={event => { setFocused(true); setHighlight(-1); onText(event.target.value); }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && focused) { event.preventDefault(); setFocused(false); setHighlight(-1); }
+          if (!items.length) return;
+          if (event.key === 'ArrowDown') { event.preventDefault(); setHighlight(index => (index + 1) % items.length); }
+          if (event.key === 'ArrowUp') { event.preventDefault(); setHighlight(index => (index <= 0 ? items.length : index) - 1); }
+          if (event.key === 'Enter') { event.preventDefault(); confirm(active ?? items[0]); }
+        }}/>
+      {point && <small className="address-coordinates" id={coordinatesId} role="status">{field.place?.id.startsWith('pin:') ? 'Pin set' : 'Location set'}{' · '}
+        Lat {point[1].toFixed(6)} · Lng {point[0].toFixed(6)}</small>}
+    </div>
     {enabled && results.isFetching && <small role="status">Searching addresses…</small>}
     <ul className="suggestions" role="listbox" id={suggestionsId} aria-label={label + ' suggestions'} hidden={!items.length}>
       {items.map((place, index) => <li key={place.id} role="presentation"><button type="button" tabIndex={-1}
@@ -93,8 +100,6 @@ function Address({ label, field, canSearch, picking, locate, onText, onSelect, o
     </ul>
     {enabled && results.data?.length === 0 && <small>No addresses found. Try a nearby landmark or a different spelling.</small>}
     {enabled && <Failure value={results.error?.message}/>}
-    {point && <small role="status">{field.place?.id.startsWith('pin:') ? 'Pin set' : 'Location set'}{' · '}
-      Lat {point[1].toFixed(6)} · Lng {point[0].toFixed(6)}</small>}
     <details className="manual-pins">
       <summary>Other ways to set {label.toLowerCase()}</summary>
       <div className="address-actions">

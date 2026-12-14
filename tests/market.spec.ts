@@ -74,7 +74,16 @@ test('mobile layout fits a 320px viewport and the finder works by keyboard', asy
   await page.getByLabel('Pickup longitude').fill('73.85123');
   await page.getByRole('button', { name: 'Set pickup', exact: true }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('Pickup pin');
-  await expect(page.getByText('Pin set · Lat 18.531230 · Lng 73.851230')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Pickup' })).toHaveAccessibleDescription('Pin set · Lat 18.531230 · Lng 73.851230');
+  await page.getByText('Other ways to set destination', { exact: true }).click();
+  await page.getByLabel('Destination latitude').fill('18.55840');
+  await page.getByLabel('Destination longitude').fill('73.81295');
+  await page.getByRole('button', { name: 'Set destination', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveAccessibleDescription('Pin set · Lat 18.558400 · Lng 73.812950');
+  const addressBoxes = page.locator('.address-box');
+  await expect(addressBoxes.nth(0).getByRole('status')).toBeVisible();
+  await expect(addressBoxes.nth(1).getByRole('status')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.getByRole('link', { name: 'Offer a ride', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Plan a ride to offer' })).toBeVisible();
 });
@@ -136,7 +145,8 @@ test('refining either search result updates its coordinates and the road routing
     expect(latitude).not.toBe(original[1]);
     expect(Math.abs(longitude - original[0])).toBeLessThan(.003);
     expect(Math.abs(latitude - original[1])).toBeLessThan(.003);
-    await expect(page.getByText('Pin set · Lat ' + latitude.toFixed(6) + ' · Lng ' + longitude.toFixed(6))).toBeVisible();
+    await expect(page.getByRole('combobox', { name: slot })).toHaveAccessibleDescription(
+      'Pin set · Lat ' + latitude.toFixed(6) + ' · Lng ' + longitude.toFixed(6));
     return [longitude, latitude];
   }
   const origin = await refinePin('Pickup', places['Kasba Peth'].point);
