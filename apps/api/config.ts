@@ -9,6 +9,14 @@ function httpsUrl(value: string, label: string) {
   return url;
 }
 
+export function requireVerifiedDatabaseUrl(value: string) {
+  const database = new URL(value);
+  if (!['postgres:', 'postgresql:'].includes(database.protocol) ||
+      database.searchParams.get('sslmode') !== 'verify-full' ||
+      database.searchParams.get('uselibpqcompat') === 'true')
+    throw new Error('Managed database connections require verified TLS (sslmode=verify-full).');
+}
+
 export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const mode = env.APP_ENV || 'development';
   if (mode !== 'development' && mode !== 'pilot' && mode !== 'production') throw new Error('Unknown APP_ENV.');
@@ -37,12 +45,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
     return value;
   }
   httpsUrl(origin.href, 'PUBLIC_APP_URL');
-  const database = new URL(required('DATABASE_URL'));
-  if (!['postgres:', 'postgresql:'].includes(database.protocol) ||
-      database.searchParams.get('sslmode') !== 'verify-full' ||
-      database.searchParams.get('uselibpqcompat') === 'true') {
-    throw new Error('Managed database connections require verified TLS (sslmode=verify-full).');
-  }
+  requireVerifiedDatabaseUrl(required('DATABASE_URL'));
   const supabase = httpsUrl(required('SUPABASE_URL'), 'SUPABASE_URL');
   if (supabase.href !== supabase.origin + '/') throw new Error('SUPABASE_URL must contain only the project origin.');
   const publishableKey = required('SUPABASE_PUBLISHABLE_KEY');
