@@ -4,6 +4,22 @@ const tripId = '41000000-0000-4000-8000-000000000001';
 const sharingId = '41000000-0000-4000-8000-000000000002';
 const driverId = '10000000-0000-4000-8000-000000000002';
 
+test('visitors can reach the planner when ride bookings are closed', async ({ page }) => {
+  await page.route('**/api/v1/bootstrap', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,
+      managed:{ open:false,canReview:false,canOperate:false },actor:null } });
+  });
+  await page.goto('/find');
+  await expect(page.getByRole('heading', { name:'Bookings are currently closed' })).toBeVisible();
+  await expect(page.getByRole('button', { name:'Search rides' })).toHaveCount(0);
+  await page.getByRole('link', { name:'Open journey planner' }).click();
+  await expect(page.getByRole('combobox', { name:'Pickup', exact:true })).toBeVisible();
+  await page.goto('/offer/new');
+  await expect(page.getByRole('link', { name:'Driver and vehicle verification' })).toHaveAttribute('href','/driver');
+  await expect(page.getByRole('link', { name:'Open journey planner' })).toHaveAttribute('href','/journey/offer');
+});
+
 test('driver review request sends vehicle details and shows pending status', async ({ page }) => {
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();

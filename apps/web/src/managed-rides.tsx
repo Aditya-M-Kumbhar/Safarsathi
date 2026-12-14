@@ -10,9 +10,6 @@ function SignIn() {
   const page = useLocation();
   return <Navigate to={'/auth?next=' + encodeURIComponent(page.pathname)} replace/>;
 }
-function usePoints() {
-  return useQuery({ queryKey: ['managed-meeting-points'], queryFn: () => api<MeetingPlace[]>('managed/points') });
-}
 function PointInput({ label, list, value, change }: {
   label: string; list: MeetingPlace[]; value: string; change: (id: string) => void;
 }) {
@@ -30,7 +27,9 @@ function PointInput({ label, list, value, change }: {
 
 export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offer?: boolean }) {
   const navigate = useNavigate();
-  const points = usePoints();
+  const admitted = !!data.managed?.open;
+  const points = useQuery({ queryKey: ['managed-meeting-points'], enabled: admitted && !!data.actor,
+    queryFn: () => api<MeetingPlace[]>('managed/points') });
   const command = useCommand();
   const [pickup,setPickup] = useState('');
   const [dropoff,setDropoff] = useState('');
@@ -40,9 +39,19 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const [results,setResults] = useState<ManagedTrip[] | null>(null);
   const [error,setError] = useState('');
   const [searching,setSearching] = useState(false);
-  const admitted = data.managed?.open;
-  const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: offer && !!data.actor,
+  const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: admitted && offer && !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
+  if (!admitted) return <>
+    <PageTitle title="Bookings are currently closed" description="You can still look up locations and plan a journey in Pune."/>
+    <section className="panel list-stack" aria-label="Ride options">
+      <div className="row-actions">
+        <Link className="primary" to={offer ? '/journey/offer' : '/journey'}>Open journey planner</Link>
+        {offer && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
+        {data.actor && <Link className="secondary" to="/my-rides">My rides</Link>}
+        {data.managed?.canOperate && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
+      </div>
+    </section>
+  </>;
   if (!data.actor) return <SignIn/>;
   const validVehicle = vehicle.data?.state === 'approved' && !!vehicle.data.valid_until && Date.parse(vehicle.data.valid_until)>Date.now();
   const pins = [pickup,dropoff].flatMap(id => {
@@ -52,7 +61,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   return <><PageTitle title={offer ? 'Offer a ride' : 'Find a ride'} description="Choose approved pickup and drop-off points in Pune."/>
     <div className="journey-grid"><form className="panel form-panel" onSubmit={async event => {
       event.preventDefault(); setError(''); setResults(null);
-      if (!pickup || pickup === dropoff || !admitted) return;
+      if (!pickup || pickup === dropoff) return;
       if (offer) {
         const published = await command.run<{ id: string }>('managed/publish', { pickup,dropoff,departure:instant(departure),seats,community:community || null });
         if (published) navigate('/trip/' + published.id);
@@ -63,7 +72,6 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         finally { setSearching(false); }
       }
     }}>
-      {!admitted && <p className="notice">Real rides are currently closed.</p>}
       {offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
       <Failure value={points.error?.message || vehicle.error?.message}/>
       <PointInput label="Pickup" list={points.data || []} value={pickup} change={value => { setPickup(value); setResults(null); }}/>
@@ -76,7 +84,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         <option value="">General platform</option>
         {data.communities.filter(group => group.status === 'approved').map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></label>}
-      <button className="primary" disabled={!admitted || !pickup || !dropoff || pickup === dropoff || searching || command.busy || (offer && !validVehicle)}>
+      <button className="primary" disabled={!pickup || !dropoff || pickup === dropoff || searching || command.busy || (offer && !validVehicle)}>
         {searching || command.busy ? 'Checking…' : offer ? 'Publish free ride' : 'Search rides'}
       </button>
       <Link className="text-link" to="/journey">Look up an address or preview a road route</Link>
