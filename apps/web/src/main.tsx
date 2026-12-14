@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, CarFront, Compass, Home, Inbox, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import type { Actor } from '../../../packages/contracts/index.ts';
@@ -90,12 +90,35 @@ function Privacy() {
       <p>Saving a journey draft stores the selected locations, departure and seats in your account. You can remove it from the journey planner.</p>
       <p>You can end your session from your profile.</p></div></>;
 }
+function Terms() {
+  return <>
+    <PageTitle title="Terms of Service" description="Using the Safar Sathi website and Pune carpool pilot."/>
+    <article className="panel list-stack">
+      <section><h2>Journey planning and carpooling</h2>
+        <p>You can use Safar Sathi to look up locations and preview routes in Pune. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
+        <p>When bookings are open, Safar Sathi lets approved drivers offer free rides and passengers request seats. A request becomes a confirmed booking only when the driver accepts it. Safar Sathi does not collect fares through the website.</p>
+      </section>
+      <section><h2>Accounts and conduct</h2>
+        <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
+      </section>
+      <section><h2>Driver and passenger responsibilities</h2>
+        <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the approved vehicle and meeting points. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
+        <p>Live location is optional. Drivers choose when to share it during an active ride, and confirmed passengers can view it while sharing is on.</p>
+      </section>
+      <section><h2>Availability and help</h2>
+        <p>Ride features may be paused, and scheduled rides may be cancelled if a meeting point or vehicle is no longer approved. You can check your booking status under <Link to="/my-rides">My rides</Link>.</p>
+        <p>For website or account questions, email <a className="text-link" href="mailto:adityakumbharcompetitive4848@gmail.com">Safar Sathi support</a>. See our <Link className="text-link" to="/privacy">Privacy page</Link> for information about how the site uses your data.</p>
+      </section>
+    </article>
+  </>;
+}
 function App() {
   const bootstrap = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('bootstrap') });
   const data = bootstrap.data;
+  const terms = useMatch('/terms');
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <main className="wrap main" id="main-content">
-      {data ? <Routes>
+      {terms ? <Terms/> : data ? <Routes>
         <Route path="/" element={<RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
@@ -128,7 +151,7 @@ function App() {
     </main>
     <footer className="wrap site-footer"><span>Safar Sathi</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
-        <Link to="/privacy">Privacy</Link><Link to="/safety">Safety centre</Link></div></footer>
+        <Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider>);

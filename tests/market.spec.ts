@@ -207,6 +207,16 @@ test('a private ride draft persists after reload and can be removed', async ({ p
   await expect(page.getByRole('heading', { name: 'North entrance → Aundh gate' })).toHaveCount(0);
 });
 
+test('the terms page is public and linked from the footer', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name:'Terms of Service', exact:true }).click();
+  await expect(page).toHaveURL(/\/terms$/);
+  await page.route('**/api/v1/bootstrap', route => route.abort());
+  await page.reload();
+  await expect(page.getByRole('heading', { name:'Terms of Service', exact:true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name:'Privacy page' })).toHaveAttribute('href','/privacy');
+});
+
 test('the API rejects writes from another origin and preserves API 404s', async ({ request }) => {
   const rejected = await request.post('/api/v1/auth/local', { data: { profile: 'driver' }, headers: { Origin: 'https://unrelated.example' } });
   expect(rejected.status()).toBe(403);
