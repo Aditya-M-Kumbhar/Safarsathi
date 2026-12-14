@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { ManagedVehicle } from '../../../packages/contracts/managed.ts';
+import type { ManagedVehicle, MeetingPlace } from '../../../packages/contracts/managed.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Failure, formatDate, PageTitle, useCommand } from './ui.tsx';
 
@@ -39,10 +40,13 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
   const canOperate = !!data.managed?.canOperate;
   const queue = useQuery({ queryKey: ['managed-verification-queue',data.actor?.id], enabled: canReview,
     queryFn: () => api<ManagedVehicle[]>('managed/verification-queue') });
+  const points = useQuery({ queryKey: ['managed-meeting-points'], enabled: canOperate,
+    queryFn: () => api<MeetingPlace[]>('managed/points') });
+  const [retired, setRetired] = useState<{ cancelled: number; active: number } | null>(null);
   if (!data.actor) return <Navigate to="/auth?next=%2Fadmin%2Ftrips" replace/>;
   if (!canReview && !canOperate) return <><PageTitle title="Ride operations" description="An assigned staff role and current MFA are required."/><Link to="/profile">Open account settings</Link></>;
   return <><PageTitle title="Ride operations" description="Review drivers and vehicles, and control real ride availability."/>
-    <Failure value={command.failure || queue.error?.message}/>
+    <Failure value={command.failure || queue.error?.message || points.error?.message}/>
     {canOperate && <div className="community-grid section-space">
       <form className="panel form-panel" onSubmit={async event => {
         event.preventDefault();
@@ -70,6 +74,28 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
         <label>Rollout approval or closure reference<input name="reference" required minLength={10} maxLength={200}/></label>
         <button className="primary" disabled={command.busy}>{data.managed?.open ? 'Close marketplace' : 'Open approved marketplace'}</button>
         <Link className="text-link" to="/admin/safety">Safety intake settings</Link>
+      </form>
+      <form className="panel form-panel" onSubmit={async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        setRetired(null);
+        if (!window.confirm('Retire this point and cancel scheduled rides that use it?')) return;
+        const result = await command.run<{ cancelled: number; active: number }>('managed/retire-point', {
+          id: values.get('point'), reason: values.get('reason'),
+        });
+        if (result) { setRetired(result); form.reset(); }
+      }}>
+        <h2>Retire a meeting point</h2>
+        <p>Retiring a point cancels scheduled rides that use it and notifies affected drivers and passengers.</p>
+        <label>Approved meeting point<select name="point" required defaultValue="">
+          <option value="">Choose a point</option>
+          {points.data?.map(point => <option value={point.id} key={point.id}>{point.label}</option>)}
+        </select></label>
+        <label>Reason for retirement<input name="reason" required minLength={8} maxLength={200}/></label>
+        <button className="secondary" disabled={command.busy || !points.data?.length}>Retire point</button>
+        {retired && <p role="status">Point retired. Scheduled rides cancelled: {retired.cancelled}.
+          {retired.active > 0 && ` Follow the safety procedure for ${retired.active} active ${retired.active === 1 ? 'ride' : 'rides'}.`}</p>}
       </form>
     </div>}
     {canReview && <section className="list-stack section-space"><h2>Driver and vehicle queue</h2>

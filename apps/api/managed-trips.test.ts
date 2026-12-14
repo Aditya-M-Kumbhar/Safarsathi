@@ -57,7 +57,13 @@ test('managed driver review, publication, concurrent bookings and private tracki
   const departure = future(2);
   const payload = { pickup:stops[0].id,dropoff:stops[1].id,departure,seats:1,community:null };
   await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:503 });
-  await new SafetyOperations(db).setAvailability(ops,{ open:true,reason:'Synthetic supervised test intake' });
+  const safety = new SafetyOperations(db);
+  await safety.setAvailability(ops,{ open:true,reason:'Synthetic supervised test intake' });
+  await cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch));
+  await safety.setAvailability(ops,{ open:false,reason:'Synthetic safety closure' });
+  await safety.setAvailability(ops,{ open:true,reason:'Synthetic safety resumption' });
+  assert.equal((await drivers.settings(ops)).open,false);
+  await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:503 });
   await cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch));
   await assert.rejects(trips.publish(rider,randomUUID(),payload),{ status:409 });
   const key = randomUUID();
@@ -111,8 +117,28 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await assert.rejects(trips.view(outsider,privateTrip.id),{ status:404 });
   await assert.rejects(cmd(outsider,'request',{ id:privateTrip.id,seats:1 },tx =>
     trips.command(tx,outsider,'request',{ id:privateTrip.id,seats:1 })),{ status:404 });
+  const newPoint = { point:[73.84,18.555],label:'Synthetic point to retire',evidence:'Synthetic field review',expiry };
+  const { id:pointId } = await cmd<{ id:string }>(ops,'add-point',newPoint,tx => drivers.addPoint(tx,ops,newPoint));
+  const affected = await trips.publish(owner,randomUUID(),{ ...payload,pickup:pointId,departure:future(5) });
+  const bookingInput = { id:affected.id,seats:1 };
+  const booking = await cmd<{ id:string }>(rider,'request',bookingInput,tx => trips.command(tx,rider,'request',bookingInput));
+  await cmd(owner,'accept',booking,tx => trips.command(tx,owner,'accept',booking));
+  const retirement = { id:pointId,reason:'Synthetic point no longer safe' };
+  await assert.rejects(cmd(reviewer,'retire-point',retirement,tx => drivers.retirePoint(tx,reviewer,retirement)),{ status:403 });
+  assert.deepEqual(await cmd(ops,'retire-point',retirement,tx => drivers.retirePoint(tx,ops,retirement)),
+    { id:pointId,cancelled:1,active:0 });
+  assert.equal((await trips.view(rider,affected.id)).state,'cancelled');
+  assert.equal((await trips.view(rider,affected.id)).bookings[0].state,'cancelled');
+  assert.ok(!(await trips.points()).some(point => point.id === pointId));
+  await dispatchNotifications(db,120);
+  assert.ok((await notifications(db,rider.id)).some(item => item.kind==='ManagedTripCancelled' && item.target_id===affected.id));
+  assert.ok((await notifications(db,owner.id)).some(item => item.kind==='ManagedTripCancelled' && item.target_id===affected.id));
+  assert.equal((await drivers.settings(ops)).open,true);
   const revoke = { id:owner.id,revision:2,decision:'revoked',reason:'Synthetic verification revoked' };
   await cmd(reviewer,'review-vehicle',revoke,tx => drivers.review(tx,reviewer,revoke));
   assert.equal((await trips.view(owner,privateTrip.id)).state,'cancelled');
   await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:409 });
+  const lastRetirement = { ...retirement,id:stops[0].id };
+  await cmd(ops,'retire-point',lastRetirement,tx => drivers.retirePoint(tx,ops,lastRetirement));
+  assert.equal((await drivers.settings(ops)).open,false);
 });

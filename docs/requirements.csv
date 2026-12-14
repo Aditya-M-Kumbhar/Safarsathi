@@ -25,7 +25,7 @@ SAFE-002,Authorized incident queue and real support coverage,apps/api/safety.ts,
 UX-001,Responsive and keyboard E2E and observed usability,apps/web/src,tests/market.spec.ts,pnpm test:e2e,partial,,Real user testing pending,,2.0
 OPS-001,Fresh local startup and fail-closed production config,apps/api/config.ts,,,partial,,Docker verification pending,,2.0
 OPS-002,Backup restore and private object manifest,,,,pending,,Private storage and owner backup drill absent,,2.0
-OPS-003,Quota race and provider outage recovery,,,,pending,,Provider gateway and quota absent,,2.0
+OPS-003,Quota race and provider outage recovery,apps/api/geoapify.ts,apps/api/geoapify.test.ts,pnpm test:integration,partial,Configurable shared daily and guest budgets and synthetic throttle recovery,Hosted quota and outage drills pending,,2.0
 OPS-004,Security review and rollback and release approval,,,,pending,,Independent reviews and approvals pending,,2.0
 WORKER-001,Durable dispatcher retries and dead-letter handling,apps/worker/notifications.ts,apps/api/operations.test.ts,pnpm test:integration,verified,Durable in-app consumer replay and retry exhaustion verified locally,,,2.0
 MOBILE-001,Expo client native build and signing,,,,pending,,Native app not implemented,,2.0

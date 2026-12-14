@@ -21,6 +21,8 @@ Use a separate Supabase project and database for the managed profile. Safar Sath
 
 OpenFreeMap supplies the basemap without a key. Typed search runs over a separately bounded server-side quota, including before sign-in. The service never forwards its Geoapify key to the browser. [OpenFreeMap](https://openfreemap.org/)
 
+The default Geoapify budget is 2,400 credits per UTC day, including at most 1,600 credits for guest autocomplete. Set `GEOAPIFY_DAILY_CREDITS` and `GEOAPIFY_GUEST_DAILY_CREDITS` in Render to match the provider plan and measured demand. Keep the guest limit below the daily limit to reserve credits for signed-in requests. Use the same limits across service instances sharing a database and a provider key. Daily credits do not replace the provider's request-rate limits. [Geoapify pricing and rate limits](https://www.geoapify.com/pricing/)
+
 ## Meeting point operations
 
 The comparator uses currently approved rows in `meeting_points`. An operator must inspect access from the correct side of the street, lawful stopping, walking barriers, and any accessibility concerns before recording coordinates, the evidence reference and the approval expiry. Review and retire unsafe points promptly. The application does not invent approved points. A lack of approved points appears as an empty result with an explanation.

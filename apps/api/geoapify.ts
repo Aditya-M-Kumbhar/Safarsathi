@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { punePoint, wgs84, type Point, type RoadPlace, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
 import { metresBetween } from '../../packages/geo/geometry.ts';
+import { defaultGeoBudget } from './config.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
@@ -20,19 +21,21 @@ const upstreamUnavailable = () => new DomainError(503, 'ROUTING_UNAVAILABLE', 'R
 export class Geoapify {
   private running = 0;
   private pauseUntil = 0;
-  constructor(private readonly db: Database, private readonly key: string, private readonly transport = fetch) {}
+  constructor(private readonly db: Database, private readonly key: string, private readonly transport = fetch,
+    private readonly budget = defaultGeoBudget) {}
 
   private async reserve(actorId: string, cost: number) {
     await this.db.transaction(async tx => {
       const buckets = [
-        ['day', "date_trunc('day', clock_timestamp(), 'UTC')", 2400],
+        ['day', "date_trunc('day', clock_timestamp(), 'UTC')", this.budget.daily],
         ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 22],
         ...(actorId.startsWith('guest:') ? [
-          ['autocomplete-day', "date_trunc('day', clock_timestamp(), 'UTC')", 1600] as const,
+          ['autocomplete-day', "date_trunc('day', clock_timestamp(), 'UTC')", this.budget.guestDaily] as const,
           ['autocomplete-minute', "date_trunc('minute', clock_timestamp())", 90] as const,
         ] : []),
       ] as const;
       for (const [category, bucket, limit] of buckets) {
+        if (cost > limit) throw quota();
         const result = await tx.query(`INSERT INTO route_credits(window_scope,window_start,used)
           VALUES ($1,${bucket},$2) ON CONFLICT (window_scope,window_start) DO UPDATE
           SET used=route_credits.used+EXCLUDED.used WHERE route_credits.used+EXCLUDED.used<=$3 RETURNING used`, [category, cost, limit]);

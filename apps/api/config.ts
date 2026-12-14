@@ -1,6 +1,16 @@
 import { pathToFileURL } from 'node:url';
 
 const defaultMap = 'https://tiles.openfreemap.org/styles/liberty';
+export const defaultGeoBudget = { daily: 2400, guestDaily: 1600 };
+
+function creditLimit(env: NodeJS.ProcessEnv, key: string, fallback: number) {
+  const value = env[key];
+  if (value === undefined || value === '') return fallback;
+  const limit = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000000)
+    throw new Error(key + ' must be a whole number between 1 and 10000000.');
+  return limit;
+}
 
 function httpsUrl(value: string, label: string) {
   const url = new URL(value);
@@ -32,11 +42,17 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
+  const geoBudget = {
+    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', defaultGeoBudget.daily),
+    guestDaily: creditLimit(env, 'GEOAPIFY_GUEST_DAILY_CREDITS', defaultGeoBudget.guestDaily),
+  };
+  if (geoBudget.guestDaily >= geoBudget.daily)
+    throw new Error('GEOAPIFY_GUEST_DAILY_CREDITS must leave credits for signed-in routing.');
 
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined };
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget };
   if (fixture) return { ...base, identity: null };
 
   function required(key: string) {

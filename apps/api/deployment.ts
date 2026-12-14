@@ -28,7 +28,7 @@ export async function verifyDeployment(settings: ManagedSettings, db: Database, 
   const map = z.object({ version: z.literal(8), sources: z.record(z.string(), z.unknown()).refine(value => Object.keys(value).length > 0) })
     .safeParse(await get(settings.mapStyle, 'Street map style'));
   if (!map.success) throw new Error('Configure a MapLibre v8 street map style.');
-  const geo = new Geoapify(db, settings.geoKey, request);
+  const geo = new Geoapify(db, settings.geoKey, request, settings.geoBudget);
   if (!(await geo.autocomplete('deployment-check', 'Shaniwar Wada Pune')).length)
     throw new Error('Geoapify returned no Pune address suggestions.');
   const route = await geo.router('deployment-check').route([[73.85413,18.52114],[73.85592,18.53002]], 'drive');

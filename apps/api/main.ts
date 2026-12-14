@@ -23,7 +23,7 @@ const config = configuration();
 const db = await openDatabase(config.databaseUrl, config.dataDir);
 await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
-const roads = config.geoKey ? new Geoapify(db, config.geoKey) : null;
+const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
 const safety = new SafetyOperations(db);
 async function localKey() {
   await mkdir(config.dataDir, { recursive: true });
@@ -313,6 +313,7 @@ class Api {
             case 'submit-vehicle': return drivers.submit(tx,account,req.body);
             case 'review-vehicle': return drivers.review(tx,account,req.body);
             case 'add-point': return drivers.addPoint(tx,account,req.body);
+            case 'retire-point': return drivers.retirePoint(tx,account,req.body);
             case 'availability': return drivers.availability(tx,account,req.body);
             default: return managedTrips.command(tx,account,action,req.body);
           }

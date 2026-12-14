@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { configuration } from './config.ts';
 import { migrate, openDatabase, type Database } from './db.ts';
 import { Geoapify } from './geoapify.ts';
 
@@ -26,4 +27,36 @@ test('normalizes Geoapify coordinates and only accepts closely snapped route way
   assert.equal((await router.route([[73.8,18.54],[73.81,18.55]], 'drive'))?.seconds, 234);
   distant = true;
   assert.equal(await router.route([[73.8,18.54],[73.81,18.55]], 'drive'), null);
+});
+
+test('Geoapify budget is atomic across instances and preserves credits for signed-in requests', async () => {
+  await db.exec('DELETE FROM route_credits');
+  const { geoBudget } = configuration({ GEOAPIFY_DAILY_CREDITS: '3', GEOAPIFY_GUEST_DAILY_CREDITS: '1' });
+  assert.throws(() => configuration({ GEOAPIFY_DAILY_CREDITS: '1' }), /leave credits/);
+  assert.throws(() => configuration({ GEOAPIFY_DAILY_CREDITS: '3.5' }), /whole number/);
+  let calls = 0;
+  const transport = async () => { calls++; return Response.json({ features: [] }); };
+  const first = new Geoapify(db, 'synthetic-key', transport, geoBudget);
+  const second = new Geoapify(db, 'synthetic-key', transport, geoBudget);
+  const guests = await Promise.allSettled([first.autocomplete('guest:a', 'station'), second.autocomplete('guest:b', 'station')]);
+  assert.equal(guests.filter(result => result.status === 'fulfilled').length, 1);
+  assert.ok(guests.some(result => result.status === 'rejected' && result.reason.status === 429));
+  assert.deepEqual(await second.autocomplete('member:a', 'station'), []);
+  assert.deepEqual(await first.autocomplete('member:b', 'station'), []);
+  await assert.rejects(second.autocomplete('member:c', 'station'), { status: 429 });
+  assert.equal(calls, 3);
+});
+
+test('provider throttling pauses calls and recovers after the cooldown', async ({ mock }) => {
+  await db.exec('DELETE FROM route_credits');
+  mock.timers.enable({ apis: ['Date'] });
+  let calls = 0;
+  const geo = new Geoapify(db, 'synthetic-key', async () => ++calls === 1
+    ? new Response(null, { status: 429 }) : Response.json({ features: [] }));
+  await assert.rejects(geo.autocomplete('member', 'station'), { status: 503 });
+  await assert.rejects(geo.autocomplete('member', 'station'), { status: 503 });
+  assert.equal(calls, 1);
+  mock.timers.tick(31000);
+  assert.deepEqual(await geo.autocomplete('member', 'station'), []);
+  assert.equal(calls, 2);
 });
