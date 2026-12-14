@@ -3,6 +3,7 @@ import type { Actor, Booking, Membership, Offer, Place, Ride } from '../../../pa
 export interface Bootstrap {
   actor: Actor | null; places: Place[]; communities: Membership[]; mapStyle: string;
   mode: 'development' | 'pilot' | 'production'; roadPreview: boolean; bookingsOpen: boolean;
+  managed: { open: boolean; canReview: boolean; canOperate: boolean } | null;
   support: { open: boolean; canReview: boolean; canConfigure: boolean };
 }
 export interface Match { id: string; driver: string; pickup: string; dropoff: string; pickupAt: string; dropoffAt: string; available: number; path: string[] }

@@ -17,8 +17,8 @@ BOOK-002,Concurrent overlapping passenger commitments reject one,apps/api/market
 BOOK-003,Driver or vehicle overlap rejected across trips,apps/api/market.ts,apps/api/market.test.ts,pnpm test:integration,partial,driver overlap exercised,Vehicle identity and shared vehicle checks absent,,2.0
 BOOK-004,Stale route and late payment cannot corrupt booking,apps/api/market.ts,,,pending,,Versioned route edits and payment flow absent,,2.0
 PRICE-001,Exact rounding policy caps and refund invariants,packages/pricing/index.ts,packages/matching/matching.test.ts,pnpm test,partial,integer pricing and budget case,Financing authority and refund ledger absent,,2.0
-TRACK-001,Real Android GPS and authorized reconnect,,,,pending,,Native client and tracking absent,,2.0
-TRACK-002,Stale GPS indicated and collection ends at trip end,,,,pending,,Tracking absent,,2.0
+TRACK-001,Real Android GPS and authorized reconnect,apps/api/managed-trips.ts,tests/managed.spec.ts,pnpm test:e2e,partial,Authorized foreground browser tracking with simulated browser GPS,Native tracking and real device evidence pending,,2.0
+TRACK-002,Stale GPS indicated and collection ends at trip end,apps/api/managed-trips.ts,apps/api/managed-trips.test.ts,pnpm test:integration,partial,Sharing stop and completion clear the current position,Field disconnect and mobile background evidence pending,,2.0
 ETA-001,Pickup drop and walk ETA calibrated in field,packages/matching/index.ts,,,partial,,Synthetic pickup and drop timing only,,2.0
 SAFE-001,Restricted documents and authorized revocable sharing,,,,pending,,Real security and safety workflows absent,,2.0
 SAFE-002,Authorized incident queue and real support coverage,apps/api/safety.ts,apps/api/operations.test.ts,pnpm test:integration,partial,Staff authorization and report lifecycle verified locally,Real support staffing and rehearsal pending,,2.0

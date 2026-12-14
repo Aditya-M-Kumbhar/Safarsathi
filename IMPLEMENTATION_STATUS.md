@@ -12,11 +12,12 @@ Checkpoint dated 14 December 2026. The booking demo and managed sign-in and rout
 - Migration 004 adds a retrying notification worker, private inbox updates, safety reporting, and an audited staff queue. Supabase TOTP verification rotates the local session before an assigned staff member can review reports or manage intake. Intake is closed by default and does not provide emergency dispatch.
 - Migration 005 adds bounded recurring departures in India Standard Time, per-departure exceptions, and community roles with audited access changes and protected ownership transfer. A published series materializes its selected departures together. An overlap rejects the series and leaves existing rides intact.
 - Migration 006 adds privately saved road-journey drafts. Guest autocomplete runs through the same-origin API and a durable quota. Browser tests exercise keyboard selection, arbitrary coordinates, map pins and draft persistence. Docker and the Render Blueprint include readiness checks.
+- Migration 007 adds the managed free-ride marketplace, role-restricted manual driver and vehicle review, whole-trip seat reservations, pickup codes, and consent-based foreground web tracking. The marketplace remains closed until the operator opens approved intake. The application stores review references and expiry dates rather than copies of documents.
 - The site uses the supplied Safar Sathi brand artwork and a simplified mobile and desktop layout.
 
 ## Decisions and limits
 
-The fixture booking implementation uses fixed synthetic stops and a global transaction lock. The managed journey planner accepts real addresses and user-selected coordinates, and compares routes through approved meeting points. The local live map rendered OpenFreeMap tiles. Address and routing provider tests used simulated responses. Real marketplace publication, provider road coverage, legal pedestrian access, vehicle evidence, recurring-series edits, live location, and external push delivery remain open.
+The managed marketplace books whole rides between vetted endpoints. The planner separately compares journeys through approved meeting points. Address and routing provider tests used simulated responses. Browser tracking shares only the latest position during an active ride. Native background tracking, field road validation, verification operations on real accounts, recurring-series edits and external push delivery remain open.
 
 A public ride release remains blocked. Managed startup validates HTTPS, PostgreSQL TLS, provider settings and the environment’s database identity. Real Google consent and MFA on staging, field route validation, native tracking, safety staffing, broader admin workflows, pricing approval and payments, and compliance work remain outstanding.
 
@@ -32,6 +33,6 @@ GitHub Actions is configured to repeat integration tests with a PostGIS service.
 
 1. Provision isolated managed staging using [the managed runbook](docs/runbooks/managed-staging.md) and verify real Google OAuth and Pune provider responses.
 2. Add spatial persistence, operations review for meeting points and provider-aware marketplace availability.
-3. Add vehicle verification, audited launch-policy administration, and indexed resource reservations with PostgreSQL exclusion constraints.
+3. Rehearse the [managed pilot workflows](docs/runbooks/managed-rides.md) with vetted participants. Validate headed mobile devices, live routing, safety staffing, and manual verification before expanding the service.
 
 Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/runbooks/pilot.md) before enabling real services.

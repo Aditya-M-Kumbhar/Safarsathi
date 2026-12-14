@@ -12,6 +12,8 @@ import { Market, DomainError } from './market.ts';
 import { ManagedIdentity } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
+import { DriverOperations } from './drivers.ts';
+import { ManagedTrips } from './managed-trips.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { punePoint, roadPreview } from '../../packages/contracts/road.ts';
 import { matchRoadJourney } from '../../packages/matching/road.ts';
@@ -32,6 +34,8 @@ async function localKey() {
 }
 const key = config.identity ? config.identity.csrfKey : await localKey();
 const market = new Market(db, config.identity?.inviteKey || key);
+const drivers = new DriverOperations(db);
+const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key);
 if (!identity) await market.seed();
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }
@@ -63,6 +67,9 @@ const cookies = { httpOnly: true, sameSite: 'strict' as const, secure: config.or
 const secureCookies = { ...cookies, secure: true, sameSite: 'lax' as const };
 function requireFixtureTrips() {
   if (identity) throw new DomainError(409, 'RIDES_NOT_OPEN', 'Ride bookings are not open in this environment.');
+}
+function requireManaged() {
+  if (!identity) throw new DomainError(404, 'NOT_FOUND', 'Managed ride operations require a configured pilot or production database.');
 }
 function roadProvider() {
   if (!roads) throw new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is unavailable in this environment.');
@@ -97,6 +104,7 @@ class Api {
       const account = await currentActor(req);
       return { mode: config.mode, mapStyle: config.mapStyle, places: identity ? [] : places, bookingsOpen: !identity,
         roadPreview: Boolean(config.geoKey), actor: account, support: await safety.settings(account),
+        managed: identity ? await drivers.settings(account) : null,
         csrfToken: identity?.csrf(cookieValue(req, webCookie)),
         communities: await market.communities(account?.id) };
     });
@@ -167,6 +175,39 @@ class Api {
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
   @Get('me/road-drafts') drafts(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.roadDrafts((await actor(req)).id));
+  }
+  @Get('managed/points') managedPoints(@Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.points(); });
+  }
+  @Get('managed/vehicle') managedVehicle(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return drivers.vehicle((await actor(req)).id); });
+  }
+  @Get('managed/verification-queue') vehicleQueue(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return drivers.queue(await actor(req)); });
+  }
+  @Get('managed/my-trips') myManagedTrips(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.mine(await actor(req)); });
+  }
+  @Post('managed/search') managedSearch(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.search(await actor(req), req.body); });
+  }
+  @Get('managed/trips/:id') managedTrip(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.view(await actor(req), z.uuid().parse(req.params.id)); });
+  }
+  @Get('managed/trips/:id/location') managedLocation(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.location(await actor(req), z.uuid().parse(req.params.id)); });
+  }
+  @Get('managed/bookings/:id/pickup-code') pickupCode(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.passengerPin(await actor(req),z.uuid().parse(req.params.id)); });
+  }
+  @Post('managed/bookings/:id/pickup') pickup(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.recordPickup(await actor(req),z.uuid().parse(req.params.id),req.body); });
+  }
+  @Post('managed/trips/:id/location') managedPosition(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => {
+      requireManaged();
+      return managedTrips.updateLocation(await actor(req), z.uuid().parse(req.params.id), req.body);
+    });
   }
   @Get('me/notifications') inbox(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => notifications(db, (await actor(req)).id));
@@ -261,6 +302,22 @@ class Api {
   }
   @Post('commands/:domain/:action') command(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
+      if (req.params.domain === 'managed') {
+        requireManaged();
+        const account = await actor(req);
+        const key = z.uuid().parse(req.get('Idempotency-Key'));
+        const action = String(req.params.action);
+        if (action === 'publish') return managedTrips.publish(account, key, req.body);
+        return market.mutate<unknown>(account,key,'managed/' + action,req.body,tx => {
+          switch (action) {
+            case 'submit-vehicle': return drivers.submit(tx,account,req.body);
+            case 'review-vehicle': return drivers.review(tx,account,req.body);
+            case 'add-point': return drivers.addPoint(tx,account,req.body);
+            case 'availability': return drivers.availability(tx,account,req.body);
+            default: return managedTrips.command(tx,account,action,req.body);
+          }
+        });
+      }
       if (!['community','invite','road-draft'].includes(String(req.params.domain))) requireFixtureTrips();
       return market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
         req.params.domain + '/' + req.params.action, req.body);
@@ -277,6 +334,7 @@ server.disable('x-powered-by');
 if (config.trustProxyHops) server.set('trust proxy', config.trustProxyHops);
 server.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff').set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY');
+  res.set('Permissions-Policy', 'geolocation=(self)');
   if (identity) res.set('Strict-Transport-Security', 'max-age=31536000');
   if (req.method === 'POST' && req.path.startsWith('/api/')) {
     const origin = req.get('Origin');
@@ -321,12 +379,18 @@ function flushOutbox() {
 }
 const dispatcher = setInterval(flushOutbox, 5000);
 dispatcher.unref();
+const cleanup = setInterval(() => {
+  void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
+    .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));
+}, 60000);
+cleanup.unref();
 flushOutbox();
 let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
   clearInterval(dispatcher);
+  clearInterval(cleanup);
   await app.close();
   await dispatch;
   await db.close();

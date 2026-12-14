@@ -87,6 +87,67 @@ paths:
       security: [{ managedCookie: [] }, { fixtureCookie: [] }]
       responses:
         '200': { description: Account-owned road journey drafts with selected locations and departure }
+  /managed/points:
+    get:
+      responses:
+        '200': { description: Currently vetted public meeting points }
+  /managed/search:
+    post:
+      security: [{ managedCookie: [] }]
+      description: Searches approved endpoint IDs with a start time and seat count within a 24-hour window.
+      responses:
+        '200': { description: Bookable trips visible to this account }
+        '503': { description: Marketplace intake closed }
+  /managed/my-trips:
+    get:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: Driver trips and passenger bookings }
+  /managed/trips/{id}:
+    get:
+      security: [{ managedCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Scoped trip details with participant-only itinerary and vehicle data }
+        '404': { description: Hidden or unavailable trip }
+  /managed/trips/{id}/location:
+    get:
+      security: [{ managedCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Latest position or null for a confirmed participant }
+        '404': { description: Unavailable trip or viewer }
+    post:
+      security: [{ managedCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      description: Active driver submits sharingId and a WGS84 point with accuracy in metres and capturedAt timestamp.
+      responses:
+        '200': { description: Accepted update or ignored replay / throttle }
+        '404': { description: Inactive ride or sharing epoch }
+  /managed/bookings/{id}/pickup-code:
+    get:
+      security: [{ managedCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Short-lived pickup code for the confirmed passenger }
+  /managed/bookings/{id}/pickup:
+    post:
+      security: [{ managedCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Pickup code verified by driver }
+        '400': { description: Incorrect code }
+  /managed/vehicle:
+    get:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: The account's vehicle and review status or null }
+  /managed/verification-queue:
+    get:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: Pending and approved records available to an MFA vehicle reviewer }
+        '403': { description: Reviewer role or MFA required }
   /notifications/{id}/read:
     post:
       security: [{ managedCookie: [] }, { fixtureCookie: [] }]
@@ -232,6 +293,11 @@ paths:
         Commands accept a UUID idempotency key. An identical accepted command may return its stored result.
         road-draft/create accepts origin and destination place objects with id, label and point, plus departure and seats.
         road-draft/remove accepts the id of an account-owned draft.
+        managed/publish accepts approved pickup and dropoff IDs, departure, seat count and optional community UUID or null.
+        managed/request accepts a trip id and seats. managed/accept, managed/decline and managed/cancel-booking
+        take a booking id. managed/start, managed/finish, managed/cancel-trip, managed/share-start and managed/stop-sharing
+        take a trip id. Staff actions are managed/review-vehicle, managed/add-point and managed/availability.
+        managed/submit-vehicle accepts vehicle, plate and seats.
         Use community/create with name, category, description; community/join or community/leave with id; community/approve or
         community/reject with id and member; community/invite with id and uses; invite/revoke with id;
         community/role, community/suspend, community/restore and community/transfer-owner with id and member;
@@ -239,7 +305,7 @@ paths:
         destination, departure, seats, public, communities and optional repeat days and until; ride/request with id, origin, destination, seats,
         pickupAt; offer/accept, offer/decline, ride/cancel or booking/cancel with id.
       parameters:
-        - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking, road-draft] } }
+        - { name: domain, in: path, required: true, schema: { enum: [community, invite, ride, offer, booking, road-draft, managed] } }
         - { name: action, in: path, required: true, schema: { type: string } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
       requestBody:

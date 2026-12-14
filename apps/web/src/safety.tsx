@@ -6,7 +6,7 @@ import { Failure, formatDate, PageTitle } from './ui.tsx';
 
 const categories: Record<string, string> = { 'unsafe-driving': 'Unsafe driving', harassment: 'Harassment', 'wrong-vehicle': 'Wrong vehicle', other: 'Something else' };
 interface Report { id: string; category: string; created_at: string; closed_at: string | null }
-interface QueuedReport extends Report { summary: string; booking_id: string | null }
+interface QueuedReport extends Report { summary: string; booking_id: string | null; managed_booking_id: string | null }
 
 export function Safety({ data }: { data: Bootstrap }) {
   const [query] = useSearchParams();
@@ -34,7 +34,8 @@ export function Safety({ data }: { data: Bootstrap }) {
           const fields = Object.fromEntries(new FormData(form));
           setSending(true); setMessage(''); setError('');
           try {
-            const payload = { ...fields, ...(query.get('booking') ? { bookingId: query.get('booking') } : {}) };
+            const payload = { ...fields, ...(query.get('booking') ? { bookingId: query.get('booking') } : {}),
+              ...(query.get('managedBooking') ? { managedBookingId: query.get('managedBooking') } : {}) };
             const signature = JSON.stringify(payload);
             if (retryKey.current.payload !== signature) retryKey.current = { payload: signature, key: crypto.randomUUID() };
             await api('safety/reports', payload, retryKey.current.key);
@@ -90,6 +91,7 @@ export function SafetyAdmin({ data }: { data: Bootstrap }) {
       {queue.data?.length === 0 && <p>No reports are awaiting review.</p>}
       {queue.data?.map(report => <section className="panel list-stack reported-summary" key={report.id}>
         <h3>{categories[report.category]}</h3><p>{formatDate(report.created_at)}</p><p>{report.summary}</p>
+        {report.managed_booking_id && <p>Managed booking reference {report.managed_booking_id}</p>}
         <form className="form-panel" onSubmit={event => {
           event.preventDefault();
           const reason = new FormData(event.currentTarget).get('reason');

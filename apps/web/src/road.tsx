@@ -268,7 +268,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
         }}>Remove</button></div>
       </article>)}</div>{!!drafts.data?.length && <Attribution/>}
     </section>}
-    {!home && <p className="booking-note">Public ride booking will open after pilot approval.</p>}
+    {!home && !data.managed?.open && <p className="booking-note">Real ride booking is currently closed.</p>}
     {home && <div className="section-heading section-space"><div><h2>Carpool communities</h2><p>Find people who travel the same way.</p></div>
       <Link className="text-link" to="/communities">Browse communities <ArrowRight size={16}/></Link></div>}
   </>;

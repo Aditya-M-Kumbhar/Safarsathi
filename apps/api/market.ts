@@ -73,16 +73,25 @@ export class Market {
     return actor;
   }
 
+  async previousCommand<T>(actor: Actor, key: string, action: string, payload: unknown): Promise<T | undefined> {
+    const hash = createHash('sha256').update(JSON.stringify({ action, payload })).digest('hex');
+    return this.loadCommand<T>(this.db,actor.id,key,hash);
+  }
+
+  private async loadCommand<T>(db: DatabaseQuery, actor: string, key: string, hash: string): Promise<T | undefined> {
+    const previous = (await db.query('SELECT hash,result FROM commands WHERE actor_id=$1 AND key=$2', [actor,key])).rows[0];
+    if (!previous) return undefined;
+    if (previous.hash !== hash) conflict('This command key was already used with different details.');
+    return previous.result as T;
+  }
+
   async mutate<T>(actor: Actor, key: string, action: string, payload: unknown, run: (tx: DatabaseQuery) => Promise<T>): Promise<T> {
     const hash = createHash('sha256').update(JSON.stringify({ action, payload })).digest('hex');
     return this.db.transaction(async tx => {
       // Serializes this local market's workflows, including invitation use and cross-ride time checks.
       await tx.query('SELECT id FROM market_lock WHERE id=1 FOR UPDATE');
-      const previous = (await tx.query('SELECT hash,result FROM commands WHERE actor_id=$1 AND key=$2', [actor.id, key])).rows[0];
-      if (previous) {
-        if (previous.hash !== hash) conflict('This command key was already used with different details.');
-        return previous.result as T;
-      }
+      const previous = await this.loadCommand<T>(tx,actor.id,key,hash);
+      if (previous !== undefined) return previous;
       const result = await run(tx);
       await tx.query('INSERT INTO commands VALUES ($1,$2,$3,$4)', [actor.id, key, hash, JSON.stringify(result)]);
       return result;

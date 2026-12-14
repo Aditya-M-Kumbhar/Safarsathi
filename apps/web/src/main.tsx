@@ -10,6 +10,8 @@ import { CommunityDetail, CommunityDirectory, NewCommunity } from './groups.tsx'
 import { Activity, BookingDetail, RideDetail } from './activity.tsx';
 import { RoadFinder } from './road.tsx';
 import { Safety, SafetyAdmin } from './safety.tsx';
+import { DriverVerification, ManagedOperations } from './driver.tsx';
+import { ManagedRideDetail, ManagedRideForm, ManagedRideList } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import './styles.css';
@@ -72,6 +74,8 @@ function Profile({ data }: { data: Bootstrap }) {
     <span className="avatar large">{data.actor.name[0]}</span><h2>{data.actor.name}</h2>
     <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
+    {data.managed && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
+    {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
     <button className="secondary" onClick={async () => {
       try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
@@ -93,16 +97,22 @@ function App() {
     <main className="wrap main" id="main-content">
       {data ? <Routes>
         <Route path="/" element={<RoadFinder data={data} home/>}/>
-        <Route path="/find" element={<RoadFinder data={data}/>}/>
+        <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
-        <Route path="/offer/new" element={<RoadFinder data={data} offer/>}/>
+        <Route path="/journey/offer" element={<RoadFinder data={data} offer/>}/>
+        <Route path="/offer/new" element={data.managed ? <ManagedRideForm data={data} offer/> : <RoadFinder data={data} offer/>}/>
         {data.mode === 'development' && <>
           <Route path="/demo/find" element={<Finder data={data}/>}/>
           <Route path="/demo/offer" element={<OfferRide data={data}/>}/>
         </>}
         <Route path="/rides/:id" element={<RideDetail data={data}/>}/>
         <Route path="/bookings/:id" element={<BookingDetail data={data}/>}/>
-        <Route path="/my-rides" element={<Activity data={data}/>}/>
+        <Route path="/my-rides" element={data.managed ? <ManagedRideList data={data}/> : <Activity data={data}/>}/>
+        {data.managed && <>
+          <Route path="/trip/:id" element={<ManagedRideDetail data={data}/>}/>
+          <Route path="/driver" element={<DriverVerification data={data}/>}/>
+          <Route path="/admin/trips" element={<ManagedOperations data={data}/>}/>
+        </>}
         <Route path="/inbox" element={<Activity data={data} inbox/>}/>
         <Route path="/communities" element={<CommunityDirectory data={data}/>}/>
         <Route path="/communities/:id" element={<CommunityDetail data={data}/>}/>

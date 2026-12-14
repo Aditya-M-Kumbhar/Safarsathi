@@ -14,6 +14,11 @@ const notificationText: Record<string, string> = {
   RideCancelled: 'A ride was cancelled',
   CommunityMembershipApproved: 'Your community membership was approved',
   CommunityMembershipRejected: 'Your community request was declined',
+  ManagedSeatRequested: 'A passenger requested seats',
+  ManagedBookingConfirmed: 'Your seat request was confirmed',
+  ManagedBookingDeclined: 'Your seat request was declined',
+  ManagedBookingCancelled: 'A passenger cancelled a seat request',
+  ManagedTripCancelled: 'Your ride was cancelled',
 };
 function Updates({ actor }: { actor: string }) {
   const client = useQueryClient();
@@ -25,6 +30,7 @@ function Updates({ actor }: { actor: string }) {
     {items.data?.map(item => <article key={item.event_id} className="ride-row notification-row">
       <div><h3>{notificationText[item.kind] || 'Ride update'}</h3><p>{formatDate(item.created_at)}{item.read_at ? '' : ' · Unread'}</p></div>
       {item.kind.startsWith('Booking') && <Link className="text-link" to={'/bookings/' + item.target_id}>Open booking</Link>}
+      {item.kind.startsWith('Managed') && <Link className="text-link" to={'/trip/' + item.target_id}>Open ride</Link>}
       {!item.read_at && <button className="secondary" onClick={async () => {
         setFailure('');
         try { await api('notifications/' + item.event_id + '/read', {}); await client.invalidateQueries({ queryKey: ['notifications', actor] }); }

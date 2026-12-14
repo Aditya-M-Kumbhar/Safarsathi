@@ -25,7 +25,7 @@ With Docker installed, `docker compose up --build` starts the fixture app and a 
 
 The default street map displays OpenStreetMap data through OpenFreeMap. Fixture routes appear only in the booking demo with an illustrative route label. On the main site, search and choose any supported Pune address or use **Other ways to set pickup/destination** for pins and coordinates.
 
-The managed profile supports Google sign-in, public Pune address suggestions, private journey drafts, road-route preview, and comparison through approved meeting points. Configure a separate staging service using the supplied Dockerfile, Render Blueprint, and [managed staging runbook](docs/runbooks/managed-staging.md). Real bookings remain closed.
+The managed profile supports Google sign-in, Pune address suggestions, journey planning, and free scheduled carpool rides between vetted points. Configure a separate staging service using the Dockerfile, Render Blueprint, and [managed staging runbook](docs/runbooks/managed-staging.md). The marketplace is closed until an authorized operator confirms the prerequisites in the [ride pilot runbook](docs/runbooks/managed-rides.md).
 
 ## Verify
 

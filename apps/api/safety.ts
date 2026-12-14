@@ -8,7 +8,8 @@ export const reportInput = z.object({
   category: z.enum(['unsafe-driving','harassment','wrong-vehicle','other']),
   summary: z.string().trim().min(12).max(1000),
   bookingId: z.uuid().optional(),
-}).strict();
+  managedBookingId: z.uuid().optional(),
+}).strict().refine(value => !value.bookingId || !value.managedBookingId, 'Choose one booking reference.');
 const reasonInput = z.string().trim().min(8).max(300);
 
 export class SafetyOperations {
@@ -30,10 +31,11 @@ export class SafetyOperations {
     const value = reportInput.parse(input);
     return this.db.transaction(async tx => {
       await tx.query('SELECT id FROM people WHERE id=$1 FOR UPDATE', [actor.id]);
-      const previous = (await tx.query<{ id: string; category: string; summary: string; booking_id: string | null }>(`
-        SELECT id,category,summary,booking_id FROM safety_reports WHERE reporter_id=$1 AND request_key=$2`, [actor.id, key])).rows[0];
+      const previous = (await tx.query<{ id: string; category: string; summary: string; booking_id: string | null; managed_booking_id: string | null }>(`
+        SELECT id,category,summary,booking_id,managed_booking_id FROM safety_reports WHERE reporter_id=$1 AND request_key=$2`, [actor.id, key])).rows[0];
       if (previous) {
-        if (previous.category !== value.category || previous.summary !== value.summary || previous.booking_id !== (value.bookingId || null))
+        if (previous.category !== value.category || previous.summary !== value.summary || previous.booking_id !== (value.bookingId || null) ||
+            previous.managed_booking_id !== (value.managedBookingId || null))
           throw new DomainError(409, 'CONFLICT', 'This report key was already used with different details.');
         return { id: previous.id };
       }
@@ -44,9 +46,12 @@ export class SafetyOperations {
       if (value.bookingId && !(await tx.query(`SELECT b.id FROM bookings b JOIN rides r ON r.id=b.ride_id
         WHERE b.id=$1 AND (b.actor_id=$2 OR r.driver_id=$2)`, [value.bookingId, actor.id])).rows.length)
         throw new DomainError(404, 'NOT_FOUND', 'This booking is unavailable.');
+      if (value.managedBookingId && !(await tx.query(`SELECT b.id FROM managed_trip_bookings b JOIN managed_trips t ON t.id=b.trip_id
+        WHERE b.id=$1 AND (b.passenger_id=$2 OR t.driver_id=$2)`, [value.managedBookingId,actor.id])).rows.length)
+        throw new DomainError(404,'NOT_FOUND','This booking is unavailable.');
       const id = randomUUID();
-      await tx.query('INSERT INTO safety_reports(id,reporter_id,request_key,booking_id,category,summary) VALUES ($1,$2,$3,$4,$5,$6)',
-        [id, actor.id, key, value.bookingId || null, value.category, value.summary]);
+      await tx.query('INSERT INTO safety_reports(id,reporter_id,request_key,booking_id,managed_booking_id,category,summary) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [id, actor.id, key, value.bookingId || null, value.managedBookingId || null, value.category, value.summary]);
       await tx.query('INSERT INTO outbox(id,type,payload) VALUES ($1,$2,$3)',
         [randomUUID(), 'SafetyReportCreated', JSON.stringify({ reportId: id })]);
       return { id };
@@ -65,7 +70,7 @@ export class SafetyOperations {
 
   async queue(actor: Actor) {
     await this.requireRole(actor, 'safety_reviewer');
-    return (await this.db.query(`SELECT id,category,summary,booking_id,created_at FROM safety_reports
+    return (await this.db.query(`SELECT id,category,summary,booking_id,managed_booking_id,created_at FROM safety_reports
       WHERE closed_at IS NULL ORDER BY created_at,id LIMIT 50`)).rows;
   }
 

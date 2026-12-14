@@ -1,0 +1,107 @@
+import { Link, Navigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import type { ManagedVehicle } from '../../../packages/contracts/managed.ts';
+import { api, type Bootstrap } from './api.ts';
+import { Failure, formatDate, PageTitle, useCommand } from './ui.tsx';
+
+export function DriverVerification({ data }: { data: Bootstrap }) {
+  const command = useCommand();
+  const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: !!data.actor,
+    queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
+  if (!data.actor) return <Navigate to="/auth?next=%2Fdriver" replace/>;
+  return <><PageTitle title="Driver verification" description="Request a manual review of your licence, vehicle registration and insurance."/>
+    <section className="panel form-panel">
+      {vehicle.isPending && <p role="status">Loading verification…</p>}
+      {vehicle.data && <p>{vehicle.data.vehicle} · {vehicle.data.plate} · <strong>{vehicle.data.state}</strong>
+        {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p>}
+      <Failure value={vehicle.error?.message || command.failure}/>
+      {vehicle.data?.state === 'pending' ? <p>Your request is in the review queue. Staff will arrange document inspection using the pilot’s approved process.</p> :
+        !vehicle.isPending && !vehicle.error && <form className="form-panel" onSubmit={async event => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),
+            plate:String(fields.get('plate')).replace(/\s+/g,'').toUpperCase(),seats:Number(fields.get('seats')) });
+        }}>
+          <label>Vehicle make, model and colour<input name="vehicle" required minLength={3} maxLength={80}/></label>
+          <label>Registration plate<input name="plate" required maxLength={16} autoComplete="off"/></label>
+          <label>Passenger seats<input name="seats" type="number" min="1" max="6" required defaultValue={1}/></label>
+          <p>Bring your documents to the review. This form collects vehicle details only.</p>
+          <button className="primary" disabled={command.busy}>Request verification</button>
+        </form>}
+      {vehicle.data?.state === 'approved' && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
+    </section>
+  </>;
+}
+
+export function ManagedOperations({ data }: { data: Bootstrap }) {
+  const command = useCommand();
+  const canReview = !!data.managed?.canReview;
+  const canOperate = !!data.managed?.canOperate;
+  const queue = useQuery({ queryKey: ['managed-verification-queue',data.actor?.id], enabled: canReview,
+    queryFn: () => api<ManagedVehicle[]>('managed/verification-queue') });
+  if (!data.actor) return <Navigate to="/auth?next=%2Fadmin%2Ftrips" replace/>;
+  if (!canReview && !canOperate) return <><PageTitle title="Ride operations" description="An assigned staff role and current MFA are required."/><Link to="/profile">Open account settings</Link></>;
+  return <><PageTitle title="Ride operations" description="Review drivers and vehicles, and control real ride availability."/>
+    <Failure value={command.failure || queue.error?.message}/>
+    {canOperate && <div className="community-grid section-space">
+      <form className="panel form-panel" onSubmit={async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        if (await command.run('managed/add-point',{ label:values.get('label'),
+          point:[Number(values.get('longitude')),Number(values.get('latitude'))],evidence:values.get('evidence'),expiry:values.get('expiry') })) form.reset();
+      }}>
+        <h2>Approve a meeting point</h2>
+        <label>Public meeting-point name<input name="label" required minLength={4} maxLength={120}/></label>
+        <div className="two-fields equal-fields"><label>Latitude<input name="latitude" type="number" step="any" required/></label>
+          <label>Longitude<input name="longitude" type="number" step="any" required/></label></div>
+        <label>Field inspection reference<input name="evidence" required minLength={4} maxLength={100}/></label>
+        <label>Approval expiry<input name="expiry" type="date" required/></label>
+        <button className="primary" disabled={command.busy}>Approve point</button>
+      </form>
+      <form className="panel form-panel" onSubmit={async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const reference = new FormData(form).get('reference');
+        if (await command.run('managed/availability',{ open:!data.managed?.open,reference })) form.reset();
+      }}>
+        <h2>Marketplace availability</h2><p>{data.managed?.open ? 'Accepting new rides and bookings' : 'Closed to new rides and bookings'}</p>
+        <p>Opening requires staffed safety intake, approved meeting points, and a reviewed rollout decision.</p>
+        <label>Rollout approval or closure reference<input name="reference" required minLength={10} maxLength={200}/></label>
+        <button className="primary" disabled={command.busy}>{data.managed?.open ? 'Close marketplace' : 'Open approved marketplace'}</button>
+        <Link className="text-link" to="/admin/safety">Safety intake settings</Link>
+      </form>
+    </div>}
+    {canReview && <section className="list-stack section-space"><h2>Driver and vehicle queue</h2>
+      {queue.isPending && <p role="status">Loading review queue…</p>}
+      {queue.data?.length === 0 && <p>No review records.</p>}
+      {queue.data?.map(vehicle => <section className="panel form-panel" key={vehicle.actor_id + vehicle.revision}>
+        <h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} · {vehicle.seat_limit} seats · {vehicle.state}</p>
+        {vehicle.state === 'pending' && <form className="form-panel" onSubmit={async event => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          await command.run('managed/review-vehicle',{ decision:'approved',id:vehicle.actor_id,revision:vehicle.revision,
+            evidence:form.get('evidence'),licence:form.get('licence'),registration:form.get('registration'),insurance:form.get('insurance') });
+        }}>
+          <p>Compare original documents and vehicle details using the approved review procedure.</p>
+          <label>Private review case reference<input name="evidence" minLength={4} maxLength={100} required/></label>
+          <label>Licence expiry<input type="date" name="licence" required/></label>
+          <label>Registration expiry<input type="date" name="registration" required/></label>
+          <label>Insurance expiry<input type="date" name="insurance" required/></label>
+          <button className="primary" disabled={command.busy}>Approve verification</button>
+        </form>}
+        <form className="form-panel" onSubmit={async event => {
+          event.preventDefault();
+          const reason = new FormData(event.currentTarget).get('reason');
+          if (vehicle.state !== 'approved' || window.confirm('Revoke this vehicle and cancel its open rides?')) {
+            await command.run('managed/review-vehicle',{ decision:vehicle.state === 'pending' ? 'rejected' : 'revoked',
+              id:vehicle.actor_id,revision:vehicle.revision,reason });
+          }
+        }}>
+          <label>Reason for rejection or revocation<input name="reason" required minLength={8} maxLength={200}/></label>
+          <button className="secondary" disabled={command.busy}>{vehicle.state === 'pending' ? 'Reject verification' : 'Revoke verification'}</button>
+        </form>
+      </section>)}
+    </section>}
+  </>;
+}

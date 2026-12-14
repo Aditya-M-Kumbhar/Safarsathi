@@ -1,0 +1,62 @@
+import { test, expect } from '@playwright/test';
+
+const tripId = '41000000-0000-4000-8000-000000000001';
+const sharingId = '41000000-0000-4000-8000-000000000002';
+const driverId = '10000000-0000-4000-8000-000000000002';
+
+test('driver review request sends vehicle details and shows pending status', async ({ page }) => {
+  await page.route('**/api/v1/bootstrap', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,
+      managed:{ open:false,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test driver',verified:false } } });
+  });
+  let vehicle: object | null = null;
+  await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ body:JSON.stringify(vehicle),contentType:'application/json' }));
+  await page.route('**/api/v1/commands/managed/submit-vehicle', route => {
+    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12TEST23',seats:2 });
+    vehicle = { actor_id:driverId,vehicle:'Blue test car',plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null };
+    return route.fulfill({ json:{ id:driverId } });
+  });
+  await page.goto('/driver');
+  await page.getByLabel('Vehicle make, model and colour').fill('Blue test car');
+  await page.getByLabel('Registration plate').fill('mh12 test23');
+  await page.getByLabel('Passenger seats').fill('2');
+  await page.getByRole('button',{name:'Request verification'}).click();
+  await expect(page.getByText('Your request is in the review queue.',{exact:false})).toBeVisible();
+});
+
+test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ longitude:73.85,latitude:18.53,accuracy:18 });
+  await page.route('**/api/v1/bootstrap', async route => {
+    const response = await route.fetch();
+    const fixture = await response.json();
+    await route.fulfill({ response,json:{ ...fixture,mode:'pilot',bookingsOpen:false,
+      managed:{ open:true,canReview:false,canOperate:false },
+      actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } });
+  });
+  let state = 'active';
+  const ride = { id:tripId,driver_id:'10000000-0000-4000-8000-000000000002',driver:'Test driver',is_driver:true,
+    pickup:'Approved pickup',dropoff:'Approved destination',departure:new Date().toISOString(),
+    arrival:new Date(Date.now()+600000).toISOString(),seats:2,bookings:[] };
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,state } }));
+  await page.route('**/api/v1/managed/trips/' + tripId + '/location', async route => {
+    if (route.request().method()==='POST') {
+      expect(route.request().postDataJSON()).toMatchObject({ sharingId, point:[73.85,18.53],accuracy:18 });
+      return route.fulfill({ json:{ accepted:true } });
+    }
+    return route.fulfill({ json:{ position:null } });
+  });
+  await page.route('**/api/v1/commands/managed/share-start', route => route.fulfill({ json:{ id:tripId,sharingId } }));
+  await page.route('**/api/v1/commands/managed/finish', route => { state='completed'; return route.fulfill({ json:{ id:tripId } }); });
+  await page.goto('/trip/' + tripId);
+  await expect(page.getByRole('button',{name:'Share my location'})).toBeVisible();
+  const tracked = page.waitForRequest(request => request.url().endsWith('/location') && request.method()==='POST');
+  await page.getByRole('button',{name:'Share my location'}).click();
+  await tracked;
+  await expect(page.getByRole('button',{name:'Stop location sharing'})).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button',{name:'Finish ride'}).click();
+  await expect(page.getByRole('button',{name:'Share my location'})).toHaveCount(0);
+  await expect(page.getByText(/completed/)).toBeVisible();
+});

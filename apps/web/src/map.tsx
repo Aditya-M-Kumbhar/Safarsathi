@@ -76,7 +76,7 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
       ...stops.map((point, index) => ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'Point' as const, coordinates: point } }))
     ] });
     if (selecting) return;
-    const extent = points.length ? points : stops;
+    const extent = points.length ? [...points, ...explicit] : stops;
     if (extent.length > 1) {
       let [west, south] = extent[0];
       let [east, north] = extent[0];

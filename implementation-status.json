@@ -1,9 +1,9 @@
 {
   "version": "2.0",
-  "checkpoint": "managed-identity-operations-schedules",
+  "checkpoint": "managed-rides-verification-and-tracking",
   "date": "2026-12-13",
   "release": "blocked",
-  "migration": "005_schedules_and_roles",
+  "migration": "007_managed_trips",
   "verifiedLocal": [
     "COM-001",
     "COM-002",

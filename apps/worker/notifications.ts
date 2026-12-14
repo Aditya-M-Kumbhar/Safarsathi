@@ -8,6 +8,13 @@ function audience(event: Event): Audience | null {
   const payload = z.record(z.string(), z.unknown()).parse(event.payload);
   const identifier = (key: string) => z.uuid().parse(payload[key]);
   switch (event.type) {
+    case 'ManagedSeatRequested':
+    case 'ManagedBookingConfirmed':
+    case 'ManagedBookingDeclined':
+    case 'ManagedBookingCancelled':
+    case 'ManagedTripCancelled':
+      return { reference: identifier('tripId'), sql: 'SELECT id AS actor_id FROM people WHERE id=ANY($5::uuid[])',
+        explicitActors: z.array(z.uuid()).parse(payload.recipients) };
     case 'PassengerRequestOpened':
       return { reference: identifier('offerId'), sql: `SELECT r.driver_id AS actor_id FROM offers o JOIN rides r ON r.id=o.ride_id WHERE o.id=$1` };
     case 'BookingConfirmed':
