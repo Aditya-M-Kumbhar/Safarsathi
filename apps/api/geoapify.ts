@@ -101,8 +101,11 @@ export class Geoapify {
     if (metrics.mode !== mode || geometry.coordinates.length !== points.length - 1 || metrics.legs.length !== points.length - 1 ||
         metrics.waypoints.length !== points.length || metrics.waypoints.some((waypoint, i) =>
           waypoint.original_index !== i || metresBetween(waypoint.location, points[i]) > snapLimit)) return null;
-    if (geometry.coordinates.some((segment, i) => metresBetween(segment[0], metrics.waypoints[i].location) > 30 ||
-      metresBetween(segment.at(-1)!, metrics.waypoints[i+1].location) > 30)) return null;
+    if (geometry.coordinates.some((segment,i) => {
+      const start = segment[0], end = segment.at(-1)!;
+      return metresBetween(start,points[i])>snapLimit || metresBetween(end,points[i+1])>snapLimit ||
+        metresBetween(start,metrics.waypoints[i].location)>snapLimit || metresBetween(end,metrics.waypoints[i+1].location)>snapLimit;
+    })) return null;
     return { metres: Math.ceil(metrics.distance), seconds: Math.ceil(metrics.time), lines: geometry.coordinates,
       legs: metrics.legs.map(leg => ({ metres: Math.ceil(leg.distance), seconds: Math.ceil(leg.time) })) };
   }

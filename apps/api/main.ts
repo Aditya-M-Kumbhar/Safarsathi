@@ -97,7 +97,12 @@ async function handle(res: Response, run: () => Promise<unknown> | unknown) {
 class Api {
   @Get('health') health(@Res() res: Response) { return handle(res, () => ({ ready: true, mode: config.mode })); }
   @Get('ready') ready(@Res() res: Response) {
-    return handle(res, async () => { await db.query('SELECT 1'); return { ready: true }; });
+    return handle(res, async () => {
+      await db.query('SELECT 1');
+      const revision = process.env.RENDER_GIT_COMMIT;
+      if (revision && /^[a-f0-9]{40}$/.test(revision)) res.set('X-Deployment-Revision',revision);
+      return { ready: true };
+    });
   }
   @Get('bootstrap') bootstrap(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {

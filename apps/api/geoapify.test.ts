@@ -32,6 +32,19 @@ test('normalizes Geoapify coordinates and only accepts closely snapped route way
   assert.equal(await router.route([[73.8,18.54],[73.81,18.55]], 'drive'), null);
 });
 
+test('accepts the road near a city centre and rejects a distant road endpoint', async () => {
+  let snappedLatitude = 40.71315;
+  const geo = new Geoapify(db,'synthetic-key',async () => Response.json({ features:[{
+    geometry:{ type:'MultiLineString',coordinates:[[[-74.006,snappedLatitude],[-71.0589,42.36054]]] },
+    properties:{ mode:'drive',distance_units:'meters',distance:347849,time:13901.224,legs:[{ distance:347849,time:13901.224 }],
+      waypoints:[{ location:[-74.006,40.7128],original_index:0 },{ location:[-71.0589,42.3601],original_index:1 }] },
+  }] }));
+  const router = geo.router('city-centre-test');
+  assert.equal((await router.route([[-74.006,40.7128],[-71.0589,42.3601]],'drive'))?.metres,347849);
+  snappedLatitude=40.72;
+  assert.equal(await router.route([[-74.006,40.7128],[-71.0589,42.3601]],'drive'),null);
+});
+
 test('Geoapify budget is atomic across instances and preserves credits for signed-in requests', async () => {
   await db.exec('DELETE FROM route_credits');
   const { geoBudget } = configuration({ GEOAPIFY_DAILY_CREDITS: '3', GEOAPIFY_GUEST_DAILY_CREDITS: '1' });
