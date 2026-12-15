@@ -54,7 +54,7 @@ The hosted deployment runs in pilot mode. Benchmark figures describe synthetic w
 
 ## Android app
 
-Safar Sathi for Android uses the hosted site in a Trusted Web Activity. It shares the same accounts, rides, and maps as the website and requires a network connection. The APK supports Android 6.0 and later. A Trusted Web Activity-compatible browser such as Chrome provides the full-screen experience.
+Safar Sathi for Android uses the hosted site in a Trusted Web Activity. It shares the same accounts, rides, and maps as the website and requires a network connection. The APK supports Android 7.0 and later. A Trusted Web Activity-compatible browser such as Chrome provides the full-screen experience.
 
 [Build and verify the Android APK](android/README.md).
 
