@@ -1,8 +1,10 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
-import { tripInput, tripLocation, tripSearch } from '../../packages/contracts/managed.ts';
+import { ridePhoneInput, ridePins, tripInput, tripLocation, tripSearch,
+  type RideMatch, type RidePins } from '../../packages/contracts/managed.ts';
 import type { Point, RoadRoute, RoutingPort } from '../../packages/contracts/road.ts';
+import { projections } from '../../packages/geo/geometry.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 import type { Market } from './market.ts';
 import { DomainError } from './market.ts';
@@ -25,6 +27,28 @@ const usableVehicle = `(v.state='pending' OR (v.state='approved' AND v.valid_unt
 const usableEndpoints = `(p.source='driver' OR p.approved_until>t.arrival) AND (d.source='driver' OR d.approved_until>t.arrival)`;
 const tripId = z.object({ id: z.uuid() }).strict();
 const minute = 60000;
+const pageSize = 30;
+const routeCandidates = 250;
+
+function routeMatch(lines: Point[][], pins: RidePins): RideMatch | null {
+  const pickups = projections(lines,pins.pickup,900);
+  const dropoffs = projections(lines,pins.dropoff,900);
+  let index = 0;
+  let nearest: (typeof pickups)[number] | undefined;
+  let best: RideMatch | null = null;
+  for (const dropoff of dropoffs) {
+    while (index < pickups.length && pickups[index].progress <= dropoff.progress - 100) {
+      const pickup = pickups[index++];
+      if (!nearest || pickup.metresFromPath < nearest.metresFromPath) nearest = pickup;
+    }
+    if (!nearest) continue;
+    const candidate = { pickup:nearest.point,dropoff:dropoff.point,pickupDistance:Math.round(nearest.metresFromPath),
+      dropoffDistance:Math.round(dropoff.metresFromPath),sharedMetres:Math.round(dropoff.progress-nearest.progress) };
+    if (!best || candidate.pickupDistance+candidate.dropoffDistance < best.pickupDistance+best.dropoffDistance)
+      best = candidate;
+  }
+  return best;
+}
 
 export class ManagedTrips {
   constructor(private readonly db: Database, private readonly market: Market, private readonly router: (actor: string) => RoutingPort,
@@ -37,6 +61,7 @@ export class ManagedTrips {
 
   async search(actor: Actor, payload: unknown) {
     const value = tripSearch.parse(payload);
+    if ('date' in value) return this.searchDay(actor,value);
     const from = new Date(value.start);
     const start = new Date(Math.max(from.getTime(), (await databaseTime(this.db)).getTime()));
     await this.checkOpen(this.db);
@@ -57,6 +82,47 @@ export class ManagedTrips {
       start,value.seats,...coordinates(value.pickup),...coordinates(value.dropoff)])).rows;
   }
 
+  private async searchDay(actor: Actor, value: { date:string; seats:number; pins?:RidePins; page:number }) {
+    await this.checkOpen(this.db);
+    const midnight = new Date(value.date + 'T00:00:00+05:30');
+    const end = new Date(midnight.getTime()+86400000);
+    const offset = value.page*pageSize;
+    const results = await this.db.query<{ lines?:Point[][]; departure:Date; id:string }>(`SELECT ${listColumns},
+      a.name AS driver,v.state AS verification,t.seats-${occupancy} AS available${value.pins ? ",t.route->'lines' AS lines" : ''}
+      ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
+      JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
+      WHERE t.departure >= $2 AND t.departure < $3 AND t.departure>clock_timestamp()
+      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active'
+      AND ${usableVehicle} AND v.revision=t.verification_revision AND ${usableEndpoints}
+      AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
+        WHERE h.community_id=t.community_id AND h.actor_id=t.driver_id AND h.status='approved'))
+      AND t.seats-${occupancy}>=$4 AND ${visible}
+      ORDER BY t.departure,t.id LIMIT $5 OFFSET $6`,
+    [actor.id,midnight,end,value.seats,value.pins ? routeCandidates+1 : pageSize+1,value.pins ? 0 : offset]);
+    if (!value.pins) return { rides:results.rows.slice(0,pageSize),more:results.rows.length>pageSize,partial:false };
+    const pins = value.pins;
+    const matched = results.rows.slice(0,routeCandidates).flatMap(({ lines,...ride }) => {
+      const match = lines ? routeMatch(lines,pins) : null;
+      return match ? [{ ...ride,match }] : [];
+    }).sort((a,b) => a.match.pickupDistance+a.match.dropoffDistance-b.match.pickupDistance-b.match.dropoffDistance ||
+      a.departure.valueOf()-b.departure.valueOf() || a.id.localeCompare(b.id));
+    return { rides:matched.slice(offset,offset+pageSize),more:matched.length>offset+pageSize,partial:results.rows.length>routeCandidates };
+  }
+
+  async contact(actor: Actor) {
+    const {rows:[account]} = await this.db.query('SELECT ride_phone AS phone FROM managed_accounts WHERE id=$1 AND state=\'active\'',[actor.id]);
+    if (!account) throw missing();
+    return account;
+  }
+
+  async saveContact(actor: Actor, payload: unknown) {
+    const { phone } = ridePhoneInput.parse(payload);
+    const {rows:[account]} = await this.db.query(`UPDATE managed_accounts SET ride_phone=$2 WHERE id=$1 AND state='active'
+      RETURNING ride_phone AS phone`,[actor.id,phone]);
+    if (!account) throw missing();
+    return account;
+  }
+
   async mine(actor: Actor) {
     return (await this.db.query(`SELECT ${listColumns},t.driver_id=$1 AS is_driver,b.state AS booking_state,b.id AS booking_id
       ${labels} LEFT JOIN managed_trip_bookings b ON b.trip_id=t.id AND b.passenger_id=$1
@@ -73,15 +139,24 @@ export class ManagedTrips {
           AND EXISTS (SELECT 1 FROM managed_market_policy m WHERE m.open)))`, [actor.id,id])).rows[0];
     if (!details) throw missing();
     const owner = details.driver_id === actor.id;
-    const bookings = (await this.db.query(`SELECT b.id,b.seats,b.state,b.picked_up_at,p.name FROM managed_trip_bookings b
-      JOIN people p ON p.id=b.passenger_id WHERE b.trip_id=$1 AND ($2 OR b.passenger_id=$3)
+    const bookings = (await this.db.query(`SELECT b.id,b.seats,b.state,b.picked_up_at,p.name,b.meeting_segment,
+      CASE WHEN $2 AND b.state='confirmed' AND contact_trip.state IN ('published','active')
+        AND contact_trip.arrival>clock_timestamp()-interval '4 hours' AND passenger.state='active' THEN passenger.ride_phone END AS passenger_phone
+      FROM managed_trip_bookings b JOIN managed_trips contact_trip ON contact_trip.id=b.trip_id
+      JOIN people p ON p.id=b.passenger_id JOIN managed_accounts passenger ON passenger.id=b.passenger_id
+      WHERE b.trip_id=$1 AND ($2 OR b.passenger_id=$3)
       ORDER BY b.id LIMIT 100`, [id,owner,actor.id])).rows;
     const confirmed = !owner && bookings.some(booking => ['confirmed','completed'].includes(String(booking.state)));
     const vehicle = owner || confirmed ? (await this.db.query<{ vehicle: string; plate: string }>(
       'SELECT vehicle,plate FROM managed_driver_vehicles WHERE actor_id=$1 AND revision=$2', [details.driver_id,details.verification_revision])).rows[0] : undefined;
+    const driverContact = !owner && bookings.some(booking => booking.state==='confirmed') ? (await this.db.query<{driver_phone:string}>(`SELECT d.ride_phone AS driver_phone
+      FROM managed_trips t JOIN managed_accounts d ON d.id=t.driver_id AND d.state='active'
+      JOIN managed_trip_bookings b ON b.trip_id=t.id AND b.passenger_id=$2 AND b.state='confirmed'
+      WHERE t.id=$1 AND t.state IN ('published','active') AND t.arrival>clock_timestamp()-interval '4 hours'
+      AND d.ride_phone IS NOT NULL`,[id,actor.id])).rows[0] : undefined;
     const { pickup, dropoff, departure, arrival, driver, seats, state, verification } = details;
     return { id, pickup, dropoff, departure, arrival, driver, seats, state, verification, driver_id: details.driver_id, is_driver: owner,
-      bookings, ...vehicle, ...(owner || confirmed ? { lines: details.route.lines } : {}) };
+      bookings, ...vehicle, ...driverContact, ...(owner || confirmed ? { lines: details.route.lines } : {}) };
   }
 
   async publish(actor: Actor, key: string, payload: unknown) {
@@ -118,19 +193,22 @@ export class ManagedTrips {
 
   async command(tx: DatabaseQuery, actor: Actor, action: string, payload: unknown) {
     if (action === 'request') {
-      const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6) }).strict().parse(payload);
+      const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional() }).strict().parse(payload);
       await this.checkOpen(tx);
       const trip = await this.trip(tx,value.id);
       if (trip.driver_id === actor.id) throw forbidden();
       await this.bookable(tx,trip,actor.id,value.seats);
+      const segment = value.pins ? routeMatch(trip.route.lines,value.pins) : null;
+      if (value.pins && !segment) throw blocked('This ride no longer matches those pickup and drop-off points. Search again.');
       const existing = (await tx.query<Booking>('SELECT * FROM managed_trip_bookings WHERE trip_id=$1 AND passenger_id=$2', [trip.id,actor.id])).rows[0];
       if (existing && existing.state !== 'cancelled') throw blocked('You already have a request for this ride.');
       if (!existing && (await tx.query<{ count: number }>(
         'SELECT count(*)::int AS count FROM managed_trip_bookings WHERE trip_id=$1',[trip.id])).rows[0].count >= 100)
         throw blocked('This ride cannot accept more seat requests.');
       const id = existing?.id || randomUUID();
-      await tx.query(`INSERT INTO managed_trip_bookings(id,trip_id,passenger_id,seats) VALUES ($1,$2,$3,$4)
-        ON CONFLICT (trip_id,passenger_id) DO UPDATE SET state='pending',seats=EXCLUDED.seats`, [id,trip.id,actor.id,value.seats]);
+      await tx.query(`INSERT INTO managed_trip_bookings(id,trip_id,passenger_id,seats,meeting_segment) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT (trip_id,passenger_id) DO UPDATE SET state='pending',seats=EXCLUDED.seats,meeting_segment=EXCLUDED.meeting_segment`,
+      [id,trip.id,actor.id,value.seats,segment && JSON.stringify(segment)]);
       await managedEvent(tx,'ManagedSeatRequested',trip.id,[trip.driver_id]);
       return { id };
     }

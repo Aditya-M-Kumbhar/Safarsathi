@@ -11,7 +11,7 @@ import { Activity, BookingDetail, RideDetail } from './activity.tsx';
 import { RoadFinder } from './road.tsx';
 import { Safety, SafetyAdmin } from './safety.tsx';
 import { DriverVerification, ManagedOperations } from './driver.tsx';
-import { ManagedRideDetail, ManagedRideForm, ManagedRideList } from './managed-rides.tsx';
+import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import './styles.css';
@@ -80,7 +80,8 @@ function Profile({ data }: { data: Bootstrap }) {
       try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
-  </section>{data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
+  </section>{data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
+    {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
 }
 function Privacy() {
   return <><PageTitle title="Privacy" description="How SafarSathi uses information in this environment."/>
@@ -88,6 +89,8 @@ function Privacy() {
       SafarSathi keeps a session cookie and stores your account identifier and display name.</p>
       <p>When you look up an address or preview a route, the places you enter are sent to Geoapify. Map tiles are served by the map provider.</p>
       <p>Saving a journey draft stores the selected locations, departure and seats in your account. You can remove it from the journey planner.</p>
+      <p>If you choose to save a ride phone number, Safar Sathi shows it to the driver or confirmed passengers on your upcoming or active ride. You can update or remove it from your profile.</p>
+      <p>If you request a seat using a route match, the suggested pickup and drop-off pins are stored with your booking and shown to you and your driver.</p>
       <p>You can end your session from your profile.</p></div></>;
 }
 function Terms() {
@@ -119,7 +122,7 @@ function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <main className="wrap main" id="main-content">
       {terms ? <Terms/> : data ? <Routes>
-        <Route path="/" element={<RoadFinder data={data} home/>}/>
+        <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
         <Route path="/journey/offer" element={<RoadFinder data={data} offer/>}/>

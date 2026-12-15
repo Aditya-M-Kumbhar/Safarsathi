@@ -10,7 +10,7 @@ export function metresBetween(a: Point, b: Point) {
 }
 
 export function projections(lines: readonly Point[][], target: Point, radius: number) {
-  const result: { metresFromPath: number; progress: number }[] = [];
+  const result: { metresFromPath: number; progress: number; point: Point }[] = [];
   let progress = 0;
   const local = (p: Point) => [rad(p[0] - target[0]) * Math.cos(rad(target[1])) * earthRadiusM,
     rad(p[1] - target[1]) * earthRadiusM];
@@ -25,7 +25,12 @@ export function projections(lines: readonly Point[][], target: Point, radius: nu
       const fraction = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / span));
       const distance = Math.hypot(ax + fraction * dx, ay + fraction * dy);
       const length = metresBetween(line[i - 1], line[i]);
-      if (distance <= radius) result.push({ metresFromPath: distance, progress: progress + length * fraction });
+      if (distance <= radius) {
+        const [fromLon, fromLat] = line[i - 1];
+        const [toLon, toLat] = line[i];
+        result.push({ metresFromPath: distance, progress: progress + length * fraction,
+          point: [fromLon + (toLon - fromLon) * fraction, fromLat + (toLat - fromLat) * fraction] });
+      }
       progress += length;
     }
   }

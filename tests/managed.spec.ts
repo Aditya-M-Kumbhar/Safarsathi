@@ -73,6 +73,28 @@ test('a driver with review pending can publish using their own Pune pickup and d
   await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
 
+test('homepage date browsing opens a ride and shows the call link for its confirmed passenger', async ({ page }) => {
+  await page.route('**/api/v1/bootstrap', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,roadPreview:true,
+      managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test passenger',verified:false } } });
+  });
+  const ride = { id:tripId, driver:'Test ride owner',pickup:'Pune Station',dropoff:'Aundh',available:1,
+    seats:2,departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
+  await page.route('**/api/v1/managed/search', route => {
+    expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',seats:1,page:0 });
+    return route.fulfill({ json:{ rides:[ride],more:false,partial:false } });
+  });
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
+    is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
+  await page.goto('/');
+  await page.getByLabel('Travel date (IST)').fill('2099-01-10');
+  await page.getByRole('button',{ name:'Show all rides for this date' }).click();
+  await expect(page.getByRole('heading',{ name:'Available rides' })).toBeVisible();
+  await page.getByRole('link',{ name:'See ride' }).click();
+  await expect(page.getByRole('link',{ name:'Call driver' })).toHaveAttribute('href','tel:+919999000001');
+});
+
 test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ longitude:73.85,latitude:18.53,accuracy:18 });

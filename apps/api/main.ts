@@ -182,6 +182,12 @@ class Api {
   @Get('managed/vehicle') managedVehicle(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.vehicle((await actor(req)).id); });
   }
+  @Get('managed/contact') managedContact(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.contact(await actor(req)); });
+  }
+  @Post('managed/contact') saveManagedContact(@Req() req: Request, @Res() res: Response) {
+    return handle(res, async () => { requireManaged(); return managedTrips.saveContact(await actor(req),req.body); });
+  }
   @Get('managed/verification-queue') vehicleQueue(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.queue(await actor(req)); });
   }

@@ -59,11 +59,37 @@ test('managed driver review, publication, concurrent bookings and private tracki
   assert.equal((await trips.view(outsider,pendingTrip.id)).verification,'pending');
   assert.equal((await trips.view(outsider,pendingTrip.id)).plate,undefined);
   const nearby = await trips.search(outsider,{ pickup:{ label:'Nearby',point:[73.831,18.531] },dropoff:picked.dropoff,start:future(2),seats:1 });
+  assert.ok(Array.isArray(nearby));
   assert.equal(nearby[0].id,pendingTrip.id);
   assert.deepEqual(await trips.points(),[]);
-  const pendingBooking = { id:pendingTrip.id,seats:1 };
+  const date = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date(picked.departure));
+  const nextDate = new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  await trips.saveContact(rider,{ phone:'+919999000001' });
+  await trips.saveContact(outsider,{ phone:'+919999000002' });
+  const daySearch = await trips.search(outsider,{ date,seats:1 });
+  assert.ok(!Array.isArray(daySearch));
+  assert.deepEqual(daySearch.rides.map(ride => ride.id),[pendingTrip.id]);
+  const anotherDay = await trips.search(outsider,{ date:nextDate,seats:1 });
+  assert.ok(!Array.isArray(anotherDay));
+  assert.equal(anotherDay.rides.length,0);
+  const pins = { pickup:[73.834,18.532],dropoff:[73.846,18.538] };
+  const matched = await trips.search(outsider,{ date,seats:1,pins });
+  assert.ok(!Array.isArray(matched));
+  assert.equal(matched.rides[0].id,pendingTrip.id);
+  const reverse = await trips.search(outsider,{ date,seats:1,pins:{ pickup:pins.dropoff,dropoff:pins.pickup } });
+  assert.ok(!Array.isArray(reverse));
+  assert.equal(reverse.rides.length,0);
+  const pendingBooking = { id:pendingTrip.id,seats:1,pins };
   const requested = await cmd<{ id:string }>(outsider,'request',pendingBooking,tx => trips.command(tx,outsider,'request',pendingBooking));
+  assert.equal((await trips.view(outsider,pendingTrip.id)).driver_phone,undefined);
+  assert.equal((await trips.view(rider,pendingTrip.id)).bookings[0].passenger_phone,null);
+  assert.ok((await trips.view(rider,pendingTrip.id)).bookings[0].meeting_segment);
   await cmd(rider,'accept',requested,tx => trips.command(tx,rider,'accept',requested));
+  assert.equal((await trips.view(outsider,pendingTrip.id)).driver_phone,'+919999000001');
+  assert.equal((await trips.view(rider,pendingTrip.id)).bookings[0].passenger_phone,'+919999000002');
+  assert.equal((await trips.view(crew[5],pendingTrip.id)).driver_phone,undefined);
+  await trips.saveContact(outsider,{ phone:null });
+  assert.equal((await trips.view(rider,pendingTrip.id)).bookings[0].passenger_phone,null);
   const reviewLater = { ...decision,id:rider.id };
   await cmd(reviewer,'review-vehicle',reviewLater,tx => drivers.review(tx,reviewer,reviewLater));
   assert.equal((await trips.view(outsider,pendingTrip.id)).verification,'approved');
@@ -71,6 +97,7 @@ test('managed driver review, publication, concurrent bookings and private tracki
   const rejectLater = { id:rider.id,revision:2,decision:'revoked',reason:'Synthetic later revocation' };
   await cmd(reviewer,'review-vehicle',rejectLater,tx => drivers.review(tx,reviewer,rejectLater));
   assert.equal((await trips.view(outsider,pendingTrip.id)).state,'cancelled');
+  assert.equal((await trips.view(outsider,pendingTrip.id)).driver_phone,undefined);
   const pause = { ...launch,open:false };
   await cmd(ops,'availability',pause,tx => drivers.availability(tx,ops,pause));
   const stops = await Promise.all([[73.83,18.53],[73.85,18.54]].map((point,index) => {
@@ -92,6 +119,7 @@ test('managed driver review, publication, concurrent bookings and private tracki
   assert.deepEqual(await trips.publish(owner,key,payload),trip);
   assert.equal(roadCalls,2);
   const found = await trips.search(rider,{ pickup:payload.pickup,dropoff:payload.dropoff,start:future(1),seats:1 });
+  assert.ok(Array.isArray(found));
   assert.equal(found[0].id,trip.id);
   assert.equal((await trips.view(outsider,trip.id)).plate,undefined);
   const requests = await Promise.all(crew.slice(5,105).map(passenger =>
