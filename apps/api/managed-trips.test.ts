@@ -49,7 +49,30 @@ test('managed driver review, publication, concurrent bookings and private tracki
   assert.equal((await drivers.vehicle(owner.id))?.state,'approved');
   await assert.rejects(cmd(reviewer,'review-vehicle',decision,tx => drivers.review(tx,reviewer,decision)),{ status:409 });
   const launch = { open:true,reference:'Synthetic approved pilot scope' };
-  await assert.rejects(cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch)),{ status:409 });
+  const picked = { pickup:{ label:'Synthetic pickup',point:[73.83,18.53] },
+    dropoff:{ label:'Synthetic destination',point:[73.85,18.54] },departure:future(3),seats:1,community:null };
+  const secondVehicle = { ...vehicle,plate:'MH12TEST02' };
+  await cmd(rider,'submit-vehicle',secondVehicle,tx => drivers.submit(tx,rider,secondVehicle));
+  await assert.rejects(trips.publish(rider,randomUUID(),picked),{ status:503 });
+  await cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch));
+  const pendingTrip = await trips.publish(rider,randomUUID(),picked);
+  assert.equal((await trips.view(outsider,pendingTrip.id)).verification,'pending');
+  assert.equal((await trips.view(outsider,pendingTrip.id)).plate,undefined);
+  const nearby = await trips.search(outsider,{ pickup:{ label:'Nearby',point:[73.831,18.531] },dropoff:picked.dropoff,start:future(2),seats:1 });
+  assert.equal(nearby[0].id,pendingTrip.id);
+  assert.deepEqual(await trips.points(),[]);
+  const pendingBooking = { id:pendingTrip.id,seats:1 };
+  const requested = await cmd<{ id:string }>(outsider,'request',pendingBooking,tx => trips.command(tx,outsider,'request',pendingBooking));
+  await cmd(rider,'accept',requested,tx => trips.command(tx,rider,'accept',requested));
+  const reviewLater = { ...decision,id:rider.id };
+  await cmd(reviewer,'review-vehicle',reviewLater,tx => drivers.review(tx,reviewer,reviewLater));
+  assert.equal((await trips.view(outsider,pendingTrip.id)).verification,'approved');
+  assert.equal((await trips.view(outsider,pendingTrip.id)).plate,secondVehicle.plate);
+  const rejectLater = { id:rider.id,revision:2,decision:'revoked',reason:'Synthetic later revocation' };
+  await cmd(reviewer,'review-vehicle',rejectLater,tx => drivers.review(tx,reviewer,rejectLater));
+  assert.equal((await trips.view(outsider,pendingTrip.id)).state,'cancelled');
+  const pause = { ...launch,open:false };
+  await cmd(ops,'availability',pause,tx => drivers.availability(tx,ops,pause));
   const stops = await Promise.all([[73.83,18.53],[73.85,18.54]].map((point,index) => {
     const value = { point,label:'Synthetic meeting point ' + index,evidence:'Synthetic field review',expiry };
     return cmd<{ id:string }>(ops,'add-point',value,tx => drivers.addPoint(tx,ops,value));
@@ -62,14 +85,12 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch));
   await safety.setAvailability(ops,{ open:false,reason:'Synthetic safety closure' });
   await safety.setAvailability(ops,{ open:true,reason:'Synthetic safety resumption' });
-  assert.equal((await drivers.settings(ops)).open,false);
-  await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:503 });
-  await cmd(ops,'availability',launch,tx => drivers.availability(tx,ops,launch));
+  assert.equal((await drivers.settings(ops)).open,true);
   await assert.rejects(trips.publish(rider,randomUUID(),payload),{ status:409 });
   const key = randomUUID();
   const trip = await trips.publish(owner,key,payload);
   assert.deepEqual(await trips.publish(owner,key,payload),trip);
-  assert.equal(roadCalls,1);
+  assert.equal(roadCalls,2);
   const found = await trips.search(rider,{ pickup:payload.pickup,dropoff:payload.dropoff,start:future(1),seats:1 });
   assert.equal(found[0].id,trip.id);
   assert.equal((await trips.view(outsider,trip.id)).plate,undefined);
@@ -140,5 +161,5 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:409 });
   const lastRetirement = { ...retirement,id:stops[0].id };
   await cmd(ops,'retire-point',lastRetirement,tx => drivers.retirePoint(tx,ops,lastRetirement));
-  assert.equal((await drivers.settings(ops)).open,false);
+  assert.equal((await drivers.settings(ops)).open,true);
 });

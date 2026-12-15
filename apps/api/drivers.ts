@@ -43,7 +43,7 @@ export class DriverOperations {
     if (!await this.authorized(actor, role, tx)) throw forbidden();
   }
   async settings(actor: Actor | null) {
-    return { open: (await this.db.query('SELECT m.open AND s.open AS open FROM managed_market_policy m CROSS JOIN support_policy s WHERE m.singleton AND s.singleton')).rows[0]?.open === true,
+    return { open: (await this.db.query('SELECT open FROM managed_market_policy WHERE singleton')).rows[0]?.open === true,
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
@@ -64,6 +64,8 @@ export class DriverOperations {
     if ((await tx.query(`SELECT 1 FROM managed_trips WHERE driver_id=$1
       AND (state='active' OR (state='published' AND departure>clock_timestamp())) LIMIT 1`, [actor.id])).rows.length)
       throw blocked('Complete or cancel your scheduled rides before updating your vehicle.');
+    if ((await tx.query("SELECT 1 FROM managed_driver_vehicles WHERE plate=$1 AND state IN ('approved','pending') AND actor_id<>$2",
+      [value.plate,actor.id])).rows.length) throw blocked('This registration is already in use.');
     await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,state) VALUES ($1,$2,$3,$4,'pending')
       ON CONFLICT (actor_id) DO UPDATE SET vehicle=EXCLUDED.vehicle,plate=EXCLUDED.plate,
       seat_limit=EXCLUDED.seat_limit,state='pending',revision=managed_driver_vehicles.revision+1,
@@ -87,13 +89,16 @@ export class DriverOperations {
       await tx.query(`UPDATE managed_driver_vehicles SET state='approved',reviewer_id=$2,evidence_ref=$3,
         licence_until=$4,registration_until=$5,insurance_until=$6,valid_until=$7,revision=revision+1 WHERE actor_id=$1`,
       [value.id,actor.id,value.evidence,value.licence,value.registration,value.insurance,limit]);
+      await tx.query(`UPDATE managed_trips SET verification_revision=$2 WHERE driver_id=$1 AND verification_revision=$3
+        AND state IN ('published','active')`, [value.id,target.revision+1,target.revision]);
+      const beyondExpiry = (await tx.query<{ id: string }>(`SELECT id FROM managed_trips WHERE driver_id=$1
+        AND state='published' AND arrival>=$2`, [value.id,limit])).rows;
+      for (const trip of beyondExpiry) await cancelManagedTrip(tx, trip.id, true);
     } else {
       await tx.query('UPDATE managed_driver_vehicles SET state=$2,reviewer_id=$3,revision=revision+1 WHERE actor_id=$1',
         [value.id,value.decision,actor.id]);
-      if (value.decision === 'revoked') {
-        const trips = (await tx.query<{ id: string }>("SELECT id FROM managed_trips WHERE driver_id=$1 AND state IN ('published','active')", [value.id])).rows;
-        for (const trip of trips) await cancelManagedTrip(tx, trip.id, true);
-      }
+      const trips = (await tx.query<{ id: string }>("SELECT id FROM managed_trips WHERE driver_id=$1 AND state IN ('published','active')", [value.id])).rows;
+      for (const trip of trips) await cancelManagedTrip(tx, trip.id, true);
     }
     await audit(tx,actor.id,'managed_verification_' + value.decision,value.id,value.decision === 'approved' ? value.evidence : value.reason);
     return { id: value.id };
@@ -121,26 +126,13 @@ export class DriverOperations {
     for (const trip of scheduled) await cancelManagedTrip(tx, trip.id, true);
     const active = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM managed_trips
       WHERE (pickup_id=$1 OR dropoff_id=$1) AND state='active'`, [id])).rows[0].n;
-    if (await this.approvedPointCount(tx) < 2 && (await tx.query(
-      'UPDATE managed_market_policy SET open=false WHERE singleton AND open RETURNING open')).rows.length)
-      await audit(tx, actor.id, 'managed_market_closed', null, 'Fewer than two approved meeting points remained after retirement.');
     await audit(tx, actor.id, 'managed_meeting_point_retired', id, reason);
     return { id, cancelled: scheduled.length, active };
-  }
-
-  private async approvedPointCount(tx: DatabaseQuery) {
-    return (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM meeting_points
-      WHERE vetted_at<=clock_timestamp() AND approved_until>clock_timestamp()`)).rows[0].n;
   }
 
   async availability(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     await this.requireRole(tx, actor, 'operations_admin');
     const body = z.object({ open: z.boolean(), reference: z.string().trim().min(10).max(200) }).strict().parse(payload);
-    if (body.open) {
-      const count = await this.approvedPointCount(tx);
-      const support = (await tx.query('SELECT open FROM support_policy WHERE singleton')).rows[0];
-      if (count < 2 || !support.open) throw blocked('Approve at least two meeting points and open staffed safety intake first.');
-    }
     await tx.query('UPDATE managed_market_policy SET open=$1 WHERE singleton', [body.open]);
     await audit(tx,actor.id,'managed_market_' + (body.open ? 'opened' : 'closed'),null,body.reference);
     return { open: body.open };

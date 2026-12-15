@@ -91,10 +91,6 @@ export class SafetyOperations {
     const { open, reason } = z.object({ open: z.boolean(), reason: reasonInput }).strict().parse(input);
     return this.db.transaction(async tx => {
       await this.requireRole(actor, 'operations_admin', tx);
-      // Coordinate support and marketplace changes with trip commands and point approvals.
-      await tx.query('SELECT id FROM market_lock WHERE id=1 FOR UPDATE');
-      if (!open && (await tx.query('UPDATE managed_market_policy SET open=false WHERE singleton AND open RETURNING open')).rows.length)
-        await this.audit(tx, actor.id, 'managed_market_closed', null, 'Staffed safety intake closed: ' + reason);
       if ((await tx.query('UPDATE support_policy SET open=$1 WHERE singleton AND open<>$1 RETURNING open', [open])).rows.length)
         await this.audit(tx, actor.id, open ? 'support_opened' : 'support_closed', null, reason);
       return { open };

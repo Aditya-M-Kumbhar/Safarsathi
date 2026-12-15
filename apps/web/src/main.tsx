@@ -96,13 +96,13 @@ function Terms() {
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
         <p>You can use Safar Sathi to look up locations and preview routes in Pune. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
-        <p>When bookings are open, Safar Sathi lets approved drivers offer free rides and passengers request seats. A request becomes a confirmed booking only when the driver accepts it. Safar Sathi does not collect fares through the website.</p>
+        <p>When bookings are open, drivers who have submitted vehicle details can offer free rides. Passengers can see whether the driver and vehicle review is pending. A request becomes a confirmed booking when the driver accepts it.</p>
       </section>
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
       </section>
       <section><h2>Driver and passenger responsibilities</h2>
-        <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the approved vehicle and meeting points. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
+        <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the vehicle and public meeting points listed for the ride. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
         <p>Live location is optional. Drivers choose when to share it during an active ride, and confirmed passengers can view it while sharing is on.</p>
       </section>
       <section><h2>Availability and help</h2>

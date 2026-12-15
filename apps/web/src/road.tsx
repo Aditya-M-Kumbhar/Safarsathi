@@ -10,7 +10,7 @@ import { JourneyMap } from './map.tsx';
 import { Failure, formatDate, instant, localInput, PageTitle, useCommand } from './ui.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
-type Field = { text: string; place: RoadPlace | null };
+export type Field = { text: string; place: RoadPlace | null };
 type Fields = Record<Slot, Field>;
 const labels: Record<Slot, string> = { pickup: 'Pickup', destination: 'Destination', riderOrigin: 'Passenger pickup', riderDestination: 'Passenger destination' };
 const slots = Object.keys(labels) as Slot[];
@@ -52,7 +52,7 @@ function CoordinateEntry({ label, point, confirm }: {
   </>;
 }
 
-function Address({ label, field, canSearch, picking, locate, onText, onSelect, onPick, onCoordinates }: {
+export function Address({ label, field, canSearch, picking, locate, onText, onSelect, onPick, onCoordinates }: {
   label: string; field: Field; canSearch: boolean; picking: boolean; locate?: () => void; onText: (text: string) => void;
   onSelect: (value: RoadPlace) => void; onPick: () => void; onCoordinates: (point: Point) => boolean;
 }) {

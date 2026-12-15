@@ -10,13 +10,13 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
   if (!data.actor) return <Navigate to="/auth?next=%2Fdriver" replace/>;
-  return <><PageTitle title="Driver verification" description="Request a manual review of your licence, vehicle registration and insurance."/>
+  return <><PageTitle title="Driver and vehicle details" description="Submit your vehicle details before offering rides. The operator can review your documents separately."/>
     <section className="panel form-panel">
       {vehicle.isPending && <p role="status">Loading verification…</p>}
       {vehicle.data && <p>{vehicle.data.vehicle} · {vehicle.data.plate} · <strong>{vehicle.data.state}</strong>
         {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p>}
       <Failure value={vehicle.error?.message || command.failure}/>
-      {vehicle.data?.state === 'pending' ? <p>Your request is in the review queue. Staff will arrange document inspection using the pilot’s approved process.</p> :
+      {vehicle.data?.state === 'pending' ? <p>Your vehicle details are saved. You can offer rides while your review is pending.</p> :
         !vehicle.isPending && !vehicle.error && <form className="form-panel" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
@@ -26,12 +26,11 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
           <label>Vehicle make, model and colour<input name="vehicle" required minLength={3} maxLength={80}/></label>
           <label>Registration plate<input name="plate" required maxLength={16} autoComplete="off"/></label>
           <label>Passenger seats<input name="seats" type="number" min="1" max="6" required defaultValue={1}/></label>
-          <p>Bring your documents to the review. This form collects vehicle details only.</p>
-          <button className="primary" disabled={command.busy}>Request verification</button>
+          <button className="primary" disabled={command.busy}>Save vehicle details</button>
         </form>}
       <div className="row-actions">
         <Link className="secondary" to="/journey/offer">Plan a ride and save a draft</Link>
-        {vehicle.data?.state === 'approved' && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
+        {(vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
       </div>
     </section>
   </>;
@@ -73,7 +72,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
         if (await command.run('managed/availability',{ open:!data.managed?.open,reference })) form.reset();
       }}>
         <h2>Marketplace availability</h2><p>{data.managed?.open ? 'Accepting new rides and bookings' : 'Closed to new rides and bookings'}</p>
-        <p>Opening requires staffed safety intake, approved meeting points, and a reviewed rollout decision.</p>
+        <p>Record the operator’s decision when opening or closing the marketplace.</p>
         <label>Rollout approval or closure reference<input name="reference" required minLength={10} maxLength={200}/></label>
         <button className="primary" disabled={command.busy}>{data.managed?.open ? 'Close marketplace' : 'Open approved marketplace'}</button>
         <Link className="text-link" to="/admin/safety">Safety intake settings</Link>

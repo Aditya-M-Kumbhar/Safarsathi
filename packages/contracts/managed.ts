@@ -11,10 +11,17 @@ export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.enum(['rejected','revoked']), id: z.uuid(), revision: z.number().int().positive(),
     reason: z.string().trim().min(8).max(200) }).strict(),
 ]);
-export const tripInput = z.object({ pickup: z.uuid(), dropoff: z.uuid(), departure: localInstant,
+const chosenPoint = z.object({ label: z.string().trim().min(1).max(300), point: punePoint }).strict();
+const endpoint = z.union([z.uuid(), chosenPoint]);
+function differentEndpoints({ pickup, dropoff }: { pickup: z.infer<typeof endpoint>; dropoff: z.infer<typeof endpoint> }) {
+  return typeof pickup === 'string' || typeof dropoff === 'string' ? pickup !== dropoff
+    : pickup.point.some((value, index) => value !== dropoff.point[index]);
+}
+export const tripInput = z.object({ pickup: endpoint, dropoff: endpoint, departure: localInstant,
   seats: z.number().int().min(1).max(6), community: z.uuid().nullable() }).strict()
-  .refine(value => value.pickup !== value.dropoff, 'Choose two different meeting points.');
-export const tripSearch = z.object({ pickup: z.uuid(), dropoff: z.uuid(), start: localInstant, seats: z.number().int().min(1).max(6) }).strict();
+  .refine(differentEndpoints, 'Choose two different meeting points.');
+export const tripSearch = z.object({ pickup: endpoint, dropoff: endpoint, start: localInstant, seats: z.number().int().min(1).max(6) }).strict()
+  .refine(differentEndpoints, 'Choose two different meeting points.');
 export const tripLocation = z.object({ sharingId: z.uuid(), point: punePoint, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 
 export interface MeetingPlace { id: string; label: string; point: Point }
@@ -26,6 +33,7 @@ export interface ManagedTrip {
   id: string; driver_id: string; driver?: string; pickup: string; dropoff: string; departure: string;
   arrival: string; seats: number; state: string; available?: number; is_driver?: boolean;
   vehicle?: string; plate?: string; lines?: Point[][];
+  verification?: 'approved' | 'pending';
   bookings?: { id: string; name: string; seats: number; state: string; picked_up_at: string | null }[];
   booking_state?: string; booking_id?: string;
 }

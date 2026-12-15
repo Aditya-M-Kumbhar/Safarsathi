@@ -37,12 +37,40 @@ test('driver review request sends vehicle details and shows pending status', asy
   await page.getByLabel('Vehicle make, model and colour').fill('Blue test car');
   await page.getByLabel('Registration plate').fill('mh12 test23');
   await page.getByLabel('Passenger seats').fill('2');
-  await page.getByRole('button',{name:'Request verification'}).click();
-  await expect(page.getByText('Your request is in the review queue.',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Save vehicle details'}).click();
+  await expect(page.getByText('You can offer rides while your review is pending.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('link',{ name:'Offer a ride' })).toHaveAttribute('href','/offer/new');
   await page.route('**/api/v1/me/road-drafts', route => route.fulfill({ json:[] }));
   await page.getByRole('link',{ name:'Plan a ride and save a draft' }).click();
   await expect(page).toHaveURL(/\/journey\/offer$/);
   await expect(page.getByRole('button',{ name:'Save private draft' })).toBeVisible();
+});
+
+test('a driver with review pending can publish using their own Pune pickup and drop-off', async ({ page }) => {
+  await page.route('**/api/v1/bootstrap', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,
+      managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test driver',verified:false } } });
+  });
+  await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ json:{ actor_id:driverId,vehicle:'Blue test car',
+    plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null } }));
+  await page.route('**/api/v1/commands/managed/publish', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ pickup:{ label:'Pickup pin',point:[73.83,18.53] },
+      dropoff:{ label:'Drop-off pin',point:[73.85,18.54] },seats:1,community:null });
+    return route.fulfill({ json:{ id:tripId } });
+  });
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ id:tripId,driver_id:driverId,
+    driver:'Test driver',is_driver:true,pickup:'Pickup pin',dropoff:'Drop-off pin',departure:new Date().toISOString(),
+    arrival:new Date(Date.now()+600000).toISOString(),seats:1,bookings:[],state:'published',verification:'pending' } }));
+  await page.goto('/offer/new');
+  for (const [label,lat,lon] of [['Pickup','18.53','73.83'],['Drop-off','18.54','73.85']]) {
+    await page.getByText('Other ways to set ' + label.toLowerCase(),{ exact:true }).click();
+    await page.getByLabel(label + ' latitude').fill(lat);
+    await page.getByLabel(label + ' longitude').fill(lon);
+    await page.getByRole('button',{ name:'Set ' + label.toLowerCase(),exact:true }).click();
+  }
+  await page.getByRole('button',{ name:'Publish free ride' }).click();
+  await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
 
 test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
