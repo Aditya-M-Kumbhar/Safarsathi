@@ -1,5 +1,11 @@
 # SafarSathi implementation status
 
+## Current checkpoint
+
+On 15 December 2026, the hosted pilot was reachable and the ride marketplace was open. The [README’s documentation section](README.md#website-guide) covers dated discovery, driver-selected points, later vehicle review, optional contact sharing, route-segment reservations, physical pickup and drop-off, privacy controls, and test evidence through migration 010. The latest verified [CI run](https://github.com/Aditya-M-Kumbhar/Safarsathi/actions/runs/49478638343) includes disposable PostgreSQL, browser tests, and a Docker smoke test. The [requirements ledger](docs/requirements.csv) still tracks unmet release requirements.
+
+## Historical checkpoint
+
 Checkpoint dated 14 December 2026. The booking demo and managed sign-in and route planner have provider-contract and browser-test evidence.
 
 ## Running code

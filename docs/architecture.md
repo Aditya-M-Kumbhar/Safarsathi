@@ -1,5 +1,7 @@
 # Architecture
 
+This document describes the development fixture marketplace. The [README’s website guide section](../README.md#website-guide) points to the hosted pilot architecture, and the [capacity case study](segment-capacity.md) explains current managed reservations.
+
 React and Vite serve the mobile-responsive marketplace. NestJS exposes the same-origin fixture API and serves the built SPA. Shared Zod input contracts protect command boundaries. Transactional repositories use PostgreSQL SQL through local PGlite or a node-postgres pool. The map separates the illustrated fixture from the optional MapLibre basemap.
 
 ```mermaid

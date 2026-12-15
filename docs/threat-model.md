@@ -1,5 +1,7 @@
 # Threat model and privacy inventory
 
+This inventory describes the development fixture profile. The [README’s website guide section](../README.md#website-guide) points to the current pilot’s privacy and recovery controls.
+
 | Boundary | Current handling | Pilot work |
 | --- | --- | --- |
 | Session forgery and replay | Signed, expiring local fixture cookie. Same-origin JSON mutation check. | Supabase-managed revocation and rotation, MFA, role review and sensitive operation reauthorization |
