@@ -29,13 +29,14 @@ test('driver review request sends vehicle details and shows pending status', asy
   let vehicle: object | null = null;
   await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ body:JSON.stringify(vehicle),contentType:'application/json' }));
   await page.route('**/api/v1/commands/managed/submit-vehicle', route => {
-    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12TEST23',seats:2 });
+    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12 TEST23',registrationRegion:'IN-MH',seats:2 });
     vehicle = { actor_id:driverId,vehicle:'Blue test car',plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null };
     return route.fulfill({ json:{ id:driverId } });
   });
   await page.goto('/driver');
   await page.getByLabel('Vehicle make, model and colour').fill('Blue test car');
   await page.getByLabel('Registration plate').fill('mh12 test23');
+  await page.getByLabel('Plate issuing region').fill('IN-MH');
   await page.getByLabel('Passenger seats').fill('2');
   await page.getByRole('button',{name:'Save vehicle details'}).click();
   await expect(page.getByText('You can offer rides while your review is pending.',{exact:false})).toBeVisible();
@@ -82,29 +83,59 @@ test('homepage date browsing opens a ride and shows the call link for its confir
   const ride = { id:tripId, driver:'Test ride owner',pickup:'Pune Station',dropoff:'Aundh',available:1,
     seats:2,departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
   await page.route('**/api/v1/managed/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',seats:1,page:0 });
+    expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',timeZone:expect.any(String),seats:1,page:0 });
     return route.fulfill({ json:{ rides:[ride],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
     is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
   await page.goto('/');
-  await page.getByLabel('Travel date (IST)').fill('2099-01-10');
+  await page.getByLabel('Travel date').fill('2099-01-10');
   await page.getByRole('button',{ name:'Show all rides for this date' }).click();
   await expect(page.getByRole('heading',{ name:'Available rides' })).toBeVisible();
   await page.getByRole('link',{ name:'See ride' }).click();
   await expect(page.getByRole('link',{ name:'Call driver' })).toHaveAttribute('href','tel:+919999000001');
 });
 
+test('a shared route shows alternate meeting pins and requests seats for that segment', async ({ page }) => {
+  const fixture = await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap', route => route.fulfill({ json:{ ...fixture,mode:'pilot',roadPreview:true,
+    managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test passenger',verified:false } } }));
+  const places = {
+    Eureka:{ id:'eureka',label:'Eureka, California',point:[-124.16,40.8] },
+    Chicago:{ id:'chicago',label:'Chicago, Illinois',point:[-87.63,41.88] },
+  };
+  await page.route('**/api/v1/road/places', route => route.fulfill({ json:[places[route.request().postDataJSON().text as keyof typeof places]] }));
+  const ride = { id:tripId,driver:'Test driver',pickup:'San Francisco',dropoff:'Chicago',available:1,seats:2,
+    departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
+  const pickup = [-122.42,37.77], dropoff = places.Chicago.point;
+  await page.route('**/api/v1/managed/search', route => {
+    expect(route.request().postDataJSON().pins).toEqual({ pickup:places.Eureka.point,dropoff });
+    return route.fulfill({ json:{ rides:[{ ...ride,match:{ pickup,dropoff,coveragePercent:90,
+      pickupDistance:367000,dropoffDistance:0,sharedMetres:3600000 } }],more:false,partial:false } });
+  });
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,bookings:[] } }));
+  await page.route('**/api/v1/commands/managed/request', route => route.fulfill({ json:{ id:sharingId } }));
+  await page.goto('/find');
+  for (const [field,query] of [['Pickup','Eureka'],['Drop-off','Chicago']] as const) {
+    await page.getByRole('combobox',{ name:field }).fill(query);
+    await page.getByRole('option',{ name:places[query].label }).click();
+  }
+  await page.getByRole('button',{ name:'Find matching rides' }).click();
+  await expect(page.getByText('About 90% of your route',{ exact:false })).toBeVisible();
+  await page.getByRole('link',{ name:'See ride' }).click();
+  await expect(page.getByText('These alternative meeting points cover about 90%',{ exact:false })).toBeVisible();
+  const sent = page.waitForRequest('**/api/v1/commands/managed/request');
+  await page.getByRole('button',{ name:'Request seats' }).click();
+  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff } });
+});
+
 test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ longitude:73.85,latitude:18.53,accuracy:18 });
-  await page.route('**/api/v1/bootstrap', async route => {
-    const response = await route.fetch();
-    const fixture = await response.json();
-    await route.fulfill({ response,json:{ ...fixture,mode:'pilot',bookingsOpen:false,
-      managed:{ open:true,canReview:false,canOperate:false },
-      actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } });
-  });
+  const fixture = await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap', route => route.fulfill({ json:{ ...fixture,mode:'pilot',bookingsOpen:false,
+    managed:{ open:true,canReview:false,canOperate:false },
+    actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } }));
   let state = 'active';
   let bookingState = 'confirmed';
   const ride = { id:tripId,driver_id:'10000000-0000-4000-8000-000000000002',driver:'Test driver',is_driver:true,

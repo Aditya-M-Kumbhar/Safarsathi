@@ -14,15 +14,18 @@ test('normalizes Geoapify coordinates and only accepts closely snapped route way
     const url = new URL(String(input));
     assert.equal(url.hostname, 'api.geoapify.com');
     if (url.pathname.includes('autocomplete')) {
+      assert.equal(url.searchParams.get('filter'),null);
+      assert.equal(url.searchParams.get('bias'),'countrycode:us');
       return Response.json({ features: [{ properties: { place_id: 'p2', formatted: 'Pune stop', lon: 73.8, lat: 18.54 } },
-        { properties: { place_id: 'p3', formatted: 'Other city', lon: 72.8, lat: 18.54 } }] });
+        { properties: { place_id: 'p3', formatted: 'Washington, DC', lon: -77.037, lat: 38.9 } }] });
     }
     assert.equal(url.searchParams.get('waypoints'), '18.54,73.8|18.55,73.81');
     return Response.json({ features: [{ geometry: { type: 'MultiLineString', coordinates: [[[73.8,18.54],[73.81,18.55]]] },
       properties: { mode: 'drive', distance_units: 'meters', distance: 1400.5, time: 233.1, legs: [{ distance: 1400.5, time: 233.1 }],
         waypoints: [{ location: [distant ? 73.9 : 73.8,18.54], original_index: 0 }, { location: [73.81,18.55], original_index: 1 }] } }] });
   });
-  assert.equal((await geo.autocomplete('route-test', 'station')).length, 1);
+  assert.deepEqual((await geo.autocomplete('route-test', 'station','us')).map(place => place.point),
+    [[73.8,18.54],[-77.037,38.9]]);
   const router = geo.router('route-test');
   assert.equal((await router.route([[73.8,18.54],[73.81,18.55]], 'drive'))?.seconds, 234);
   distant = true;

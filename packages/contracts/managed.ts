@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { punePoint, type Point } from './road.ts';
+import { wgs84, type Point } from './road.ts';
 import { localInstant } from './index.ts';
 
 export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
-  plate: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6,12}$/),
+  plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
+  registrationRegion:z.string().trim().toUpperCase().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/).default('IN'),
   seats: z.number().int().min(1).max(6) }).strict();
 export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('approved'), id: z.uuid(), revision: z.number().int().positive(),
@@ -11,7 +12,7 @@ export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.enum(['rejected','revoked']), id: z.uuid(), revision: z.number().int().positive(),
     reason: z.string().trim().min(8).max(200) }).strict(),
 ]);
-const chosenPoint = z.object({ label: z.string().trim().min(1).max(300), point: punePoint }).strict();
+const chosenPoint = z.object({ label: z.string().trim().min(1).max(300), point: wgs84 }).strict();
 const endpoint = z.union([z.uuid(), chosenPoint]);
 function differentEndpoints({ pickup, dropoff }: { pickup: z.infer<typeof endpoint>; dropoff: z.infer<typeof endpoint> }) {
   return typeof pickup === 'string' || typeof dropoff === 'string' ? pickup !== dropoff
@@ -21,22 +22,26 @@ export const tripInput = z.object({ pickup: endpoint, dropoff: endpoint, departu
   seats: z.number().int().min(1).max(6), community: z.uuid().nullable() }).strict()
   .refine(differentEndpoints, 'Choose two different meeting points.');
 const seats = z.number().int().min(1).max(6);
-export const ridePins = z.object({ pickup:punePoint,dropoff:punePoint }).strict()
+export const ridePins = z.object({ pickup:wgs84,dropoff:wgs84 }).strict()
   .refine(value => value.pickup.some((part,index) => part !== value.dropoff[index]), 'Choose two different locations.');
 export const tripSearch = z.union([
   z.object({ pickup:endpoint,dropoff:endpoint,start:localInstant,seats }).strict()
     .refine(differentEndpoints, 'Choose two different meeting points.'),
-  z.object({ date:z.iso.date(),seats,pins:ridePins.optional(),page:z.number().int().min(0).max(100).default(0) }).strict(),
+  z.object({ date:z.iso.date(), timeZone:z.string().max(64).refine(zone => {
+    if (!/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(zone)) return false;
+    try { new Intl.DateTimeFormat('en', { timeZone:zone }); return true; } catch { return false; }
+  }).default('Asia/Kolkata'), seats,pins:ridePins.optional(),page:z.number().int().min(0).max(100).default(0) }).strict(),
 ]);
 export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Include the country code, for example +91.').nullable() }).strict();
 export type RidePins = z.infer<typeof ridePins>;
-export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number }
-export const tripLocation = z.object({ sharingId: z.uuid(), point: punePoint, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
+export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number; estimatedPickup?: string;
+  coveragePercent?: number }
+export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
-  valid_until: string | null; name?: string;
+  valid_until: string | null; name?: string; registration_region?: string;
 }
 export interface ManagedTrip {
   id: string; driver_id: string; driver?: string; pickup: string; dropoff: string; departure: string;

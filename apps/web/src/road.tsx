@@ -2,12 +2,12 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, LocateFixed, MapPin } from 'lucide-react';
-import { isPunePoint } from '../../../packages/contracts/point.ts';
+import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import type { Point, RoadPlace, RoadRoute, RoadDraft } from '../../../packages/contracts/road.ts';
 import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
-import { Failure, formatDate, instant, localInput, PageTitle, useCommand } from './ui.tsx';
+import { browserDate, browserInput, browserInstant, Failure, PageTitle, useCommand } from './ui.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
 export type Field = { text: string; place: RoadPlace | null };
@@ -19,6 +19,8 @@ const emptyFields = (): Fields => ({
   riderOrigin: { text: '', place: null }, riderDestination: { text: '', place: null },
 });
 const draftKey = 'safarsathi-pending-journey';
+const region = new Intl.Locale(navigator.language).region?.toLowerCase();
+const addressCountry = region && /^[a-z]{2}$/.test(region) ? region : undefined;
 function restoreDraft(path: string): Fields {
   const fields = emptyFields();
   try {
@@ -26,7 +28,7 @@ function restoreDraft(path: string): Fields {
     if (saved?.path !== path || saved.expires < Date.now()) return fields;
     for (const slot of slots) {
       const place = saved.fields?.[slot]?.place;
-      if (typeof place?.id === 'string' && typeof place.label === 'string' && place.label.length <= 300 && isPunePoint(place.point))
+      if (typeof place?.id === 'string' && typeof place.label === 'string' && place.label.length <= 300 && isWorldPoint(place.point))
         fields[slot] = { text: place.label, place: { id: place.id, label: place.label, point: place.point } };
     }
   } catch { /* The planner can be used with browser storage disabled. */ }
@@ -46,7 +48,7 @@ function CoordinateEntry({ label, point, confirm }: {
     </div>
     <button type="button" className="secondary" onClick={() => {
       const ok = latitude.trim() && longitude.trim() && confirm([Number(longitude), Number(latitude)]);
-      setError(ok ? '' : 'Enter valid coordinates within the Pune service area.');
+      setError(ok ? '' : 'Enter latitude from −90 to 90 and longitude from −180 to 180.');
     }}>Set {label.toLowerCase()}</button>
     <Failure value={error}/>
   </>;
@@ -68,7 +70,7 @@ export function Address({ label, field, canSearch, picking, locate, onText, onSe
   }, [field.text]);
   const enabled = focused && canSearch && !field.place && field.text.trim() === debounced && debounced.length >= 3;
   const results = useQuery({ queryKey: ['road-places', debounced], enabled, gcTime: 0,
-    queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced }, undefined, signal) });
+    queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced, country:addressCountry }, undefined, signal) });
   const items = enabled ? results.data ?? [] : [];
   const active = items[highlight];
   const point = field.place?.point;
@@ -127,8 +129,8 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   const navigate = useNavigate();
   const [fields, setFields] = useState(() => restoreDraft(location.pathname));
   const [picking, setPicking] = useState<Slot | null>(null);
-  const [departure, setDeparture] = useState(localInput(1));
-  const [ready, setReady] = useState(localInput(1));
+  const [departure, setDeparture] = useState(() => browserInput(new Date(Date.now()+3600000)));
+  const [ready, setReady] = useState(() => browserInput(new Date(Date.now()+3600000)));
   const [seats, setSeats] = useState(1);
   const [comparing, setComparing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,7 +168,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
     clearResult();
   }
   function selectPoint(slot: Slot, raw: Point) {
-    if (!isPunePoint(raw)) { setError('Choose a point within the Pune service area.'); return false; }
+    if (!isWorldPoint(raw)) { setError('Choose valid latitude and longitude.'); return false; }
     select(slot, { id: 'pin:' + raw.join(','), label: fields[slot].text.trim() || labels[slot] + ' pin', point: raw });
     return true;
   }
@@ -184,8 +186,8 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
       const driver = { origin: start.point, destination: end.point };
       if (comparing && riderOrigin && riderDestination) {
         const result = await api<NonNullable<typeof comparison>>('road/compare', {
-          driver: { ...driver, departure: instant(departure) },
-          passenger: { origin: riderOrigin.point, destination: riderDestination.point, ready: instant(ready) },
+          driver: { ...driver, departure: browserInstant(departure) },
+          passenger: { origin: riderOrigin.point, destination: riderDestination.point, ready: browserInstant(ready) },
         });
         setComparison(result);
         setSelected(result.matches[0] || null);
@@ -205,8 +207,8 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   const pins = (comparing && !selected ? [start, end, riderOrigin, riderDestination] : [start, end])
     .flatMap(place => place ? [place.point] : []);
   return <>
-    {home ? <div className="hero-heading"><h1>Carpool in Pune</h1><p>Choose your pickup and destination.</p></div> :
-      <PageTitle title={offer ? 'Plan a ride to offer' : 'Plan a journey'} description="Search Pune addresses or place pins on the street map."/>}
+    {home ? <div className="hero-heading"><h1>Find your next carpool</h1><p>Choose your pickup and destination.</p></div> :
+      <PageTitle title={offer ? 'Plan a ride to offer' : 'Plan a journey'} description="Search addresses worldwide or place pins on the street map."/>}
     <div className="journey-grid">
       <section className="search-panel">
         <nav className="trip-tabs" aria-label="Choose a journey action">
@@ -244,14 +246,14 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
             if (!start || !end || !departure) return;
             if (!data.actor) { signInWithPlaces(); return; }
             setDraftNote('');
-            const saved = await command.run('road-draft/create', { origin: start, destination: end, departure: instant(departure), seats });
+            const saved = await command.run('road-draft/create', { origin: start, destination: end, departure: browserInstant(departure), seats });
             if (saved) setDraftNote('Journey saved to your private drafts.');
           }}>{data.actor ? 'Save private draft' : 'Sign in to save a draft'}</button>
           {draftNote && <p role="status">{draftNote}</p>}
           <Failure value={command.failure}/>
         </section>}
       </section>
-      <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Pune"
+      <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Journey map"
         caption={lines.length ? 'Estimated road route' : 'Street map'}
         selection={picking ? { label: labels[picking], point: fields[picking].place?.point,
           onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>
@@ -263,7 +265,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
         !comparison.matches.length && <p>No connections fit the walking, timing, and detour limits.</p>}
       {comparison.partial && <p>Only the nearest eligible combinations were checked.</p>}
       <div className="list-stack">{comparison.matches.map(match => <article key={match.pickup.id + match.dropoff.id} className="ride-row">
-        <div><h3>{match.pickup.label} → {match.dropoff.label}</h3><p>{formatDate(new Date(match.pickupAt * 1000).toISOString())} · {match.walkingMetres} m walking · {mins(match.driverExtraSeconds)} min extra driving and stops</p></div>
+        <div><h3>{match.pickup.label} → {match.dropoff.label}</h3><p>{browserDate(new Date(match.pickupAt * 1000).toISOString())} · {match.walkingMetres} m walking · {mins(match.driverExtraSeconds)} min extra driving and stops</p></div>
         <button type="button" className="secondary" onClick={() => setSelected(match)}>Show route</button>
       </article>)}</div><Attribution/>
     </section>}
@@ -272,13 +274,12 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
       {drafts.isPending && <p role="status">Loading drafts…</p>}
       {drafts.data?.length === 0 && <p>Choose two locations and save a draft to return to it later.</p>}
       <div className="list-stack">{drafts.data?.map(draft => <article key={draft.id} className="ride-row">
-        <div><h3>{draft.origin.label} → {draft.destination.label}</h3><p>{formatDate(draft.departure)} · {draft.seats} {draft.seats === 1 ? 'seat' : 'seats'}</p></div>
+        <div><h3>{draft.origin.label} → {draft.destination.label}</h3><p>{browserDate(draft.departure)} · {draft.seats} {draft.seats === 1 ? 'seat' : 'seats'}</p></div>
         <div className="row-actions"><button type="button" className="secondary" onClick={() => {
           setFields(value => ({ ...value, pickup: { text: draft.origin.label, place: draft.origin },
             destination: { text: draft.destination.label, place: draft.destination } }));
           setSeats(draft.seats); clearResult(); setPicking(null); setDraftNote('Locations loaded into the planner.');
-          setDeparture(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit' }).format(new Date(draft.departure)).replace(' ', 'T'));
+          setDeparture(browserInput(new Date(draft.departure)));
           document.querySelector('.search-panel')?.scrollIntoView({ block: 'nearest' });
         }}>Load locations</button><button type="button" className="secondary" disabled={command.busy} onClick={() => {
           if (window.confirm('Remove this private draft?')) void command.run('road-draft/remove', { id: draft.id });

@@ -62,7 +62,7 @@ test('a driver can publish a weekly schedule and cancel just the selected depart
 test('mobile layout fits a 320px viewport and the finder works by keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Carpool in Pune' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Find your next carpool' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Safar Sathi', exact: true })).toBeVisible();
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/safar-sathi.png');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -100,7 +100,7 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
   await page.getByRole('button', { name: 'Pick pickup on map' }).click();
   await map.getByRole('button', { name: 'Set pickup at map centre' }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('College main gate');
-  await expect(page.getByText('Pin set · Lat 18.520400 · Lng 73.856700')).toBeVisible();
+  await expect(page.getByText('Pin set · Lat 20.000000 · Lng 0.000000')).toBeVisible();
 });
 
 test('refining either search result updates its coordinates and the road routing request', async ({ page }) => {
@@ -164,26 +164,26 @@ test('refining either search result updates its coordinates and the road routing
   await expect(page.getByText('2.9 km · 10 min driving')).toBeVisible();
 });
 
-test('guests can type and choose a suggestion with the keyboard before sign-in', async ({ page }) => {
+test('guests can choose a US address suggestion with the keyboard before sign-in', async ({ page }) => {
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), roadPreview: true } });
   });
   await page.route('**/api/v1/road/places', async route => {
-    expect(route.request().postDataJSON()).toEqual({ text: 'mhtrewas' });
+    expect(route.request().postDataJSON()).toEqual({ text: '1625 H St Washington',country:'us' });
     await route.fulfill({ json: [
-      { id: 'candidate-1', label: 'Mhatre Wasti, test result', point: [73.815,18.579] },
-      { id: 'candidate-2', label: 'Mhatre Road, test result', point: [73.8151,18.5791] }
+      { id: 'candidate-1', label: '1625 H Street NW, Washington, DC', point: [-77.037,38.9] },
+      { id: 'candidate-2', label: 'H Street NE, Washington, DC', point: [-77.003,38.9] }
     ] });
   });
   await page.goto('/');
   const pickup = page.getByRole('combobox', { name: 'Pickup' });
-  await pickup.fill('mhtrewas');
+  await pickup.fill('1625 H St Washington');
   await expect(page.getByRole('listbox', { name: 'Pickup suggestions' }).getByRole('option')).toHaveCount(2);
   await pickup.press('ArrowDown');
   await pickup.press('Enter');
-  await expect(pickup).toHaveValue('Mhatre Wasti, test result');
-  await expect(page.getByText('Location set · Lat 18.579000 · Lng 73.815000')).toBeVisible();
+  await expect(pickup).toHaveValue('1625 H Street NW, Washington, DC');
+  await expect(page.getByText('Location set · Lat 38.900000 · Lng -77.037000')).toBeVisible();
 });
 
 test('a private ride draft persists after reload and can be removed', async ({ page }) => {

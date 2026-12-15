@@ -3,9 +3,10 @@ import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
 import { ridePhoneInput, ridePins, tripInput, tripLocation, tripSearch,
   type RideMatch, type RidePins } from '../../packages/contracts/managed.ts';
-import type { Point, RoadRoute, RoutingPort } from '../../packages/contracts/road.ts';
-import { projections } from '../../packages/geo/geometry.ts';
+import { maxRoadMetres, maxRoadSeconds, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
+import { metresBetween, pathLength, projectSegments, routeSegments } from '../../packages/geo/geometry.ts';
 import { availableSeats, type Segment } from '../../packages/matching/index.ts';
+import { corridorAnchors, corridorRadius, sampleRoad, sharedRoadSection } from '../../packages/matching/corridor.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 import type { Market } from './market.ts';
 import { DomainError } from './market.ts';
@@ -24,7 +25,8 @@ const visible = `(t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships m
 const labels = `FROM managed_trips t JOIN meeting_points p ON p.id=t.pickup_id JOIN meeting_points d ON d.id=t.dropoff_id`;
 const listColumns = 't.id,t.driver_id,t.departure,t.arrival,t.state,t.seats,p.label AS pickup,d.label AS dropoff';
 type SeatRange = Pick<Segment,'pickup' | 'dropoff'>;
-const fullRide: SeatRange = { pickup:0,dropoff:2147483647 };
+type SegmentMatch = { match:RideMatch; range:SeatRange };
+const fullRide: SeatRange = { pickup:0,dropoff:1000000000000 };
 const peakLoad = `COALESCE((SELECT max(used)::int FROM (
   SELECT sum(sum(delta)) OVER (ORDER BY distance) AS used FROM managed_trip_bookings b
   CROSS JOIN LATERAL (VALUES (COALESCE(b.segment_start_mm,${fullRide.pickup}), b.seats),
@@ -37,18 +39,33 @@ const usableEndpoints = `(p.source='driver' OR p.approved_until>t.arrival) AND (
 const tripId = z.object({ id: z.uuid() }).strict();
 const minute = 60000;
 const pageSize = 30;
-const routeCandidates = 250;
+const routeCandidates = 60;
 
-function routeMatch(lines: Point[][], pins: RidePins): { match:RideMatch; range:SeatRange } | null {
-  const pickups = projections(lines,pins.pickup,900);
-  const dropoffs = projections(lines,pins.dropoff,900);
+function accessRadius(pins: RidePins) {
+  return Math.min(5000, Math.max(900, metresBetween(pins.pickup,pins.dropoff)*0.025));
+}
+
+function nearbyBox([lon,lat]: Point, radius: number) {
+  const latDelta = radius / 110000;
+  const lonDelta = radius / (110000 * Math.cos(Math.min(90, Math.abs(lat)+latDelta)*Math.PI/180));
+  const crossesDateLine = lon-lonDelta < -180 || lon+lonDelta > 180;
+  return `((${crossesDateLine ? -180 : lon-lonDelta},${Math.max(-90,lat-latDelta)}),
+    (${crossesDateLine ? 180 : lon+lonDelta},${Math.min(90,lat+latDelta)}))`;
+}
+
+function routeMatch(lines: Point[][], pins: RidePins): SegmentMatch | null {
+  const radius = accessRadius(pins);
+  const segments = routeSegments(lines);
+  const pickups = projectSegments(segments,pins.pickup,radius);
+  const dropoffs = projectSegments(segments,pins.dropoff,radius);
+  const minimumShared = Math.max(100, metresBetween(pins.pickup,pins.dropoff)*0.7);
   let index = 0;
   let nearest: (typeof pickups)[number] | undefined;
-  let best: { match:RideMatch; range:SeatRange } | null = null;
+  let best: SegmentMatch | null = null;
   for (const dropoff of dropoffs) {
-    while (index < pickups.length && pickups[index].progress <= dropoff.progress - 100) {
+    while (index < pickups.length && pickups[index].progress <= dropoff.progress - minimumShared) {
       const pickup = pickups[index++];
-      if (!nearest || pickup.metresFromPath < nearest.metresFromPath) nearest = pickup;
+      if (!nearest || pickup.metresFromPath <= nearest.metresFromPath) nearest = pickup;
     }
     if (!nearest) continue;
     const range = { pickup:Math.round(nearest.progress*1000),dropoff:Math.round(dropoff.progress*1000) };
@@ -61,7 +78,21 @@ function routeMatch(lines: Point[][], pins: RidePins): { match:RideMatch; range:
   return best;
 }
 
+function partialMatch(lines: Point[][], pins: RidePins, samples: Point[]): SegmentMatch | null {
+  const section = sharedRoadSection(lines,samples);
+  if (!section || section.dropoff.progress-section.pickup.progress<100) return null;
+  const { pickup,dropoff,percentage } = section;
+  const booked = routeMatch(lines,{ pickup:pickup.point,dropoff:dropoff.point });
+  if (!booked || Math.abs(booked.range.pickup/1000-pickup.progress)>100 ||
+      Math.abs(booked.range.dropoff/1000-dropoff.progress)>100) return null;
+  return { range:booked.range,match:{ pickup:pickup.point,dropoff:dropoff.point,pickupDistance:Math.round(metresBetween(pins.pickup,pickup.point)),
+    dropoffDistance:Math.round(metresBetween(pins.dropoff,dropoff.point)),sharedMetres:Math.round(dropoff.progress-pickup.progress),
+    coveragePercent:percentage } };
+}
+
 export class ManagedTrips {
+  private readonly searchRoutes = new Map<string,{ expires:number; samples:Promise<Point[]> }>();
+
   constructor(private readonly db: Database, private readonly market: Market, private readonly router: (actor: string) => RoutingPort,
     private readonly pickupSecret: string) {}
 
@@ -93,35 +124,67 @@ export class ManagedTrips {
       start,value.seats,...coordinates(value.pickup),...coordinates(value.dropoff)])).rows;
   }
 
-  private async searchDay(actor: Actor, value: { date:string; seats:number; pins?:RidePins; page:number }) {
+  private searchRoute(actor: Actor, pins: RidePins) {
+    const key = JSON.stringify([actor.id,pins.pickup,pins.dropoff]);
+    const now = Date.now();
+    const cached = this.searchRoutes.get(key);
+    if (cached && cached.expires>now) return cached.samples;
+    const samples = Promise.resolve().then(() => this.router(actor.id).route([pins.pickup,pins.dropoff],'drive'))
+      .then(route => route ? sampleRoad(route.lines) : [])
+      .catch((error:unknown) => {
+        this.searchRoutes.delete(key);
+        if (error instanceof DomainError && (error.status===429 || error.status===503)) return [];
+        throw error;
+      });
+    if (this.searchRoutes.size>=64) this.searchRoutes.delete(this.searchRoutes.keys().next().value!);
+    this.searchRoutes.set(key,{expires:now+120000,samples});
+    return samples;
+  }
+
+  private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number }) {
     await this.checkOpen(this.db);
-    const midnight = new Date(value.date + 'T00:00:00+05:30');
-    const end = new Date(midnight.getTime()+86400000);
-    const offset = value.page*pageSize;
+    const { rows:[{ start,end }] } = await this.db.query<{ start:Date; end:Date }>(`SELECT
+      ($1::date::timestamp AT TIME ZONE $2) AS start,
+      (($1::date+1)::timestamp AT TIME ZONE $2) AS "end"`, [value.date,value.timeZone]);
+    const count = value.pins ? routeCandidates : pageSize;
+    const offset = value.page*count;
+    const samples = value.pins ? await this.searchRoute(actor,value.pins) : [];
+    const anchors = corridorAnchors(samples);
+    const boxes = value.pins ? [nearbyBox(value.pins.pickup,accessRadius(value.pins)),
+      nearbyBox(value.pins.dropoff,accessRadius(value.pins))] : [];
+    boxes.push(...anchors.map(point => nearbyBox(point,corridorRadius)));
+    const adjacent = 't.route_bounds && $7::box AND t.route_bounds && $8::box';
+    const corridor = anchors.length ? `((${adjacent}) OR (t.route_bounds && $9::box AND t.route_bounds && $10::box))` : `(${adjacent})`;
     const capacity = value.pins ? `t.route->'lines' AS lines,COALESCE((SELECT jsonb_agg(to_jsonb(s))
       FROM (${reservedSegments} WHERE b.trip_id=t.id AND b.state='confirmed') s),'[]'::jsonb) AS reserved` : `t.seats-${peakLoad} AS available`;
-    const results = await this.db.query<{ lines?:Point[][]; reserved?:Segment[]; departure:Date; id:string; seats:number }>(`SELECT ${listColumns},
+    const results = await this.db.query<{ lines?:Point[][]; reserved?:Segment[]; departure:Date; arrival:Date; id:string; seats:number }>(`SELECT ${listColumns},
       a.name AS driver,v.state AS verification,${capacity}
       ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
       JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
-      WHERE t.departure >= $2 AND t.departure < $3 AND t.departure>clock_timestamp()
+      WHERE ${value.pins ? `t.arrival >= $2 AND ${corridor}` : 't.departure >= $2'}
+      AND t.departure < $3 AND t.departure>clock_timestamp()
       AND t.state='published' AND t.driver_id<>$1 AND owner.state='active'
       AND ${usableVehicle} AND v.revision=t.verification_revision AND ${usableEndpoints}
       AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
         WHERE h.community_id=t.community_id AND h.actor_id=t.driver_id AND h.status='approved'))
       AND ${value.pins ? 't.seats' : `t.seats-${peakLoad}`} >=$4 AND ${visible}
       ORDER BY t.departure,t.id LIMIT $5 OFFSET $6`,
-    [actor.id,midnight,end,value.seats,value.pins ? routeCandidates+1 : pageSize+1,value.pins ? 0 : offset]);
+    [actor.id,start,end,value.seats,count+1,offset,...boxes]);
     if (!value.pins) return { rides:results.rows.slice(0,pageSize),more:results.rows.length>pageSize,partial:false };
     const pins = value.pins;
     const matched = results.rows.slice(0,routeCandidates).flatMap(({ lines,reserved,...ride }) => {
-      const result = lines ? routeMatch(lines,pins) : null;
-      if (!result) return [];
+      const result = lines ? routeMatch(lines,pins) ?? partialMatch(lines,pins,samples) : null;
+      if (!result || !lines) return [];
+      const total = pathLength(lines);
+      const estimatedPickup = new Date(ride.departure.getTime() + result.range.pickup / 1000 / total *
+        (ride.arrival.getTime()-ride.departure.getTime()));
+      if (estimatedPickup < start || estimatedPickup >= end) return [];
       const available = availableSeats(ride.seats,reserved || [],result.range.pickup,result.range.dropoff);
-      return available >= value.seats ? [{ ...ride,available,match:result.match }] : [];
-    }).sort((a,b) => a.match.pickupDistance+a.match.dropoffDistance-b.match.pickupDistance-b.match.dropoffDistance ||
+      return available >= value.seats ? [{ ...ride,available,match:{ ...result.match,estimatedPickup:estimatedPickup.toISOString() } }] : [];
+    }).sort((a,b) => (b.match.coveragePercent ?? 100)-(a.match.coveragePercent ?? 100) ||
+      a.match.pickupDistance+a.match.dropoffDistance-b.match.pickupDistance-b.match.dropoffDistance ||
       a.departure.valueOf()-b.departure.valueOf() || a.id.localeCompare(b.id));
-    return { rides:matched.slice(offset,offset+pageSize),more:matched.length>offset+pageSize,partial:results.rows.length>routeCandidates };
+    return { rides:matched,more:results.rows.length>count,partial:!anchors.length };
   }
 
   async contact(actor: Actor) {
@@ -188,7 +251,8 @@ export class ManagedTrips {
     const dropoff = typeof value.dropoff === 'string' ? await this.point(this.db,value.dropoff,departure) : value.dropoff.point;
     if (pickup.every((item,index) => item === dropoff[index])) throw blocked('Choose two different locations.');
     const route = await this.router(actor.id).route([pickup,dropoff],'drive');
-    if (!route || route.seconds < 1 || route.seconds > 14400) throw blocked('A supported road route could not be found.');
+    if (!route || route.metres < 1 || route.metres > maxRoadMetres || route.seconds < 1 || route.seconds > maxRoadSeconds)
+      throw blocked('A supported road route could not be found.');
     const arrival = new Date(departure.getTime()+route.seconds*1000);
     return this.market.mutate(actor,key,'managed/publish',value,async tx => {
       await this.checkOpen(tx);

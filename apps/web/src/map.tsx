@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import type { Place } from '../../../packages/contracts/index.ts';
 import type { Point } from '../../../packages/contracts/road.ts';
+import { wrapLongitude } from '../../../packages/geo/geometry.ts';
 import type { Map as MapInstance, GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -10,7 +11,7 @@ const defaultZoom = 12.35;
 
 type Selection = { label: string; point?: Point; onPick: (point: Point) => void; onCancel: () => void };
 
-export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune', caption, realLines, pins = [], selection }: {
+export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journey map', caption, realLines, pins = [], selection }: {
   places?: Place[]; path?: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
   pins?: Point[]; selection?: Selection | null;
 }) {
@@ -29,6 +30,8 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
   const selectionLabel = selection?.label;
   const selectionPoint = selection?.point;
   const demo = realLines === undefined;
+  const initialCentre: Point = demo ? puneCentre : [0,20];
+  const initialZoom = demo ? defaultZoom : 1.6;
 
   useEffect(() => {
     if (!container.current) return;
@@ -40,7 +43,7 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
     }, 14000);
     void import('maplibre-gl').then(({ default: lib }) => {
       if (disposed || !container.current) return;
-      map = new lib.Map({ container: container.current, style: styleUrl, center: puneCentre, zoom: defaultZoom,
+      map = new lib.Map({ container: container.current, style: styleUrl, center: demo ? puneCentre : [0,20], zoom: initialZoom,
         maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true });
       map.once('load', () => {
         if (disposed || !map) return;
@@ -62,14 +65,22 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
     }).catch(() => { if (!disposed) setMode('failed'); });
     return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; };
     // A route is either a road route or an explicitly labelled demo overlay for the lifetime of this map.
-  }, [styleUrl, retry, demo]);
+  }, [styleUrl, retry, demo, initialZoom]);
 
   useEffect(() => {
     const map = engine.current;
     if (!map || mode !== 'live') return;
     const lines = (JSON.parse(geometryKey) as Point[][]).filter(line => line.length >= 2);
-    const points = lines.flat();
     const explicit = JSON.parse(pinsKey) as Point[];
+    const anchor = lines[0]?.[0][0] ?? explicit[0]?.[0] ?? 0;
+    const unwrap = ([lon,lat]: Point): Point => [anchor + wrapLongitude(lon-anchor),lat];
+    const dateLine = lines.some(line => line.some(([lon],i) => i > 0 && Math.abs(lon-line[i-1][0]) > 180)) ||
+      (explicit.length === 2 && Math.abs(explicit[1][0]-explicit[0][0]) > 180);
+    if (dateLine) {
+      for (const [i,line] of lines.entries()) lines[i] = line.map(unwrap);
+      for (const [i,point] of explicit.entries()) explicit[i] = unwrap(point);
+    }
+    const points = lines.flat();
     const endpoints = points.length ? [points[0], points.at(-1)!] : [];
     const stops = explicit.length ? explicit : endpoints;
     const route = map.getSource<GeoJSONSource>('safar-overlay');
@@ -118,14 +129,14 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Pune',
     {mode !== 'live' && <div className="map-placeholder" role="status">
       {mode === 'loading' ? 'Loading street map…' : <div><p>The street map is unavailable.</p>
         <button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Retry map</button>
-        <a className="text-link" href="https://www.openstreetmap.org/#map=13/18.5204/73.8567" target="_blank" rel="noreferrer">Open OpenStreetMap</a>
+        <a className="text-link" href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">Open OpenStreetMap</a>
       </div>}
     </div>}
     {mode === 'live' && <>
       <div className="map-controls">
         <button type="button" aria-label="Zoom in" onClick={() => engine.current?.zoomIn()}><Plus size={18}/></button>
         <button type="button" aria-label="Zoom out" onClick={() => engine.current?.zoomOut()}><Minus size={18}/></button>
-        <button type="button" aria-label="Reset map view" onClick={() => engine.current?.jumpTo({ center: puneCentre, zoom: defaultZoom })}><LocateFixed size={17}/></button>
+        <button type="button" aria-label="Reset map view" onClick={() => engine.current?.jumpTo({ center: initialCentre, zoom: initialZoom })}><LocateFixed size={17}/></button>
       </div>
       {selection && <><span className="pin-crosshair" aria-hidden="true">+</span><div className="map-pin-action">
         <button type="button" className="primary" onClick={useCentre}>Set {selection.label.toLowerCase()} at map centre</button>

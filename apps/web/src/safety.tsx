@@ -19,7 +19,7 @@ export function Safety({ data }: { data: Bootstrap }) {
     queryFn: () => api<Report[]>('safety/reports/me') });
   return <><PageTitle title="Safety centre" description="Emergency help and ride reporting."/>
     <div className="community-grid">
-      <section className="panel"><h2>Emergency assistance</h2><p>For immediate danger or urgent medical help in India, call 112.</p>
+      <section className="panel"><h2>Emergency assistance</h2><p>For immediate danger or urgent medical help, call the emergency number where you are travelling. In India, call 112.</p>
         <a className="primary" href="tel:112">Call 112</a>
         <p><a className="text-link" href="https://www.mha.gov.in/emergency-response-support-system-erss">Emergency response information</a></p></section>
       <section className="panel"><h2>Check your booking</h2><p>Review the pickup details and driver information before your ride.</p>

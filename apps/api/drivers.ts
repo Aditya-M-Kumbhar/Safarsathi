@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
 import { vehicleInput, verificationDecision, type ManagedVehicle } from '../../packages/contracts/managed.ts';
-import { punePoint } from '../../packages/contracts/road.ts';
+import { wgs84 } from '../../packages/contracts/road.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 import { DomainError } from './market.ts';
 
@@ -47,12 +47,12 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,seat_limit,state,revision,valid_until
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until
       FROM managed_driver_vehicles WHERE actor_id=$1`, [actor])).rows[0] || null;
   }
   async queue(actor: Actor) {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');
-    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.seat_limit,v.state,v.revision,v.valid_until,p.name
+    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,p.name
       FROM managed_driver_vehicles v JOIN people p ON p.id=v.actor_id
       WHERE v.state IN ('pending','approved') ORDER BY (v.state='pending') DESC,v.review_after LIMIT 100`)).rows;
   }
@@ -64,27 +64,27 @@ export class DriverOperations {
     if ((await tx.query(`SELECT 1 FROM managed_trips WHERE driver_id=$1
       AND (state='active' OR (state='published' AND departure>clock_timestamp())) LIMIT 1`, [actor.id])).rows.length)
       throw blocked('Complete or cancel your scheduled rides before updating your vehicle.');
-    if ((await tx.query("SELECT 1 FROM managed_driver_vehicles WHERE plate=$1 AND state IN ('approved','pending') AND actor_id<>$2",
-      [value.plate,actor.id])).rows.length) throw blocked('This registration is already in use.');
-    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,state) VALUES ($1,$2,$3,$4,'pending')
+    if (await this.plateUsed(tx,value.plate,value.registrationRegion,actor.id,['approved','pending']))
+      throw blocked('This registration is already in use in that region.');
+    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,registration_region,state) VALUES ($1,$2,$3,$4,$5,'pending')
       ON CONFLICT (actor_id) DO UPDATE SET vehicle=EXCLUDED.vehicle,plate=EXCLUDED.plate,
-      seat_limit=EXCLUDED.seat_limit,state='pending',revision=managed_driver_vehicles.revision+1,
+      seat_limit=EXCLUDED.seat_limit,registration_region=EXCLUDED.registration_region,state='pending',revision=managed_driver_vehicles.revision+1,
       review_after=clock_timestamp(),reviewer_id=NULL,evidence_ref=NULL,licence_until=NULL,
-      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats]);
+      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats,value.registrationRegion]);
     return { id: actor.id };
   }
   async review(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     await this.requireRole(tx, actor, 'vehicle_reviewer');
     const value = verificationDecision.parse(payload);
     if (value.id === actor.id) throw forbidden();
-    const target = (await tx.query<{ state: string; revision: number; plate: string }>(
-      'SELECT state,revision,plate FROM managed_driver_vehicles WHERE actor_id=$1', [value.id])).rows[0];
+    const target = (await tx.query<{ state: string; revision: number; plate: string; registration_region:string }>(
+      'SELECT state,revision,plate,registration_region FROM managed_driver_vehicles WHERE actor_id=$1', [value.id])).rows[0];
     if (!target || target.revision !== value.revision || target.state !== (value.decision === 'revoked' ? 'approved' : 'pending'))
       throw blocked('Refresh the verification queue. The submission has changed.');
     if (value.decision === 'approved') {
       const limit = new Date([value.licence,value.registration,value.insurance].sort()[0] + 'T23:59:59+05:30');
       if (limit <= await databaseTime(tx)) throw blocked('All three documents must still be valid.');
-      if ((await tx.query("SELECT 1 FROM managed_driver_vehicles WHERE plate=$1 AND state='approved' AND actor_id<>$2", [target.plate,value.id])).rows.length)
+      if (await this.plateUsed(tx,target.plate,target.registration_region,value.id,['approved']))
         throw blocked('This registration is already assigned to another verified account.');
       await tx.query(`UPDATE managed_driver_vehicles SET state='approved',reviewer_id=$2,evidence_ref=$3,
         licence_until=$4,registration_until=$5,insurance_until=$6,valid_until=$7,revision=revision+1 WHERE actor_id=$1`,
@@ -103,9 +103,16 @@ export class DriverOperations {
     await audit(tx,actor.id,'managed_verification_' + value.decision,value.id,value.decision === 'approved' ? value.evidence : value.reason);
     return { id: value.id };
   }
+  private async plateUsed(tx: DatabaseQuery, plate: string, region: string, actorId: string, states: string[]) {
+    const { rows } = await tx.query(`SELECT 1 FROM managed_driver_vehicles WHERE state=ANY($4::text[]) AND actor_id<>$3
+      AND translate(plate,' .-','')=translate($1::text,' .-','')
+      AND (registration_region=$2 OR registration_region=split_part($2,'-',1) OR $2=split_part(registration_region,'-',1))
+      LIMIT 1`, [plate,region,actorId,states]);
+    return rows.length>0;
+  }
   async addPoint(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     await this.requireRole(tx, actor, 'operations_admin');
-    const value = z.object({ label: z.string().trim().min(4).max(120), point: punePoint, evidence: z.string().trim().min(4).max(100),
+    const value = z.object({ label: z.string().trim().min(4).max(120), point: wgs84, evidence: z.string().trim().min(4).max(100),
       expiry: z.iso.date() }).strict().parse(payload);
     const expiry = new Date(value.expiry + 'T23:59:59+05:30');
     if (expiry <= await databaseTime(tx)) throw blocked('Choose a future approval expiry.');

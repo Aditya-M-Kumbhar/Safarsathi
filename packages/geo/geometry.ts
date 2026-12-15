@@ -2,6 +2,12 @@ import type { Point } from '../contracts/road.ts';
 
 const earthRadiusM = 6371008.8;
 const rad = (angle: number) => angle * Math.PI / 180;
+export const wrapLongitude = (lon: number) => lon >= -180 && lon <= 180 ? lon : ((lon + 180) % 360 + 360) % 360 - 180;
+
+export function pathLength(lines: readonly Point[][]) {
+  return lines.reduce((total, line) => total + line.slice(1).reduce((sum, point, index) =>
+    sum + metresBetween(line[index],point),0),0);
+}
 
 export function metresBetween(a: Point, b: Point) {
   const delta = Math.sin(rad(b[1] - a[1]) / 2) ** 2 +
@@ -9,30 +15,39 @@ export function metresBetween(a: Point, b: Point) {
   return 2 * earthRadiusM * Math.asin(Math.sqrt(Math.min(1, delta)));
 }
 
-export function projections(lines: readonly Point[][], target: Point, radius: number) {
-  const result: { metresFromPath: number; progress: number; point: Point }[] = [];
+export function routeSegments(lines: readonly Point[][]) {
+  const segments: { from:Point; deltaLon:number; deltaLat:number; length:number; start:number }[] = [];
   let progress = 0;
-  const local = (p: Point) => [rad(p[0] - target[0]) * Math.cos(rad(target[1])) * earthRadiusM,
-    rad(p[1] - target[1]) * earthRadiusM];
   for (const line of lines) {
     for (let i = 1; i < line.length; i++) {
-      const [ax, ay] = local(line[i - 1]);
-      const [bx, by] = local(line[i]);
-      const dx = bx - ax;
-      const dy = by - ay;
-      const span = dx * dx + dy * dy;
-      if (span === 0) continue;
-      const fraction = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / span));
-      const distance = Math.hypot(ax + fraction * dx, ay + fraction * dy);
-      const length = metresBetween(line[i - 1], line[i]);
-      if (distance <= radius) {
-        const [fromLon, fromLat] = line[i - 1];
-        const [toLon, toLat] = line[i];
-        result.push({ metresFromPath: distance, progress: progress + length * fraction,
-          point: [fromLon + (toLon - fromLon) * fraction, fromLat + (toLat - fromLat) * fraction] });
-      }
+      const from = line[i-1], to = line[i];
+      const length = metresBetween(from,to);
+      if (length > 0) segments.push({ from,deltaLon:wrapLongitude(to[0]-from[0]),deltaLat:to[1]-from[1],length,start:progress });
       progress += length;
     }
   }
+  return segments;
+}
+
+export function projectSegments(segments: ReturnType<typeof routeSegments>, target: Point, radius: number) {
+  const result: { metresFromPath: number; progress: number; point: Point }[] = [];
+  const latitudeScale = rad(1)*earthRadiusM;
+  const longitudeScale = Math.cos(rad(target[1]))*latitudeScale;
+  for (const { from:[lon,lat],deltaLon,deltaLat,length,start } of segments) {
+    const ay = (lat-target[1])*latitudeScale;
+    const dy = deltaLat*latitudeScale;
+    if (Math.min(ay,ay+dy)>radius || Math.max(ay,ay+dy)<-radius) continue;
+    const ax = wrapLongitude(lon-target[0])*longitudeScale;
+    const dx = deltaLon*longitudeScale;
+    const span = dx*dx+dy*dy;
+    if (span===0 || Math.min(ax,ax+dx)>radius || Math.max(ax,ax+dx)<-radius) continue;
+    const fraction = Math.min(1,Math.max(0,-(ax*dx+ay*dy)/span));
+    const distance = Math.hypot(ax+fraction*dx,ay+fraction*dy);
+    if (distance<=radius) result.push({ metresFromPath:distance,progress:start+length*fraction,
+      point:[wrapLongitude(lon+deltaLon*fraction),lat+deltaLat*fraction] });
+  }
   return result;
 }
+
+export const projections = (lines: readonly Point[][], target: Point, radius: number) =>
+  projectSegments(routeSegments(lines),target,radius);

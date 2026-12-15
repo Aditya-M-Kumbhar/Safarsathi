@@ -15,7 +15,7 @@ import { SafetyOperations } from './safety.ts';
 import { DriverOperations } from './drivers.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
-import { punePoint, roadPreview } from '../../packages/contracts/road.ts';
+import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
 import { matchRoadJourney } from '../../packages/matching/road.ts';
 import { driver, passenger, places } from '../../packages/test-fixtures/index.ts';
 
@@ -260,10 +260,11 @@ class Api {
   }
   @Post('road/places') roadPlaces(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
-      const { text } = z.object({ text: z.string().trim().min(3).max(120) }).strict().parse(req.body);
+      const { text,country } = z.object({ text: z.string().trim().min(3).max(120),
+        country:z.string().regex(/^[a-z]{2}$/).optional() }).strict().parse(req.body);
       const search = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
-      return roadProvider().autocomplete('guest:' + bucket, search);
+      return roadProvider().autocomplete('guest:' + bucket, search,country);
     });
   }
   @Post('road/preview') roadRoute(@Req() req: Request, @Res() res: Response) {
@@ -278,7 +279,7 @@ class Api {
   @Post('road/compare') compare(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
       const account = await actor(req);
-      const pair = z.object({ origin: punePoint, destination: punePoint });
+      const pair = z.object({ origin: wgs84, destination: wgs84 });
       const { driver, passenger } = z.object({
         driver: pair.extend({ departure: z.iso.datetime({ offset: true }) }).strict(),
         passenger: pair.extend({ ready: z.iso.datetime({ offset: true }) }).strict(),

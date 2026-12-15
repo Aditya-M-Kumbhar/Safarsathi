@@ -10,7 +10,8 @@ Checkpoint dated 14 December 2026. The booking demo and managed sign-in and rout
 
 ## Running code
 
-- React web app with keyboard controls, responsive navigation and a live OpenFreeMap basemap by default. The main site uses typed Pune address suggestions once Geoapify is configured, plus map pins and coordinate entry. Preset stops are confined to the booking demo.
+- React web app with keyboard controls, responsive navigation and a live OpenFreeMap basemap by default. The main site uses worldwide address suggestions once Geoapify is configured, plus map pins and coordinate entry. Preset stops are confined to the booking demo.
+- Migration 011 adds global coordinates, indexed route bounds, and long-distance seat segments. Managed searches use the visitor’s selected calendar day in the device time zone and can find intermediate pickups on trips scheduled to depart the previous day. The Pune demo and its recurring schedules keep their fixture geography and time zone.
 - Fixture profiles and signed same-origin sessions, General and approved community scopes, community creation, owner approval and rejection, and expiring invitations with atomic usage and revocation.
 - Directed fixed-stop journey preview, private and public publication, segment search, passenger requests, driver consent, participant booking details, cancellation, capacity release and idempotent command handling.
 - PostgreSQL migration 001, embedded local development database, optional networked PostgreSQL driver, container and Compose definitions, CI and a versioned requirements ledger.

@@ -9,6 +9,12 @@ const local = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digi
 export const formatDate = (value: string) => date.format(new Date(value));
 export const localInput = (hours = 0) => local.format(Date.now() + hours * 3600000).replace(' ', 'T');
 export const instant = (value: string) => new Date(value + ':00+05:30').toISOString();
+export const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const localDateTime = new Intl.DateTimeFormat('sv-SE', { year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit' });
+const localDisplay = new Intl.DateTimeFormat(undefined, { day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short' });
+export const browserInput = (value: Date) => localDateTime.format(value).replace(' ', 'T');
+export const browserInstant = (value: string) => new Date(value).toISOString();
+export const browserDate = (value: string) => localDisplay.format(new Date(value));
 
 export function Failure({ value }: { value?: string }) {
   return value ? <p className="notice error" role="alert">{value}</p> : null;

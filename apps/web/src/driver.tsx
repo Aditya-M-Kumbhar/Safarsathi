@@ -13,18 +13,20 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
   return <><PageTitle title="Driver and vehicle details" description="Submit your vehicle details before offering rides. The operator can review your documents separately."/>
     <section className="panel form-panel">
       {vehicle.isPending && <p role="status">Loading verification…</p>}
-      {vehicle.data && <p>{vehicle.data.vehicle} · {vehicle.data.plate} · <strong>{vehicle.data.state}</strong>
+      {vehicle.data && <p>{vehicle.data.vehicle} · {vehicle.data.plate} {vehicle.data.registration_region} · <strong>{vehicle.data.state}</strong>
         {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p>}
       <Failure value={vehicle.error?.message || command.failure}/>
       {vehicle.data?.state === 'pending' ? <p>Your vehicle details are saved. You can offer rides while your review is pending.</p> :
         !vehicle.isPending && !vehicle.error && <form className="form-panel" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),
-            plate:String(fields.get('plate')).replace(/\s+/g,'').toUpperCase(),seats:Number(fields.get('seats')) });
+          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),
+            plate:String(fields.get('plate')).trim().replace(/\s+/g,' ').toUpperCase(),seats:Number(fields.get('seats')) });
         }}>
           <label>Vehicle make, model and colour<input name="vehicle" required minLength={3} maxLength={80}/></label>
-          <label>Registration plate<input name="plate" required maxLength={16} autoComplete="off"/></label>
+          <label>Registration plate<input name="plate" required maxLength={20} autoComplete="off"/></label>
+          <label>Plate issuing region<input name="region" required pattern="[A-Za-z]{2}(?:-[A-Za-z0-9]{1,3})?"
+            placeholder="US-CA or IN-MH" maxLength={6} autoCapitalize="characters"/></label>
           <label>Passenger seats<input name="seats" type="number" min="1" max="6" required defaultValue={1}/></label>
           <button className="primary" disabled={command.busy}>Save vehicle details</button>
         </form>}
@@ -104,7 +106,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
       {queue.isPending && <p role="status">Loading review queue…</p>}
       {queue.data?.length === 0 && <p>No review records.</p>}
       {queue.data?.map(vehicle => <section className="panel form-panel" key={vehicle.actor_id + vehicle.revision}>
-        <h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} · {vehicle.seat_limit} seats · {vehicle.state}</p>
+        <h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} {vehicle.registration_region} · {vehicle.seat_limit} seats · {vehicle.state}</p>
         {vehicle.state === 'pending' && <form className="form-panel" onSubmit={async event => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);

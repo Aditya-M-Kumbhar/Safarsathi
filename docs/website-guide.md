@@ -1,6 +1,6 @@
 # Safar Sathi website and engineering guide
 
-Safar Sathi is a Pune carpool marketplace. Riders can find a free scheduled ride, request seats for all or part of the journey, and coordinate pickup with the driver. Drivers can publish rides, review requests, verify pickup, and share their live location during a trip.
+Safar Sathi is a carpool marketplace with worldwide address search and road routing. Riders can find a free scheduled ride, request seats for all or part of the journey, and coordinate pickup with the driver. Drivers can publish rides, review requests, verify pickup, and share their live location during a trip. The fixture demo uses routes in Pune.
 
 **Deployment snapshot, 15 December 2026.** The hosted site returned HTTP 200 from its readiness check, reported the `pilot` profile, and had ride publishing and booking enabled. Its in-app safety report intake was closed when checked. The checkout also supports an isolated development demo and a separate production configuration. [Live site](https://safar-sathi-iqtm.onrender.com) · [Readiness endpoint](https://safar-sathi-iqtm.onrender.com/api/v1/ready)
 
@@ -20,7 +20,7 @@ Safar Sathi is a Pune carpool marketplace. Riders can find a free scheduled ride
 | Page | What it does | Access |
 | --- | --- | --- |
 | `/` | Shows the journey planner to guests. Opens ride search for signed-in users when the marketplace is open. | Public |
-| `/find` | Browse Pune departure dates, search a route segment, and select a ride. | Signed in for live searches |
+| `/find` | Browse departure dates, search a route segment, and select a ride. | Signed in for live searches |
 | `/offer/new` | Choose endpoints, time, seats, and visibility, then publish a ride. When closed, links to the planner and vehicle details remain available. | Signed in with eligible vehicle details to publish |
 | `/journey`, `/journey/offer` | Plan a road route, compare journeys, and save or reload private offer drafts. | Guest planning and autocomplete, signed-in route previews and drafts |
 | `/my-rides`, `/trip/:id` | See published rides and requests. Eligible users can view a listing while participants manage the ride and booking. | Signed in with ride-level access |
@@ -37,16 +37,16 @@ Safar Sathi is a Pune carpool marketplace. Riders can find a free scheduled ride
 
 ### Find and book a ride
 
-1. Sign in with Google. Open **Find a ride** and choose **Today** or a travel date. Dates and displayed times use Indian Standard Time.
+1. Sign in with Google. Open **Find a ride** and choose **Today** or a travel date. Dates and displayed times use your device’s time zone.
 2. Choose your seat count and **Show all rides for this date** to browse bookable departures you can access. Use **Show more rides** to continue. Your own offers are under **My rides**.
-3. For a partial ride, search for the pickup and drop-off and select the suggested places. You can adjust either pin on the map or enter coordinates manually. Choose **Find matching rides**. A result can match a portion of the driver’s route when it passes near both points in the right order.
+3. To share part of a journey, choose pickup and drop-off suggestions or adjust the pins. Choose **Find matching rides**. Rides that pass near both points in order rank first. When the routing provider returns the requested route, a ride can also qualify by covering at least 70% of that route in the same direction. These results show alternative meeting pins and the estimated share of the requested route.
 4. Open a listing and check the suggested meeting points and the driver’s review status. Ask the driver to confirm a safe place to stop. The pin distances shown are straight-line estimates.
 5. Request one or more seats. The request stays pending until the driver accepts it. **My rides** and **Inbox** show the result. A passenger can cancel a pending or confirmed booking while the ride is still scheduled.
 
 ### Offer and run a ride
 
-1. Open **Driver and vehicle details** and save the vehicle description, registration plate, and passenger seat count. A driver with a pending review can publish under the current pilot workflow, and listings label that review as pending. Staff can later approve, reject, or revoke the submission. An approval records a review reference and document expiry dates.
-2. Open **Offer a ride** and select public meeting locations, a departure, and available seats. A ride can go to **General** or an approved community. The server validates the service area, time, vehicle, visibility, schedule conflicts, and the road route before it creates the listing.
+1. Open **Driver and vehicle details** and save the vehicle description, registration plate, issuing region, and passenger seat count. A driver with a pending review can publish under the current pilot workflow, and listings label that review as pending. Staff can later approve, reject, or revoke the submission. An approval records a review reference and document expiry dates.
+2. Open **Offer a ride** and select public meeting locations, a departure, and available seats. A ride can go to **General** or an approved community. The server validates the coordinates, time, vehicle, visibility, schedule conflicts, and the road route before it creates the listing.
 3. In the ride details, accept or decline requests. Confirmation checks capacity again. A segment booking can share a seat with a later non-overlapping booking on the same ride.
 4. Start the ride between 15 minutes before and one hour after the scheduled departure. Confirmed passengers receive a short-lived six-digit pickup code while the ride is active. The driver uses it to record boarding.
 5. Once a passenger leaves the vehicle, choose **Mark dropped off**. The server checks the number of boarded passengers before permitting the next pickup. Finish the ride to complete boarded bookings, mark unboarded confirmed bookings as no-shows, and stop location sharing.
@@ -55,13 +55,13 @@ Safar Sathi is a Pune carpool marketplace. Riders can find a free scheduled ride
 
 - **Profile → Ride phone number** saves an optional number with its country code. On a confirmed upcoming or active ride, the driver can call a passenger who saved a number, and a passenger can call the driver if they saved one. Call buttons use the device’s dialer. Removing a number stops its future display in the app.
 - On an active trip, the driver can choose **Share my location** and grant browser location permission. The driver and confirmed passengers can see the latest position. Drivers can stop sharing, and a new sharing session invalidates updates from the previous one.
-- The server checks that updates come from the driver and current sharing session, fall in the Pune service area, have acceptable accuracy and timestamps, and advance the stored position. The API stops returning a point after 30 seconds without an update. A cleanup job removes old positions while the service is awake, and finishing or cancelling the trip clears the current point immediately. A passenger loses live access when marked dropped off.
+- The server checks that updates come from the driver and current sharing session, have valid coordinates, accuracy and timestamps, and advance the stored position. The API stops returning a point after 30 seconds without an update. A cleanup job removes old positions while the service is awake, and finishing or cancelling the trip clears the current point immediately. A passenger loses live access when marked dropped off.
 
 ## Journeys, communities, and support
 
 | Feature | Behavior |
 | --- | --- |
-| Address and pin entry | OpenFreeMap provides the basemap, rendered with MapLibre. Geoapify supplies typed Pune suggestions. Suggestions support keyboard selection, and the committed latitude and longitude appear inside each location field. The map can centre on a selected result for refinement. |
+| Address and pin entry | OpenFreeMap provides the basemap, rendered with MapLibre. Geoapify supplies worldwide suggestions and can prioritize the browser’s country preference. Suggestions support keyboard selection, and the committed latitude and longitude appear inside each location field. The map can centre on a selected result for refinement. |
 | Map and provider fallback | Users can enter coordinates when address suggestions or tiles are unavailable. The map provides retry controls and an OpenStreetMap link. The planner reports missing routes and provider failures explicitly. |
 | Journey previews and comparison | Signed-in users can preview a road route and see estimated driving distance and time. Comparing a driver and passenger journey uses vetted meeting points, directed driving and walking routes, and bounds for wait, detour, and arrival. It can report partial results or an empty list when there are no vetted points. |
 | Private drafts | The offer planner can save selected endpoints, departure time, and seat count to the owner’s account. Owners can load or remove drafts. A short-lived browser draft also carries selected locations through sign-in. Saving a draft leaves it private. |
@@ -149,7 +149,7 @@ To browse a date, send a calendar date and seat count to `POST /managed/search`.
 | --- | --- |
 | Google sends the browser to localhost | Check Supabase’s Site URL, exact app callback allowlist, and Render’s `PUBLIC_APP_URL`. Start a fresh sign-in after fixing them. |
 | Render fails with a certificate-chain error | Check the Supabase CA Secret File, the filename and runtime path, and `sslmode=verify-full` in the runtime database URL. |
-| No rides appear for a date | Check Pune local date, departure time, requested seats, and community membership. Your own offers appear under **My rides**. Use date browsing to see whole-ride availability or enter both points to find available segments. |
+| No rides appear for a date | Check the pickup date in your device’s time zone, requested seats, and community membership. Your own offers appear under **My rides**. Use date browsing to see whole-ride availability or enter both points to find available segments. |
 | The call button is missing | The other person must save a number and the booking must be confirmed for an upcoming or active ride. Check **Profile → Ride phone number** for your number. |
 | The tracking marker disappears | Check that the ride is active, the driver opted in, browser location permission is granted, and the driver has a recent location fix. A dropped-off passenger loses live access. |
 | Staff controls are hidden | Confirm the account has the role for that action and has verified its authenticator in the current session. |
@@ -167,7 +167,7 @@ To browse a date, send a calendar date and seat count to `POST /managed/search`.
 
 Reproduce the test and benchmark results with `pnpm test`, `pnpm test:integration`, `pnpm test:e2e`, and `pnpm benchmark:matching`. Run `pnpm release:check --ledger-only` to validate the ledger structure. The full `pnpm release:check` tracks additional acceptance evidence.
 
-- **Capacity and routing.** Date searches page results. Filtered route searches scan at most 250 candidate departures and indicate partial coverage. Driver-selected pins and straight-line matching cannot establish walkability or safe stopping. The separate journey comparator uses provider walking routes and vetted points. The shared marketplace lock remains a throughput constraint.
+- **Capacity and routing.** Date searches page results. Route searches first check geographic bounds, then check the order and proximity of both pickup and drop-off on each driver’s road geometry and the seats available for that segment. Estimated pickups use progress along the route. Access distances measure straight-line distance to the route. Agree on a safe meeting location with the driver. The separate journey comparator uses provider walking routes and vetted points. The shared marketplace lock remains a throughput constraint.
 - **Delivery and availability.** The deployed Render pilot uses a plan that can sleep. Inbox dispatch and stale location cleanup depend on an awake service. Foreground browser positioning and polling support current tracking. Native background tracking remains outside the implementation.
 - **Product boundaries.** Live rides are free and scheduled. Vehicle details and review outcomes are supported. Online document uploads, payments, SMS or push notifications, and two-way in-app messaging remain outside the deployed workflow. Recurring ride examples are confined to fixture workflows.
 - **Operational evidence.** The repository contains automated and provider checks. Sustained production throughput, field pickup accuracy, observed rider outcomes, and a completed backup and restore drill remain separate evidence to collect.

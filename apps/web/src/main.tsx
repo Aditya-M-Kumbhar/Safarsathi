@@ -95,10 +95,10 @@ function Privacy() {
 }
 function Terms() {
   return <>
-    <PageTitle title="Terms of Service" description="Using the Safar Sathi website and Pune carpool pilot."/>
+    <PageTitle title="Terms of Service" description="Using the Safar Sathi website and carpool service."/>
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
-        <p>You can use Safar Sathi to look up locations and preview routes in Pune. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
+        <p>You can use Safar Sathi to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
         <p>When bookings are open, drivers who have submitted vehicle details can offer free rides. Passengers can see whether the driver and vehicle review is pending. A request becomes a confirmed booking when the driver accepts it.</p>
       </section>
       <section><h2>Accounts and conduct</h2>

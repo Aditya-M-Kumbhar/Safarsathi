@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ManagedTrip, ManagedVehicle, ManagedLocation, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
 import type { Point, RoadPlace } from '../../../packages/contracts/road.ts';
-import { isPunePoint } from '../../../packages/contracts/point.ts';
+import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Address, type Field } from './road.tsx';
-import { Failure, formatDate, instant, localInput, PageTitle, useCommand } from './ui.tsx';
+import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
 
 function SignIn() {
   const page = useLocation();
@@ -16,6 +16,7 @@ function SignIn() {
 const endpointLabels = { pickup: 'Pickup', dropoff: 'Drop-off' };
 type RideEndpoint = keyof typeof endpointLabels;
 type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean };
+const accessDistance = (metres: number) => metres < 1000 ? `${metres} m` : `${(metres/1000).toFixed(1)} km`;
 
 export function RideContact({ account }: { account:string }) {
   const client = useQueryClient();
@@ -42,7 +43,7 @@ export function RideContact({ account }: { account:string }) {
       void save(phone);
     }}>
       <label>Phone number with country code<input name="phone" type="tel" autoComplete="tel" required maxLength={25}
-        placeholder="+91…" defaultValue={contact.data.phone || ''}/></label>
+        placeholder="+country code and number" defaultValue={contact.data.phone || ''}/></label>
       <div className="row-actions"><button className="primary" disabled={busy}>Save and share for confirmed rides</button>
         {contact.data.phone && <button className="secondary" type="button" disabled={busy} onClick={() => void save(null)}>Remove number</button>}</div>
     </form>}
@@ -56,18 +57,20 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const command = useCommand();
   const [fields,setFields] = useState<Record<RideEndpoint, Field>>({ pickup:{ text:'',place:null }, dropoff:{ text:'',place:null } });
   const [picking,setPicking] = useState<RideEndpoint | null>(null);
-  const [departure,setDeparture] = useState(localInput(offer ? 2 : 0));
-  const today = localInput(0).slice(0,10);
+  const [departure,setDeparture] = useState(() => browserInput(new Date(Date.now()+(offer ? 7200000 : 0))));
+  const today = browserInput(new Date()).slice(0,10);
   const [travelDate,setTravelDate] = useState(today);
   const [seats,setSeats] = useState(1);
   const [community,setCommunity] = useState('');
   const [results,setResults] = useState<(DayResults & {page:number;pins?:RidePins}) | null>(null);
   const [error,setError] = useState('');
   const [searching,setSearching] = useState(false);
+  const pendingSearch = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingSearch.current?.abort(),[]);
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: admitted && offer && !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
   if (!admitted) return <>
-    <PageTitle title="Bookings are currently closed" description="You can still look up locations and plan a journey in Pune."/>
+    <PageTitle title="Bookings are currently closed" description="You can still look up addresses and plan a journey."/>
     <section className="panel list-stack" aria-label="Ride options">
       <div className="row-actions">
         <Link className="primary" to={offer ? '/journey/offer' : '/journey'}>Open journey planner</Link>
@@ -85,30 +88,42 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
   const pinsEntered = !!(pickup.text.trim() || dropoff.text.trim());
   async function searchDay(page: number, routePins?: RidePins) {
+    pendingSearch.current?.abort();
+    const request = new AbortController();
+    pendingSearch.current = request;
     setSearching(true); setError('');
     if (!page) setResults(null);
     try {
-      const result = await api<DayResults>('managed/search',{date:travelDate,seats,pins:routePins,page});
+      const result = await api<DayResults>('managed/search',{date:travelDate,timeZone:browserZone,seats,pins:routePins,page},undefined,request.signal);
+      if (request.signal.aborted) return;
       setResults(previous => ({ ...result, rides:page && previous ? [...previous.rides,...result.rides] : result.rides,page,pins:routePins }));
-    } catch (failure) { setError((failure as Error).message); }
-    finally { setSearching(false); }
+    } catch (failure) { if (!request.signal.aborted) setError((failure as Error).message); }
+    finally {
+      if (pendingSearch.current===request) { pendingSearch.current=null; setSearching(false); }
+    }
+  }
+  function clearSearch() {
+    pendingSearch.current?.abort();
+    pendingSearch.current=null;
+    setSearching(false);
+    setResults(null);
   }
   function select(slot: RideEndpoint, place: RoadPlace) {
     setFields(current => ({ ...current, [slot]: { text:place.label,place } }));
-    setPicking(null); setError(''); setResults(null);
+    setPicking(null); setError(''); clearSearch();
   }
   function pin(slot: RideEndpoint, point: Point) {
-    if (!isPunePoint(point)) { setError('Choose a point within the Pune service area.'); return false; }
+    if (!isWorldPoint(point)) { setError('Choose valid latitude and longitude.'); return false; }
     select(slot,{ id:'pin:' + point.join(','), label:fields[slot].text.trim() || `${endpointLabels[slot]} pin`, point });
     return true;
   }
   function address(slot: RideEndpoint) {
     return <Address label={endpointLabels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot}
-      onText={text => { setFields(current => ({ ...current, [slot]: { text,place:null } })); setResults(null); }}
+      onText={text => { setFields(current => ({ ...current, [slot]: { text,place:null } })); clearSearch(); }}
       onSelect={place => select(slot,place)} onPick={() => setPicking(current => current === slot ? null : slot)}
       onCoordinates={point => pin(slot,point)}/>;
   }
-  return <><PageTitle title={offer ? 'Offer a ride' : 'Find a ride'} description={offer ? 'Choose pickup and drop-off locations in Pune.' :
+  return <><PageTitle title={offer ? 'Offer a ride' : 'Find a ride'} description={offer ? 'Choose your pickup and drop-off locations.' :
     'Choose when to travel. Add pickup and drop-off locations to find rides near your route.'} action={<Link className="secondary"
     to={offer ? '/find' : '/offer/new'}>{offer ? 'Find a ride' : 'Offer a ride'}</Link>}/>
     <div className="journey-grid"><form className="panel form-panel" onSubmit={async event => {
@@ -122,18 +137,19 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       if (!ready || !pickup.place || !dropoff.place) return;
       const endpoints = { pickup:{ label:pickup.place.label,point:pickup.place.point },
         dropoff:{ label:dropoff.place.label,point:dropoff.place.point } };
-      const published = await command.run<{ id: string }>('managed/publish', { ...endpoints,departure:instant(departure),seats,community:community || null });
+      const published = await command.run<{ id: string }>('managed/publish', { ...endpoints,departure:browserInstant(departure),seats,community:community || null });
       if (published) navigate('/trip/' + published.id);
     }}>
       {offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
       {offer && vehicle.data?.state === 'pending' && <p>Vehicle details submitted. Riders will see that review is pending.</p>}
       <Failure value={vehicle.error?.message}/>
       {offer ? <label>Departure<input type="datetime-local" required value={departure} onChange={event => setDeparture(event.target.value)}/></label> :
-        <div className="two-fields equal-fields"><label>Travel date (IST)<input type="date" min={today} required value={travelDate}
-          disabled={searching} onChange={event => { setTravelDate(event.target.value); setResults(null); }}/></label>
-          <button type="button" className="secondary" disabled={searching} onClick={() => { setTravelDate(today); setResults(null); }}>Today</button></div>}
+        <div className="two-fields equal-fields"><label>Travel date<input type="date" min={today} required value={travelDate}
+          disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></label>
+          <button type="button" className="secondary" disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Today</button></div>}
+      <small>Times and dates use your device’s time zone ({browserZone.replaceAll('_',' ')}).</small>
       {address('pickup')}{address('dropoff')}
-      <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); setResults(null); }}>
+      <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); clearSearch(); }}>
         {Array.from({ length: offer ? vehicle.data?.seat_limit || 1 : 6 },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
       {offer && <label>Who can see this ride?<select value={community} onChange={event => setCommunity(event.target.value)}>
         <option value="">General platform</option>
@@ -151,13 +167,18 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       selection={picking ? { label:endpointLabels[picking], point:fields[picking].place?.point,
         onPick:point => pin(picking,point), onCancel:() => setPicking(null) } : null}/></div>
     {!!results && <section className="section-space list-stack" aria-live="polite"><h2>Available rides</h2>
-      {results.partial && <p>Route matching checked the first 250 departures. Use the date list to browse the other departures.</p>}
-      {results.rides.length === 0 && <p>{results.pins ? 'No routes passed near both locations in that order.' : 'No bookable rides are listed for this date.'}</p>}
+      {results.partial && <p>Showing rides that pass near your pickup and drop-off. Shared-route estimates are unavailable for this search.</p>}
+      {results.rides.length === 0 && <p>{results.more ? 'Check the next set of rides for more matches.' :
+        results.pins ? 'No bookable rides match this route and date.' : 'No bookable rides are listed for this date.'}</p>}
       {results.rides.map(trip => <article className="ride-row" key={trip.id}><div><h3>{trip.pickup} → {trip.dropoff}</h3>
-        <p>{trip.driver} · {formatDate(trip.departure)} · {trip.available} seats available · Free</p>
-        {trip.match && <p>{(trip.match.sharedMetres/1000).toFixed(1)} km on this ride · {trip.match.pickupDistance} m from pickup · {trip.match.dropoffDistance} m from drop-off</p>}
+        <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
+          browserDate(trip.departure)} · {trip.available} seats available · Free</p>
+        {trip.match && <p>{trip.match.coveragePercent && `About ${trip.match.coveragePercent}% of your route · `}
+          {accessDistance(trip.match.sharedMetres)} on this ride · {accessDistance(trip.match.pickupDistance)} to pickup ·
+          {' '}{accessDistance(trip.match.dropoffDistance)} from drop-off</p>}
         {trip.verification === 'pending' && <p>Driver and vehicle review pending</p>}</div>
-        <Link className="secondary" to={'/trip/' + trip.id} state={trip.match && { match:trip.match,pins:results.pins }}>See ride</Link></article>)}
+        <Link className="secondary" to={'/trip/' + trip.id} state={trip.match && { match:trip.match,
+          pins:trip.match.coveragePercent ? { pickup:trip.match.pickup,dropoff:trip.match.dropoff } : results.pins }}>See ride</Link></article>)}
       {results.more && <button className="secondary" disabled={searching} onClick={() => void searchDay(results.page+1,results.pins)}>Show more rides</button>}
     </section>}
   </>;
@@ -172,7 +193,7 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
     {trips.isPending && <p role="status">Loading rides…</p>}
     {trips.data?.length === 0 && <p>Your published rides and seat requests will appear here.</p>}
     <div className="list-stack">{trips.data?.map(trip => <Link className="ride-row" key={trip.id} to={'/trip/' + trip.id}>
-      <div><h3>{trip.pickup} → {trip.dropoff}</h3><p>{formatDate(trip.departure)} · {trip.is_driver ? 'Driving' : trip.booking_state} · {trip.state}</p></div>
+      <div><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {trip.is_driver ? 'Driving' : trip.booking_state} · {trip.state}</p></div>
     </Link>)}</div>
   </>;
 }
@@ -225,7 +246,7 @@ function LiveTracking({ trip, participant, styleUrl }: { trip: ManagedTrip; part
     }}>Share my location</button>)}
     {trip.is_driver && <p>Keep this page open while sharing. Only confirmed passengers can see the latest update.</p>}
     <Failure value={error || command.failure || position.error?.message}/>
-    <p role="status">{current ? 'Updated ' + formatDate(current.capturedAt) + ' · accuracy ' + Math.round(current.accuracy) + ' m' : 'No recent location update.'}</p>
+    <p role="status">{current ? 'Updated ' + browserDate(current.capturedAt) + ' · accuracy ' + Math.round(current.accuracy) + ' m' : 'No recent location update.'}</p>
     <JourneyMap realLines={trip.lines || []} pins={current ? [current.point] : []} styleUrl={styleUrl} caption={current ? 'Latest driver location' : 'Planned route'}/>
   </section>;
 }
@@ -271,7 +292,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   if (!trip) return <><Failure value={ride.error?.message}/>{ride.isPending && <p role="status">Loading ride…</p>}</>;
   const ownBooking = !trip.is_driver ? trip.bookings?.[0] : undefined;
   const scheduled = trip.state === 'published' && Date.parse(trip.departure)>Date.now();
-  return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={formatDate(trip.departure) + ' · ' + trip.state}/>
+  return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
     <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
       <p>Driver {trip.driver} · Free</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
@@ -304,7 +325,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         </div>)}
       </> : <>
         {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
-        {ownBooking?.dropped_off_at && <p>Dropped off at {formatDate(ownBooking.dropped_off_at)}</p>}
+        {ownBooking?.dropped_off_at && <p>Dropped off at {browserDate(ownBooking.dropped_off_at)}</p>}
         {trip.driver_phone && <a className="secondary" href={'tel:' + trip.driver_phone}>Call driver</a>}
         {ownBooking?.state === 'confirmed' && !trip.driver_phone && ['published','active'].includes(trip.state) && <p>The driver hasn’t shared a phone number.</p>}
         {ownBooking?.meeting_segment && ['pending','confirmed'].includes(ownBooking.state) && <MeetingSegment match={ownBooking.meeting_segment}/>}
@@ -333,11 +354,12 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
 
 function MeetingSegment({ match }: { match:RideMatch }) {
   return <div className="list-stack"><strong>Proposed meeting points on the route</strong>
+    {match.coveragePercent && <small>These alternative meeting points cover about {match.coveragePercent}% of your requested route.</small>}
     <small>Confirm a safe stopping spot together. These distances are straight-line estimates.</small>
     {([{ label:'Pickup',point:match.pickup,distance:match.pickupDistance },
       { label:'Drop-off',point:match.dropoff,distance:match.dropoffDistance }]).map(({ label,point:[lon,lat],distance }) =>
       <a className="text-link" target="_blank" rel="noreferrer" key={label}
         href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}`}>
-        {label} pin · {distance} m from requested location</a>)}
+        {label} pin · {accessDistance(distance)} from requested location</a>)}
   </div>;
 }

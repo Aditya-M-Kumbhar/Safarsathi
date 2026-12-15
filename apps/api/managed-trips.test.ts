@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../packages/contracts/index.ts';
-import type { RoutingPort } from '../../packages/contracts/road.ts';
+import type { Point, RoutingPort } from '../../packages/contracts/road.ts';
 import { migrate, openDatabase, type Database } from './db.ts';
 import { Market } from './market.ts';
 import { DriverOperations } from './drivers.ts';
@@ -35,6 +35,64 @@ before(async () => {
   await roles(ops,'operations_admin');
 });
 after(async () => { if (db) await db.close(); });
+
+test('long routes match intermediate cities in order and use the requested pickup date', async t => {
+  const [usDriver,indiaDriver] = [crew[5],crew[6]];
+  const vehicle = { vehicle:'Synthetic touring car',plate:'A-1234',seats:2 };
+  for (const [driver,registrationRegion] of [[usDriver,'US-CA'],[indiaDriver,'IN-MH']] as const) {
+    const details = { ...vehicle,registrationRegion };
+    await market.mutate(driver,randomUUID(),'managed/submit-vehicle',details,tx => drivers.submit(tx,driver,details));
+  }
+  const day = new Date(Date.now()+4*86400000).toISOString().slice(0,10);
+  const departure = day+'T06:00:00Z';
+  const sanFrancisco: Point = [-122.42,37.77], phoenix: Point = [-112.07,33.45], dallas: Point = [-96.8,32.78];
+  const eureka: Point = [-124.16,40.8];
+  const chicago: Point = [-87.63,41.88], pune: Point = [73.85,18.52], indore: Point = [75.85,22.72], delhi: Point = [77.21,28.61];
+  const longTrips = new ManagedTrips(db,market,() => ({ async route(points) {
+    const us = points[0][0]<0;
+    const lines = points[0][0]===sanFrancisco[0] ? [sanFrancisco,phoenix,dallas,chicago]
+      : points[0][0]===eureka[0] ? [eureka,sanFrancisco,phoenix,dallas,chicago]
+      : points[0][0]===pune[0] ? [pune,indore,delhi] : points;
+    return { metres:us ? 4200000 : 1450000,seconds:us ? 144000 : 82800,legs:[],
+      lines:[lines] };
+  } }), 'synthetic-worldwide-key');
+  const policy = { open:true,reference:'Synthetic worldwide route test' };
+  await market.mutate(ops,randomUUID(),'managed/availability',policy,tx => drivers.availability(tx,ops,policy));
+  t.after(async () => {
+    for (const driver of [usDriver,indiaDriver])
+      await db.query("UPDATE managed_trips SET state='cancelled' WHERE driver_id=$1",[driver.id]);
+    const closed = { ...policy,open:false };
+    await market.mutate(ops,randomUUID(),'managed/availability',closed,tx => drivers.availability(tx,ops,closed));
+  });
+  const publish = (driver:Actor,from:string,to:string,origin:Point,destination:Point) => longTrips.publish(driver,randomUUID(),{
+    pickup:{label:from,point:origin},dropoff:{label:to,point:destination},departure,seats:2,community:null,
+  });
+  const us = await publish(usDriver,'San Francisco','Chicago',sanFrancisco,chicago);
+  const india = await publish(indiaDriver,'Pune','Delhi',pune,delhi);
+  const search = async (timeZone:string,pickup:Point,dropoff:Point) => {
+    const result = await longTrips.search(outsider,{ date:day,timeZone,seats:1,pins:{pickup,dropoff} });
+    assert.ok(!Array.isArray(result));
+    return result.rides;
+  };
+  const usMatches = await search('America/Los_Angeles',phoenix,chicago);
+  assert.deepEqual(usMatches.map(ride => ride.id),[us.id]);
+  assert.ok('match' in usMatches[0] && usMatches[0].match.sharedMetres>2147483);
+  assert.deepEqual(await search('America/Los_Angeles',chicago,phoenix),[]);
+  assert.deepEqual((await search('Asia/Kolkata',indore,delhi)).map(ride => ride.id),[india.id]);
+  assert.deepEqual(await search('Asia/Kolkata',indore,chicago),[]);
+  const partial = await search('UTC',eureka,chicago);
+  assert.deepEqual(partial.map(ride => ride.id),[us.id]);
+  assert.ok('match' in partial[0]);
+  assert.ok((partial[0].match.coveragePercent || 0) >= 80);
+  assert.ok(partial[0].match.pickupDistance>300000);
+  const alternative = { id:us.id,seats:1,pins:{ pickup:partial[0].match.pickup,dropoff:partial[0].match.dropoff } };
+  await market.mutate(rider,randomUUID(),'managed/request',alternative,tx => longTrips.command(tx,rider,'request',alternative));
+  const payload = { id:us.id,seats:1,pins:{pickup:phoenix,dropoff:chicago} };
+  await market.mutate(outsider,randomUUID(),'managed/request',payload,tx => longTrips.command(tx,outsider,'request',payload));
+  const booking = (await db.query<{segment_end_mm:number}>('SELECT segment_end_mm FROM managed_trip_bookings WHERE trip_id=$1 AND passenger_id=$2',
+    [us.id,outsider.id])).rows[0];
+  assert.ok(booking.segment_end_mm>2147483647);
+});
 
 test('adjacent segments share a seat while overlapping confirmations and out-of-order pickup cannot overbook it', async t => {
   const driver = crew.at(-1)!;

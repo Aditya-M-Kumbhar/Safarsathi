@@ -4,7 +4,7 @@
 
 <h1 align="center">Safar Sathi</h1>
 
-<p align="center">Find a free carpool in Pune, even if you only share part of the route.</p>
+<p align="center">Find a free carpool for a local or long-distance journey.</p>
 
 <p align="center">
   <a href="https://safar-sathi-iqtm.onrender.com">Live pilot</a> ·
@@ -37,11 +37,11 @@ Two riders can book the same seat on adjacent stretches of a trip. At confirmati
 
 | | |
 | --- | --- |
-| **Find a ride** | Choose a travel date in IST and browse departures, or enter two locations to find a ride that passes near both in the right order. |
+| **Find a ride** | Choose a travel date in your device’s time zone, or enter pickup and drop-off points to find a seat on a matching section of a longer ride. |
 | **Offer a ride** | Enter vehicle details, place pickup and drop-off pins, and publish a free trip to General or an approved community. Riders can see when vehicle review is pending. |
 | **Coordinate the trip** | Accept seat requests, verify boarding with a pickup code, and record drop-off. Confirmed participants can call each other when phone numbers are shared. |
 | **Share location** | Opt in to foreground browser location sharing on an active trip. Confirmed passengers see the latest position while they have access. |
-| **Plan and organise** | Search real Pune addresses, compare journeys, save private drafts, manage communities and invite codes, and see updates in the Inbox. |
+| **Plan and organise** | Search addresses worldwide, compare journeys, save private drafts, manage communities and invite codes, and see updates in the Inbox. |
 | **Operate the marketplace** | Use MFA-protected staff tools to review vehicles, manage vetted stops, and control marketplace and safety intake independently. |
 
 React, Vite, and MapLibre power the web app. NestJS and PostgreSQL handle the API and booking transactions. Supabase Auth provides Google sign-in, Geoapify supplies road routing and address search, and Docker packages the Render deployment.
