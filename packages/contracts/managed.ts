@@ -46,7 +46,7 @@ export interface ManagedTrip {
   match?: RideMatch;
   driver_phone?: string;
   bookings?: { id: string; name: string; seats: number; state: string; picked_up_at: string | null;
-    meeting_segment?: RideMatch | null; passenger_phone?: string | null }[];
+    dropped_off_at?: string | null; meeting_segment?: RideMatch | null; passenger_phone?: string | null }[];
   booking_state?: string; booking_id?: string;
 }
 export interface ManagedLocation { point: Point; accuracy: number; capturedAt: string }

@@ -8,12 +8,21 @@ export function projectOrdered(stops: readonly string[], origin: string, destina
 
 export function availableSeats(capacity: number, existing: readonly Segment[], pickup: number, dropoff: number) {
   if (pickup < 0 || dropoff <= pickup) return 0;
-  let available = capacity;
-  for (let i = pickup; i < dropoff; i++) {
-    const used = existing.reduce((sum, booking) => sum + (booking.pickup <= i && i < booking.dropoff ? booking.seats : 0), 0);
-    available = Math.min(available, capacity - used);
+  const events = new Map<number, number>();
+  for (const booking of existing) {
+    const start = Math.max(pickup, booking.pickup);
+    const end = Math.min(dropoff, booking.dropoff);
+    if (end <= start) continue;
+    events.set(start, (events.get(start) ?? 0) + booking.seats);
+    events.set(end, (events.get(end) ?? 0) - booking.seats);
   }
-  return Math.max(0, available);
+  let used = 0;
+  let peak = 0;
+  for (const [, delta] of [...events].sort(([a], [b]) => a - b)) {
+    used += delta;
+    peak = Math.max(peak, used);
+  }
+  return Math.max(0, capacity - peak);
 }
 
 export function checkCapacity(capacity: number, existing: readonly Segment[], candidate: Segment) {

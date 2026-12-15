@@ -106,10 +106,12 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
       actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } });
   });
   let state = 'active';
+  let bookingState = 'confirmed';
   const ride = { id:tripId,driver_id:'10000000-0000-4000-8000-000000000002',driver:'Test driver',is_driver:true,
     pickup:'Approved pickup',dropoff:'Approved destination',departure:new Date().toISOString(),
-    arrival:new Date(Date.now()+600000).toISOString(),seats:2,bookings:[] };
-  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,state } }));
+    arrival:new Date(Date.now()+600000).toISOString(),seats:2 };
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,state,
+    bookings:[{ id:sharingId,name:'Test passenger',seats:1,state:bookingState,picked_up_at:ride.departure }] } }));
   await page.route('**/api/v1/managed/trips/' + tripId + '/location', async route => {
     if (route.request().method()==='POST') {
       expect(route.request().postDataJSON()).toMatchObject({ sharingId, point:[73.85,18.53],accuracy:18 });
@@ -118,6 +120,11 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
     return route.fulfill({ json:{ position:null } });
   });
   await page.route('**/api/v1/commands/managed/share-start', route => route.fulfill({ json:{ id:tripId,sharingId } }));
+  await page.route('**/api/v1/commands/managed/drop-off', route => {
+    expect(route.request().postDataJSON()).toEqual({ id:sharingId });
+    bookingState='completed';
+    return route.fulfill({ json:{ id:sharingId } });
+  });
   await page.route('**/api/v1/commands/managed/finish', route => { state='completed'; return route.fulfill({ json:{ id:tripId } }); });
   await page.goto('/trip/' + tripId);
   await expect(page.getByRole('button',{name:'Share my location'})).toBeVisible();
@@ -126,7 +133,10 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
   await tracked;
   await expect(page.getByRole('button',{name:'Stop location sharing'})).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button',{name:'Mark dropped off'}).click();
+  await expect(page.getByText('Test passenger · 1 · completed')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Finish ride'}).click();
   await expect(page.getByRole('button',{name:'Share my location'})).toHaveCount(0);
-  await expect(page.getByText(/completed/)).toBeVisible();
+  await expect(page.locator('.page-title').getByText(/completed/)).toBeVisible();
 });

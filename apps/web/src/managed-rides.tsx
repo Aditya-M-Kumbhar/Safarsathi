@@ -297,10 +297,14 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
             <button className="secondary" disabled={command.busy} onClick={() => void command.run('managed/decline',{ id:booking.id })}>Decline</button>
           </div>}
           {trip.state === 'active' && booking.state === 'confirmed' &&
-            (booking.picked_up_at ? <span>Pickup verified</span> : <VerifyPickup bookingId={booking.id} tripId={trip.id}/>)}
+            (booking.picked_up_at ? <div className="row-actions"><span>Pickup verified</span>
+              <button className="secondary" disabled={command.busy} onClick={() => {
+                if (window.confirm('Has this passenger left the vehicle?')) void command.run('managed/drop-off',{ id:booking.id });
+              }}>Mark dropped off</button></div> : <VerifyPickup bookingId={booking.id} tripId={trip.id}/>)}
         </div>)}
       </> : <>
         {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
+        {ownBooking?.dropped_off_at && <p>Dropped off at {formatDate(ownBooking.dropped_off_at)}</p>}
         {trip.driver_phone && <a className="secondary" href={'tel:' + trip.driver_phone}>Call driver</a>}
         {ownBooking?.state === 'confirmed' && !trip.driver_phone && ['published','active'].includes(trip.state) && <p>The driver hasn’t shared a phone number.</p>}
         {ownBooking?.meeting_segment && ['pending','confirmed'].includes(ownBooking.state) && <MeetingSegment match={ownBooking.meeting_segment}/>}

@@ -36,6 +36,68 @@ before(async () => {
 });
 after(async () => { if (db) await db.close(); });
 
+test('adjacent segments share a seat while overlapping confirmations and out-of-order pickup cannot overbook it', async t => {
+  const driver = crew.at(-1)!;
+  const command = <T>(actor:Actor, action:string, payload:unknown) =>
+    market.mutate(actor,randomUUID(),'managed/' + action,payload,tx => trips.command(tx,actor,action,payload)) as Promise<T>;
+  const vehicle = { vehicle:'Synthetic segment car',plate:'MH12SEG10',seats:1 };
+  await market.mutate(driver,randomUUID(),'managed/submit-vehicle',vehicle,tx => drivers.submit(tx,driver,vehicle));
+  const launch = { open:true,reference:'Synthetic segment-capacity test' };
+  await market.mutate(ops,randomUUID(),'managed/availability',launch,tx => drivers.availability(tx,ops,launch));
+  t.after(async () => {
+    const pause = { ...launch,open:false };
+    await market.mutate(ops,randomUUID(),'managed/availability',pause,tx => drivers.availability(tx,ops,pause));
+    await dispatchNotifications(db,130);
+  });
+  const start = [73.80,18.54], middle = [73.83,18.54], end = [73.86,18.54];
+  const departure = future(6);
+  const trip = await trips.publish(driver,randomUUID(),{ pickup:{label:'Synthetic start',point:start},
+    dropoff:{label:'Synthetic end',point:end},departure,seats:1,community:null });
+  const first = { pickup:start,dropoff:middle };
+  const second = { pickup:middle,dropoff:end };
+  const makeRequest = (actor:Actor,pins:object) => command<{ id:string }>(actor,'request',{ id:trip.id,seats:1,pins });
+  const candidates = await Promise.all(crew.slice(5,104).map(async (actor,index) => {
+    const leg = index % 2;
+    return { actor,leg,booking:await makeRequest(actor,leg === 0 ? first : second) };
+  }));
+  const overlap = await makeRequest(outsider,{ pickup:start,dropoff:end });
+  const started = performance.now();
+  const settled = await Promise.allSettled(candidates.map(({booking}) => command(driver,'accept',booking)));
+  const durationMs = Math.round(performance.now()-started);
+  const accepted = candidates.filter((_,index) => settled[index].status==='fulfilled').sort((a,b) => a.leg-b.leg);
+  assert.deepEqual(accepted.map(result => result.leg),[0,1]);
+  assert.ok(settled.every(result => result.status==='fulfilled' || result.reason.status===409));
+  await assert.rejects(command(driver,'accept',overlap),{ status:409 });
+  console.log(JSON.stringify({scenario:'segment-confirmation-contention',attempts:candidates.length,
+    accepted:accepted.length,durationMs,engine:process.env.DATABASE_URL ? 'network PostgreSQL' : 'embedded PostgreSQL (PGlite)'}));
+
+  const [firstRider,secondRider] = accepted;
+  await command(secondRider.actor,'cancel-booking',secondRider.booking);
+  const date = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata'}).format(new Date(departure));
+  const afterMidpoint = await trips.search(outsider,{ date,seats:1,pins:second });
+  const beforeMidpoint = await trips.search(outsider,{ date,seats:1,pins:first });
+  const wholeTrip = await trips.search(outsider,{ date,seats:1 });
+  assert.ok(!Array.isArray(afterMidpoint) && afterMidpoint.rides.some(ride => ride.id===trip.id));
+  assert.ok(!Array.isArray(beforeMidpoint) && !beforeMidpoint.rides.some(ride => ride.id===trip.id));
+  assert.ok(!Array.isArray(wholeTrip) && !wholeTrip.rides.some(ride => ride.id===trip.id));
+  const replacement = candidates.find(item => item.leg===1 && item.booking.id!==secondRider.booking.id)!;
+  await command(driver,'accept',replacement.booking);
+  await db.query("UPDATE managed_trips SET departure=clock_timestamp()-interval '1 minute',arrival=clock_timestamp()+interval '15 minutes' WHERE id=$1",[trip.id]);
+  await command(driver,'start',trip);
+  await assert.rejects(command(driver,'drop-off',firstRider.booking),{ status:409 });
+  const { code:firstCode } = await trips.passengerPin(firstRider.actor,firstRider.booking.id);
+  const { code:secondCode } = await trips.passengerPin(replacement.actor,replacement.booking.id);
+  await trips.recordPickup(driver,firstRider.booking.id,{ code:firstCode });
+  await assert.rejects(trips.recordPickup(driver,replacement.booking.id,{ code:secondCode }),{ status:409 });
+  await assert.rejects(command(outsider,'drop-off',firstRider.booking),{ status:404 });
+  await command(driver,'drop-off',firstRider.booking);
+  await assert.rejects(trips.location(firstRider.actor,trip.id),{ status:404 });
+  await trips.recordPickup(driver,replacement.booking.id,{ code:secondCode });
+  await command(driver,'finish',trip);
+  const completed = await trips.view(driver,trip.id);
+  assert.equal(completed.bookings.filter(booking => booking.state==='completed' && booking.dropped_off_at).length,2);
+});
+
 test('managed driver review, publication, concurrent bookings and private tracking work together', async () => {
   const cmd = <T>(actor: Actor, action: string, payload: unknown, perform: Parameters<Market['mutate']>[4]) =>
     market.mutate(actor,randomUUID(),'managed/' + action,payload,perform) as Promise<T>;
@@ -115,9 +177,10 @@ test('managed driver review, publication, concurrent bookings and private tracki
   assert.equal((await drivers.settings(ops)).open,true);
   await assert.rejects(trips.publish(rider,randomUUID(),payload),{ status:409 });
   const key = randomUUID();
+  const previousRoadCalls = roadCalls;
   const trip = await trips.publish(owner,key,payload);
   assert.deepEqual(await trips.publish(owner,key,payload),trip);
-  assert.equal(roadCalls,2);
+  assert.equal(roadCalls,previousRoadCalls+1);
   const found = await trips.search(rider,{ pickup:payload.pickup,dropoff:payload.dropoff,start:future(1),seats:1 });
   assert.ok(Array.isArray(found));
   assert.equal(found[0].id,trip.id);
