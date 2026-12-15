@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application' version '9.0.0'
+}
+
+android {
+    namespace 'com.safarsathi.app'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId 'com.safarsathi.app'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    def keystore = providers.environmentVariable('SAFAR_ANDROID_KEYSTORE').orNull
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword providers.environmentVariable('SAFAR_ANDROID_KEY_PASSWORD').get()
+                keyAlias 'safarsathi'
+                keyPassword storePassword
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

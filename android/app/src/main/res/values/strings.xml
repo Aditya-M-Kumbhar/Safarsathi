@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Safar Sathi</string>
+    <string name="start_url" translatable="false">https://safar-sathi-iqtm.onrender.com/</string>
+    <string name="asset_statements" translatable="false">
+        [{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://safar-sathi-iqtm.onrender.com\"}}]
+    </string>
+</resources>

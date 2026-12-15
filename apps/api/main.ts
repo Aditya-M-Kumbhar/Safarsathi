@@ -369,6 +369,11 @@ server.use((error: Error & { status?: number }, _req: Request, res: Response, ne
   res.status(error.status).json({ code: 'INVALID_BODY', message: 'The request body is malformed or too large.' });
 });
 const staticRoot = resolve('apps/web/dist');
+server.get('/.well-known/assetlinks.json', (_req, res, next) => {
+  res.sendFile(resolve(staticRoot, '.well-known/assetlinks.json'), { dotfiles: 'allow' }, (error) => {
+    if (error) next(error);
+  });
+});
 server.use(express.static(staticRoot, { index: false, fallthrough: true }));
 server.use(async (req, res, next) => {
   if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path === '/api' || req.path.includes('.') || !req.accepts('html')) return next();

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.safarsathi.app",
+      "sha256_cert_fingerprints": [
+        "5F:F8:93:BD:52:00:E7:14:06:FA:D1:BB:03:6D:D6:91:4E:3F:98:10:2E:0E:8E:A4:25:ED:1E:06:FF:80:63:82"
+      ]
+    }
+  }
+]

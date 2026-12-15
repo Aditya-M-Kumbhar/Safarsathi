@@ -6,6 +6,10 @@ dist/
 !.env.example
 *.jks
 *.keystore
+*.p12
+/android/.gradle/
+/android/local.properties
+/android/**/build/
 *service-account*.json
 playwright-report/
 test-results/

@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://safar-sathi-iqtm.onrender.com">Live pilot</a> ·
+  <a href="#android-app">Android app</a> ·
   <a href="#website-guide">Website and engineering guide</a> ·
   <a href="#run-locally">Run locally</a>
 </p>
@@ -50,6 +51,12 @@ React, Vite, and MapLibre power the web app. NestJS and PostgreSQL handle the AP
 **[Read the full Website and Engineering Guide](docs/website-guide.md)** for screen-by-screen workflows, access rules, API endpoints, data flow, failure handling, deployment steps, troubleshooting, and measured evidence.
 
 The hosted deployment runs in pilot mode. Benchmark figures describe synthetic workloads. The [requirements ledger](docs/requirements.csv) tracks the remaining field and release evidence.
+
+## Android app
+
+Safar Sathi for Android uses the hosted site in a Trusted Web Activity. It shares the same accounts, rides, and maps as the website and requires a network connection. The APK supports Android 6.0 and later. A Trusted Web Activity-compatible browser such as Chrome provides the full-screen experience.
+
+[Build and verify the Android APK](android/README.md).
 
 ## Run locally
 
