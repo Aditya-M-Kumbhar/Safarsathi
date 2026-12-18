@@ -36,27 +36,22 @@ before(async () => {
 });
 after(async () => { if (db) await db.close(); });
 
-test('each passenger negotiates a private per-seat fare and confirmation locks that offer', async t => {
+test('a pending driver sets a local per-seat price and each passenger negotiates independently', async t => {
   const driver=crew[103], passengers=crew.slice(10,15);
   const cmd=<T>(actor:Actor,action:string,payload:unknown) =>
     market.mutate(actor,randomUUID(),'managed/'+action,payload,tx=>trips.command(tx,actor,action,payload)) as Promise<T>;
   const vehicle={vehicle:'Synthetic four-seat car',plate:'MH12FARE99',seats:4};
   await market.mutate(driver,randomUUID(),'managed/submit-vehicle',vehicle,tx=>drivers.submit(tx,driver,vehicle));
-  const decision={id:driver.id,revision:1,decision:'approved',evidence:'Synthetic cost-sharing test',licence:expiry,registration:expiry,insurance:expiry};
-  await market.mutate(reviewer,randomUUID(),'managed/review-vehicle',decision,tx=>drivers.review(tx,reviewer,decision));
   const approval={open:true,reference:'Synthetic cost-sharing policy'};
   await market.mutate(ops,randomUUID(),'managed/availability',approval,tx=>drivers.availability(tx,ops,approval));
   const publish={pickup:{label:'Synthetic pickup',point:[73.8,18.54]},dropoff:{label:'Synthetic drop-off',point:[73.86,18.54]},
-    departure:future(12),seats:4,community:null,contribution:{currency:'INR',costMinor:40000,seatMinor:5000}};
-  await assert.rejects(trips.publish(driver,randomUUID(),publish),{status:409});
-  await assert.rejects(market.mutate(outsider,randomUUID(),'managed/contribution-availability',approval,
-    tx=>drivers.contributionAvailability(tx,outsider,approval)),{status:403});
-  await market.mutate(ops,randomUUID(),'managed/contribution-availability',approval,tx=>drivers.contributionAvailability(tx,ops,approval));
+    departure:future(12),seats:4,community:null,country:'in',contribution:{currency:'INR',costMinor:40000,seatMinor:5000}};
+  await assert.rejects(trips.publish(driver,randomUUID(),{...publish,contribution:{...publish.contribution,currency:'USD'}}),{status:409});
   const trip=await trips.publish(driver,randomUUID(),publish);
+  assert.equal((await trips.view(driver,trip.id)).verification,'pending');
   t.after(async ()=>{
     await cmd(driver,'cancel-trip',trip);
     const closed={...approval,open:false};
-    await market.mutate(ops,randomUUID(),'managed/contribution-availability',closed,tx=>drivers.contributionAvailability(tx,ops,closed));
     await market.mutate(ops,randomUUID(),'managed/availability',closed,tx=>drivers.availability(tx,ops,closed));
   });
   await assert.rejects(cmd(passengers[0],'request',{id:trip.id,seats:1}),{status:409});
@@ -117,6 +112,11 @@ test('long routes match intermediate cities in order and use the requested picku
   });
   const us = await publish(usDriver,'San Francisco','Chicago',sanFrancisco,chicago);
   const india = await publish(indiaDriver,'Pune','Delhi',pune,delhi);
+  for (const [country,expected] of [['in',india.id],['us',us.id]] as const) {
+    const result=await longTrips.search(outsider,{date:day,timeZone:'UTC',seats:1,country});
+    assert.ok(!Array.isArray(result));
+    assert.deepEqual(result.rides.map(ride=>ride.id),[expected]);
+  }
   const search = async (timeZone:string,pickup:Point,dropoff:Point) => {
     const result = await longTrips.search(outsider,{ date:day,timeZone,seats:1,pins:{pickup,dropoff} });
     assert.ok(!Array.isArray(result));
@@ -156,7 +156,7 @@ test('adjacent segments share a seat while overlapping confirmations and out-of-
     await dispatchNotifications(db,130);
   });
   const start = [73.80,18.54], middle = [73.83,18.54], end = [73.86,18.54];
-  const departure = future(6);
+  const departure = new Date(Date.now()+86400000).toISOString().slice(0,10)+'T06:00:00Z';
   const trip = await trips.publish(driver,randomUUID(),{ pickup:{label:'Synthetic start',point:start},
     dropoff:{label:'Synthetic end',point:end},departure,seats:1,community:null });
   const first = { pickup:start,dropoff:middle };
@@ -202,6 +202,12 @@ test('adjacent segments share a seat while overlapping confirmations and out-of-
   await command(driver,'finish',trip);
   const completed = await trips.view(driver,trip.id);
   assert.equal(completed.bookings.filter(booking => booking.state==='completed' && booking.dropped_off_at).length,2);
+  const link='/trip/'+trip.id;
+  assert.equal(await trips.resumeAfterSignIn(reviewerBase,link),'/find?notice=ride-unavailable');
+  assert.equal(await trips.resumeAfterSignIn(driver,link),link);
+  assert.equal(await trips.resumeAfterSignIn(firstRider.actor,link),link);
+  assert.equal(await trips.resumeAfterSignIn(reviewerBase,'/trip/invalid'),'/find?notice=ride-unavailable');
+  assert.equal(await trips.resumeAfterSignIn(reviewerBase,'/profile'),'/profile');
 });
 
 test('managed driver review, publication, concurrent bookings and private tracking work together', async () => {
@@ -333,6 +339,8 @@ test('managed driver review, publication, concurrent bookings and private tracki
   });
   const privateTrip = await trips.publish(owner,randomUUID(),{...payload,community:group.id});
   await assert.rejects(trips.view(outsider,privateTrip.id),{ status:404 });
+  assert.equal(await trips.resumeAfterSignIn(outsider,'/trip/'+privateTrip.id),'/find?notice=ride-unavailable');
+  assert.equal(await trips.resumeAfterSignIn(owner,'/trip/'+privateTrip.id),'/trip/'+privateTrip.id);
   await assert.rejects(cmd(outsider,'request',{ id:privateTrip.id,seats:1 },tx =>
     trips.command(tx,outsider,'request',{ id:privateTrip.id,seats:1 })),{ status:404 });
   const newPoint = { point:[73.84,18.555],label:'Synthetic point to retire',evidence:'Synthetic field review',expiry };

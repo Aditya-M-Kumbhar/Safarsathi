@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, LocateFixed, MapPin } from 'lucide-react';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
+import { withinCountryExtent } from '../../../packages/geo/countries.ts';
 import type { Point, RoadPlace, RoadRoute, RoadDraft } from '../../../packages/contracts/road.ts';
 import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
@@ -169,6 +170,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   }
   function selectPoint(slot: Slot, raw: Point) {
     if (!isWorldPoint(raw)) { setError('Choose valid latitude and longitude.'); return false; }
+    if (!withinCountryExtent(country,raw)) { setError('Choose a location within the selected country.'); return false; }
     select(slot, { id: 'pin:' + raw.join(','), label: fields[slot].text.trim() || labels[slot] + ' pin', point: raw });
     return true;
   }
@@ -218,7 +220,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
         <form className="search-form" onSubmit={submit}>
           <fieldset className="journey-fields" disabled={busy}>
             <legend>{comparing ? 'Driver’s journey' : 'Your journey'}</legend>
-            <CountrySelect country={country} onChange={setCountry}/>
+            <CountrySelect country={country} onChange={value=>{ setCountry(value);setFields(emptyFields());setPicking(null);clearResult(); }}/>
             {address('pickup')}{address('destination')}
             {canRoute && <label className="check"><input type="checkbox" checked={comparing} onChange={event => { setComparing(event.target.checked); setPicking(null); clearResult(); }}/>
               Compare with a second journey</label>}
@@ -254,7 +256,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
           <Failure value={command.failure}/>
         </section>}
       </section>
-      <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Journey map"
+      <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Journey map" country={country}
         caption={lines.length ? 'Estimated road route' : 'Street map'}
         selection={picking ? { label: labels[picking], point: fields[picking].place?.point,
           onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>

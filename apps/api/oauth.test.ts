@@ -14,6 +14,7 @@ test('rejects production fixture profiles, bad database TLS and off-domain redir
   assert.throws(() => configuration({ NODE_ENV: 'production' }), /Fixture identity/);
   assert.throws(() => configuration({ APP_ENV: 'pilot', PUBLIC_APP_URL: 'https://pilot.example', DATABASE_URL: 'postgres://db/test?sslmode=require' }), /verified TLS/);
   assert.equal(returnPath('/my-rides?state=upcoming'), '/my-rides?state=upcoming');
+  assert.equal(returnPath(undefined), '/');
   for (const value of ['//other.example/', '/\\other.example/', '/api/v1/auth/logout', 'https://other.example']) assert.equal(returnPath(value), '/profile');
 });
 

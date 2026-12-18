@@ -1,32 +1,35 @@
 import { useState } from 'react';
 import type { ManagedBooking } from '../../../packages/contracts/managed.ts';
-import { currencies, currencyDigits, formatContribution, suggestedSeatPrice, toMinor } from '../../../packages/pricing/contributions.ts';
+import { currencyDigits, formatContribution, suggestedSeatPrice, toMinor } from '../../../packages/pricing/contributions.ts';
+import { countryCurrency, countryMap } from '../../../packages/geo/countries.ts';
 import { Failure, useCommand } from './ui.tsx';
 
 export type FareDraft = {currency:string;cost:string;seat:string};
 export const moneyInput = (amount:number,currency:string) => String(amount/10**currencyDigits(currency));
-const preferred:Record<string,string>={ in:'INR',us:'USD',gb:'GBP',ca:'CAD',au:'AUD',jp:'JPY',nz:'NZD',ch:'CHF',ae:'AED',sg:'SGD' };
-export const defaultCurrency=(country:string)=>preferred[country] || 'EUR';
+export const defaultCurrency=(country:string)=>countryCurrency(country) || 'USD';
 export const seatPrice=(amount:number,currency:string)=>amount ? formatContribution(amount,currency)+' / seat' : 'Free';
 
-export function FareFields({ draft,change,seats }: { draft:FareDraft;change:(draft:FareDraft)=>void;seats:number }) {
+export function FareFields({ draft,change,seats,country }: { draft:FareDraft;change:(draft:FareDraft)=>void;seats:number;country:string }) {
   const cost=toMinor(draft.cost,draft.currency);
   const suggestion=cost===null ? 0 : suggestedSeatPrice(cost,seats);
   const fare=toMinor(draft.seat,draft.currency);
   const step=10**(-currencyDigits(draft.currency));
+  const localCurrencies=countryMap[country]?.currencies ?? [];
   return <fieldset className="fare-fields">
     <legend>Ride price</legend>
-    <label>Currency<select value={draft.currency} onChange={event=>change({currency:event.target.value,cost:'',seat:'0'})}>
-      {currencies.map(currency=><option key={currency} value={currency}>{currency}</option>)}
-    </select></label>
-    <label>Estimated total journey cost<input type="number" inputMode="decimal" min="0" step={step} value={draft.cost}
+    {localCurrencies.length>1 ? <label>Currency<select value={draft.currency} onChange={event=>change({currency:event.target.value,cost:'',seat:'0'})}>
+      {localCurrencies.map(currency=><option key={currency} value={currency}>{currency}</option>)}
+    </select></label> : <small>Currency {draft.currency}</small>}
+    <label>Estimated total journey cost<input type="number" inputMode="decimal" min="0" step={step} value={draft.cost} required={fare!==null && fare>0}
       placeholder="Fuel, tolls and eligible costs" onChange={event=>change({...draft,cost:event.target.value})}/></label>
     {cost!==null && cost>0 && <div className="row-actions"><span>Suggested {seatPrice(suggestion,draft.currency)}</span>
       <button type="button" className="secondary" onClick={()=>change({...draft,seat:moneyInput(suggestion,draft.currency)})}>Use suggested price</button></div>}
     <label>Price per seat<input type="number" inputMode="decimal" min="0" step={step} required value={draft.seat}
       onChange={event=>change({...draft,seat:event.target.value})}/></label>
     {fare!==null && fare>0 && <small>Passengers can suggest a lower price. Total for {seats} seats at the listed price: {formatContribution(fare*seats,draft.currency)}.</small>}
-    {fare!==null && fare>suggestion && <Failure value="Enter a seat price within the estimated cost-sharing limit."/>}
+    {fare!==null && fare>suggestion && <Failure value={cost===null
+      ? 'Enter the actual estimated journey expenses to set a paid contribution.'
+      : 'The maximum share per seat is '+formatContribution(suggestion,draft.currency)+' for these journey costs.'}/>}
   </fieldset>;
 }
 

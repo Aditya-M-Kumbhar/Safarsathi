@@ -101,7 +101,7 @@ function Terms() {
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
         <p>You can use Safar Sathi to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
-        <p>When bookings are open, drivers can offer free rides, or approved cost-sharing rides with a disclosed per-seat contribution. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
+        <p>When bookings are open, drivers who have submitted vehicle details can offer free rides or disclose a per-seat cost contribution. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
       </section>
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>

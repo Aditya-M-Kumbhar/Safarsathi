@@ -17,6 +17,7 @@ type Proof = { subject: string; expires: number; session: string; assurance: 'aa
 type Session = Record<string, unknown> & { account_id: string; tokens: string; access_expires: Date };
 
 export function returnPath(raw: unknown) {
+  if (raw === undefined || raw === null || raw === '') return '/';
   if (typeof raw !== 'string' || raw.length > 600 || !raw.startsWith('/') || /[\u0000-\u0020\u007f\\]/.test(raw)) return '/profile';
   const root = new URL('https://app.invalid/');
   const target = new URL(raw, root);

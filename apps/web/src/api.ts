@@ -11,6 +11,13 @@ export interface Results { matches: Match[]; partial: boolean }
 export interface MyRides { rides: Ride[]; offers: Offer[]; bookings: Booking[] }
 let csrfToken: string | undefined;
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export async function api<T>(path: string, payload?: unknown, key?: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/v1/' + path, {
     method: payload === undefined ? 'GET' : 'POST',
@@ -20,7 +27,7 @@ export async function api<T>(path: string, payload?: unknown, key?: string, sign
     signal,
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || 'SafarSathi is temporarily unavailable. Try again.');
+  if (!response.ok) throw new ApiError(data.message || 'SafarSathi is temporarily unavailable. Try again.', response.status);
   if (path === 'bootstrap' || path === 'auth/mfa/verify' || path === 'auth/logout')
     csrfToken = typeof data.csrfToken === 'string' ? data.csrfToken : undefined;
   return data as T;

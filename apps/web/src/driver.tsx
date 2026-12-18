@@ -79,17 +79,6 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
         <button className="primary" disabled={command.busy}>{data.managed?.open ? 'Close marketplace' : 'Open approved marketplace'}</button>
         <Link className="text-link" to="/admin/safety">Safety intake settings</Link>
       </form>
-      <form className="panel form-panel" onSubmit={async event=>{
-        event.preventDefault();
-        const form=event.currentTarget;
-        const reference=new FormData(form).get('reference');
-        if (await command.run('managed/contribution-availability',{open:!data.managed?.contributionsOpen,reference})) form.reset();
-      }}>
-        <h2>Cost-sharing contributions</h2>
-        <p>{data.managed?.contributionsOpen?'Approved cost-sharing is open':'Free rides are available. Cost-sharing is closed.'}</p>
-        <label>Pricing and jurisdiction approval reference<input name="reference" required minLength={10} maxLength={200}/></label>
-        <button className="primary" disabled={command.busy}>{data.managed?.contributionsOpen?'Close cost-sharing':'Open approved cost-sharing'}</button>
-      </form>
       <form className="panel form-panel" onSubmit={async event => {
         event.preventDefault();
         const form = event.currentTarget;

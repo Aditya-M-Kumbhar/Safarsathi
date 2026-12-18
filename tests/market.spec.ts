@@ -93,6 +93,7 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
     version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf1ea' } }],
   }, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await page.goto('/');
+  await page.getByLabel('Search country').selectOption('in');
   const map = page.getByRole('region', { name: 'Journey map' });
   await expect(map.getByRole('button', { name: 'Zoom in' })).toBeVisible({ timeout: 16000 });
   await page.getByLabel('Pickup', { exact: true }).fill('College main gate');
@@ -100,7 +101,13 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
   await page.getByRole('button', { name: 'Pick pickup on map' }).click();
   await map.getByRole('button', { name: 'Set pickup at map centre' }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('College main gate');
-  await expect(page.getByText('Pin set · Lat 20.000000 · Lng 0.000000')).toBeVisible();
+  await expect(page.getByText(/Pin set · Lat/)).toBeVisible();
+  const latitude=Number(await page.getByLabel('Pickup latitude').inputValue());
+  const longitude=Number(await page.getByLabel('Pickup longitude').inputValue());
+  expect(latitude).toBeGreaterThan(6);
+  expect(latitude).toBeLessThan(37);
+  expect(longitude).toBeGreaterThan(68);
+  expect(longitude).toBeLessThan(98);
 });
 
 test('refining either search result updates its coordinates and the road routing request', async ({ page }) => {
@@ -122,6 +129,7 @@ test('refining either search result updates its coordinates and the road routing
   });
   await signIn(page, 'Aarav');
   await page.goto('/find');
+  await page.getByLabel('Search country').selectOption('in');
   const map = page.getByRole('region', { name: 'Journey map' });
   await expect(map.getByRole('button', { name: 'Zoom in' })).toBeVisible({ timeout: 16000 });
   for (const [slot, text] of [['Pickup', 'Kasba Peth'], ['Destination', 'Yerawada']] as const) {
@@ -180,7 +188,9 @@ test('India is selected locally and guests can switch to US addresses', async ({
   });
   await page.goto('/');
   await expect(page.getByLabel('Search country')).toHaveValue('in');
+  await expect(page.getByRole('region',{name:'Journey map'}).getByText('India',{exact:true})).toBeVisible();
   await page.getByLabel('Search country').selectOption('us');
+  await expect(page.getByRole('region',{name:'Journey map'}).getByText('United States',{exact:true})).toBeVisible();
   const pickup = page.getByRole('combobox', { name: 'Pickup' });
   await pickup.fill('1625 H St Washington');
   await expect(page.getByRole('listbox', { name: 'Pickup suggestions' }).getByRole('option')).toHaveCount(2);

@@ -16,6 +16,7 @@ import { DriverOperations } from './drivers.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
+import { isCountryCode } from '../../packages/geo/countries.ts';
 import { matchRoadJourney } from '../../packages/matching/road.ts';
 import { driver, passenger, places } from '../../packages/test-fixtures/index.ts';
 
@@ -131,7 +132,16 @@ class Api {
       const result = await identity.finish(req.query.code, cookieValue(req, oauthCookie));
       await identity.logout(cookieValue(req, webCookie));
       res.cookie(webCookie, result.session, { ...secureCookies, maxAge: 8 * 3600000 });
-      return res.redirect(303, result.destination);
+      let destination = result.destination;
+      if (destination.startsWith('/trip/')) {
+        try {
+          const account = await identity.actor(result.session);
+          if (account) destination = await managedTrips.resumeAfterSignIn(account,destination);
+        } catch {
+          // A temporary ride lookup failure must not undo successful sign-in.
+        }
+      }
+      return res.redirect(303, destination);
     } catch (error) {
       return res.redirect(303, '/auth?error=' + (error instanceof DomainError && error.status === 503 ? 'unavailable' : 'retry'));
     }
@@ -266,7 +276,7 @@ class Api {
   @Post('road/places') roadPlaces(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
       const { text,country } = z.object({ text: z.string().trim().min(3).max(120),
-        country:z.string().regex(/^[a-z]{2}$/).optional() }).strict().parse(req.body);
+        country:z.string().refine(isCountryCode).optional() }).strict().parse(req.body);
       const search = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
       return roadProvider().autocomplete('guest:' + bucket, search,country);
@@ -327,7 +337,6 @@ class Api {
             case 'add-point': return drivers.addPoint(tx,account,req.body);
             case 'retire-point': return drivers.retirePoint(tx,account,req.body);
             case 'availability': return drivers.availability(tx,account,req.body);
-            case 'contribution-availability': return drivers.contributionAvailability(tx,account,req.body);
             default: return managedTrips.command(tx,account,action,req.body);
           }
         });

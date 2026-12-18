@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { wgs84, type Point } from './road.ts';
 import { localInstant } from './index.ts';
 import { currencies, maxMinor, suggestedSeatPrice } from '../pricing/contributions.ts';
+import { isCountryCode } from '../geo/countries.ts';
 
 export const minorAmount = z.number().int().min(0).max(maxMinor);
 export const contributionInput = z.object({ currency:z.string().refine(value => currencies.includes(value)),
@@ -24,7 +25,8 @@ function differentEndpoints({ pickup, dropoff }: { pickup: z.infer<typeof endpoi
     : pickup.point.some((value, index) => value !== dropoff.point[index]);
 }
 export const tripInput = z.object({ pickup: endpoint, dropoff: endpoint, departure: localInstant,
-  seats: z.number().int().min(1).max(6), community: z.uuid().nullable(), contribution:contributionInput.optional() }).strict()
+  seats: z.number().int().min(1).max(6), community: z.uuid().nullable(), contribution:contributionInput.optional(),
+  country:z.string().refine(isCountryCode).optional() }).strict()
   .refine(differentEndpoints, 'Choose two different meeting points.')
   .refine(value => !value.contribution || value.contribution.seatMinor<=suggestedSeatPrice(value.contribution.costMinor,value.seats),
     'Choose a seat contribution within the trip cost-sharing limit.');
@@ -37,7 +39,8 @@ export const tripSearch = z.union([
   z.object({ date:z.iso.date(), timeZone:z.string().max(64).refine(zone => {
     if (!/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(zone)) return false;
     try { new Intl.DateTimeFormat('en', { timeZone:zone }); return true; } catch { return false; }
-  }).default('Asia/Kolkata'), seats,pins:ridePins.optional(),page:z.number().int().min(0).max(100).default(0) }).strict(),
+  }).default('Asia/Kolkata'), seats,pins:ridePins.optional(),page:z.number().int().min(0).max(100).default(0),
+  country:z.string().refine(isCountryCode).optional() }).strict(),
 ]);
 export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Include the country code, for example +91.').nullable() }).strict();
 export type RidePins = z.infer<typeof ridePins>;

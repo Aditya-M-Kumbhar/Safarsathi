@@ -4,6 +4,20 @@ const tripId = '41000000-0000-4000-8000-000000000001';
 const sharingId = '41000000-0000-4000-8000-000000000002';
 const driverId = '10000000-0000-4000-8000-000000000002';
 
+test('an unavailable ride link has a clear recovery on a signed-in mobile browser', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844});
+  const fixture = await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap', route => route.fulfill({ json:{ ...fixture,mode:'pilot',roadPreview:true,
+    managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic passenger',verified:false} } }));
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>route.fulfill({ status:404,json:{code:'NOT_FOUND',message:'This item is unavailable.'} }));
+  await page.goto('/trip/'+tripId);
+  await expect(page.getByRole('heading',{name:'Ride unavailable'})).toBeVisible();
+  await page.getByRole('link',{name:'Find another ride'}).click();
+  await expect(page.getByRole('heading',{name:'Find a ride'})).toBeVisible();
+  await page.goto('/find?notice=ride-unavailable');
+  await expect(page.getByText('You’re signed in. That ride is no longer available. Search for another ride below.')).toBeVisible();
+});
+
 test('visitors can reach the planner when ride bookings are closed', async ({ page }) => {
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
@@ -57,20 +71,24 @@ test('a driver with review pending can publish using their own Pune pickup and d
     plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null } }));
   await page.route('**/api/v1/commands/managed/publish', route => {
     expect(route.request().postDataJSON()).toMatchObject({ pickup:{ label:'Pickup pin',point:[73.83,18.53] },
-      dropoff:{ label:'Drop-off pin',point:[73.85,18.54] },seats:1,community:null });
+      dropoff:{ label:'Drop-off pin',point:[73.85,18.54] },seats:1,community:null,country:'in',
+      contribution:{currency:'INR',costMinor:40000,seatMinor:9000} });
     return route.fulfill({ json:{ id:tripId } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ id:tripId,driver_id:driverId,
     driver:'Test driver',is_driver:true,pickup:'Pickup pin',dropoff:'Drop-off pin',departure:new Date().toISOString(),
     arrival:new Date(Date.now()+600000).toISOString(),seats:1,bookings:[],state:'published',verification:'pending' } }));
   await page.goto('/offer/new');
+  await page.getByLabel('Search country').selectOption('in');
   for (const [label,lat,lon] of [['Pickup','18.53','73.83'],['Drop-off','18.54','73.85']]) {
     await page.getByText('Other ways to set ' + label.toLowerCase(),{ exact:true }).click();
     await page.getByLabel(label + ' latitude').fill(lat);
     await page.getByLabel(label + ' longitude').fill(lon);
     await page.getByRole('button',{ name:'Set ' + label.toLowerCase(),exact:true }).click();
   }
-  await page.getByRole('button',{ name:'Publish free ride' }).click();
+  await page.getByLabel('Estimated total journey cost').fill('400');
+  await page.getByLabel('Price per seat').fill('90');
+  await page.getByRole('button',{ name:'Publish ride',exact:true }).click();
   await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
 
@@ -83,12 +101,13 @@ test('homepage date browsing opens a ride and shows the call link for its confir
   const ride = { id:tripId, driver:'Test ride owner',pickup:'Pune Station',dropoff:'Aundh',available:1,
     seats:2,departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
   await page.route('**/api/v1/managed/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',timeZone:expect.any(String),seats:1,page:0 });
+    expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',timeZone:expect.any(String),seats:1,page:0,country:'in' });
     return route.fulfill({ json:{ rides:[ride],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
     is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
   await page.goto('/');
+  await page.getByLabel('Search country').selectOption('in');
   await page.getByLabel('Travel date').fill('2099-01-10');
   await page.getByRole('button',{ name:'Show all rides for this date' }).click();
   await expect(page.getByRole('heading',{ name:'Available rides' })).toBeVisible();
@@ -116,6 +135,7 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,bookings:[] } }));
   await page.route('**/api/v1/commands/managed/request', route => route.fulfill({ json:{ id:sharingId } }));
   await page.goto('/find');
+  await page.getByLabel('Search country').selectOption('us');
   for (const [field,query] of [['Pickup','Eureka'],['Drop-off','Chicago']] as const) {
     await page.getByRole('combobox',{ name:field }).fill(query);
     await page.getByRole('option',{ name:places[query].label }).click();
