@@ -158,6 +158,29 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff } });
 });
 
+test('a signed-in user is offered browser alerts and can manage them from Profile', async ({page})=>{
+  await page.addInitScript(()=>{
+    let permission:NotificationPermission='default';
+    let requests=0;
+    Object.defineProperty(Notification,'permission',{get:()=>permission,configurable:true});
+    Notification.requestPermission=async()=>{ requests++; permission=requests===1?'default':'granted'; return permission; };
+  });
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},
+    actor:{id:driverId,name:'Synthetic passenger',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.goto('/');
+  await expect(page.getByText('Stay updated on your rides')).toBeVisible();
+  await page.getByRole('button',{name:'Enable',exact:true}).click();
+  await page.getByRole('link',{name:'Profile',exact:true}).click();
+  await page.getByRole('button',{name:'Enable browser alerts'}).click();
+  await expect(page.getByRole('button',{name:'Disable browser alerts'})).toBeVisible();
+  await page.getByRole('button',{name:'Disable browser alerts'}).click();
+  await expect(page.getByText('Browser alerts disabled for your account on this device.')).toBeVisible();
+  await page.getByRole('button',{name:'Enable browser alerts'}).click();
+  await expect(page.getByRole('button',{name:'Disable browser alerts'})).toBeVisible();
+});
+
 test('a passenger receives a live price offer and accepts the current per-seat amount', async ({ page,context }) => {
   await context.grantPermissions(['notifications']);
   await page.addInitScript(()=>{

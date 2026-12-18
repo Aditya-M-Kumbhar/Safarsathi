@@ -14,7 +14,7 @@ import { DriverVerification, ManagedOperations } from './driver.tsx';
 import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
-import { BrowserAlertControl, RideAlerts } from './ride-notifications.tsx';
+import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import './styles.css';
 
@@ -72,6 +72,7 @@ function Profile({ data }: { data: Bootstrap }) {
   const navigate = useNavigate();
   const [failure, setFailure] = useState('');
   if (!data.actor) return <Navigate to="/auth?next=%2Fprofile" replace/>;
+  const actorId=data.actor.id;
   return <><PageTitle title="Profile" description="Manage your SafarSathi account."/><section className="panel form-panel">
     <span className="avatar large">{data.actor.name[0]}</span><h2>{data.actor.name}</h2>
     <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
@@ -79,10 +80,10 @@ function Profile({ data }: { data: Bootstrap }) {
     {data.managed && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
     {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
     <button className="secondary" onClick={async () => {
-      try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
+      try { await api('auth/logout', {}); resetBrowserAlertPrompt(actorId); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
-  </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl/></section>}
+  </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl actor={actorId}/></section>}
     {data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
     {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
 }

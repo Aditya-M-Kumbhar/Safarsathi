@@ -340,7 +340,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
       <Failure value={command.failure}/>
       {trip.is_driver ? <>
-        <BrowserAlertControl/>
+        <BrowserAlertControl actor={data.actor.id}/>
         {trip.state === 'published' && <>
           <button className="primary" disabled={command.busy || Date.now()<Date.parse(trip.departure)-900000}
             onClick={() => void command.run('managed/start',{ id })}>Start ride</button>

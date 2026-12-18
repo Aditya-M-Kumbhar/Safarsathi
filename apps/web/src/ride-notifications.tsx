@@ -26,8 +26,35 @@ export function useRideNotifications(actor:string) {
     refetchInterval:5000,refetchIntervalInBackground:true});
 }
 
-async function showBrowserAlert(item:RideNotification) {
-  if (!('Notification' in window) || Notification.permission!=='granted') return;
+const preferenceEvent='safar-browser-alert-preference';
+const disabledAccounts=new Set<string>();
+function alertsEnabled(actor:string) {
+  try { const value=localStorage.getItem('safar-browser-alerts:'+actor); if (value!==null) return value!=='disabled'; }
+  catch { /* Storage is optional. */ }
+  return !disabledAccounts.has(actor);
+}
+function setAlertsEnabled(actor:string,enabled:boolean) {
+  if (enabled) disabledAccounts.delete(actor); else disabledAccounts.add(actor);
+  try { localStorage.setItem('safar-browser-alerts:'+actor,enabled?'enabled':'disabled'); } catch { /* Storage is optional. */ }
+  window.dispatchEvent(new Event(preferenceEvent));
+}
+function permissionState() { return 'Notification' in window ? Notification.permission : 'unsupported'; }
+export function resetBrowserAlertPrompt(actor:string) {
+  try { sessionStorage.removeItem('safar-browser-alert-prompt:'+actor); } catch { /* Storage is optional. */ }
+}
+async function requestBrowserAlerts(actor:string) {
+  if (!('Notification' in window)) return;
+  try {
+    const permission=Notification.permission==='default' ? await Notification.requestPermission() : Notification.permission;
+    if (permission==='granted') {
+      setAlertsEnabled(actor,true);
+      if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/ride-notifications.js');
+    }
+  } catch { /* Browser settings may prevent an alert request. */ }
+  finally { window.dispatchEvent(new Event(preferenceEvent)); }
+}
+async function showBrowserAlert(item:RideNotification,actor:string) {
+  if (permissionState()!=='granted' || !alertsEnabled(actor)) return;
   const body=notificationText[item.kind] || 'Ride update';
   const target='/trip/'+item.target_id;
   const options={body,tag:'safar-'+item.event_id,icon:'/safar-sathi.png',data:{target}};
@@ -35,7 +62,7 @@ async function showBrowserAlert(item:RideNotification) {
     if ('serviceWorker' in navigator) {
       await navigator.serviceWorker.register('/ride-notifications.js');
       const worker=await navigator.serviceWorker.ready;
-      await worker.showNotification('Safar Sathi',options);
+      if (alertsEnabled(actor) && permissionState()==='granted') await worker.showNotification('Safar Sathi',options);
     } else {
       const notification=new Notification('Safar Sathi',options);
       notification.onclick=()=>{ window.focus(); window.location.assign(target); };
@@ -43,18 +70,21 @@ async function showBrowserAlert(item:RideNotification) {
   } catch { /* The in-app notification remains available if the browser blocks a system alert. */ }
 }
 
-export function BrowserAlertControl() {
-  const supported='Notification' in window;
-  const [permission,setPermission]=useState(supported?Notification.permission:'unsupported');
+export function BrowserAlertControl({actor}:{actor:string}) {
+  const [permission,setPermission]=useState(permissionState);
+  const [enabled,setEnabled]=useState(()=>alertsEnabled(actor));
+  useEffect(()=>{
+    const refresh=()=>{setPermission(permissionState());setEnabled(alertsEnabled(actor));};
+    refresh();
+    window.addEventListener(preferenceEvent,refresh);
+    window.addEventListener('focus',refresh);
+    window.addEventListener('storage',refresh);
+    return ()=>{window.removeEventListener(preferenceEvent,refresh);window.removeEventListener('focus',refresh);window.removeEventListener('storage',refresh);};
+  },[actor]);
   return <div className="row-actions">
-    {permission==='default' && <button type="button" className="secondary" onClick={async()=>{
-      try {
-        const result=await Notification.requestPermission();
-        setPermission(result);
-        if (result==='granted' && 'serviceWorker' in navigator) await navigator.serviceWorker.register('/ride-notifications.js');
-      } catch { setPermission('unsupported'); }
-    }}>Enable browser alerts</button>}
-    <small>{permission==='granted'?'Browser alerts enabled while Safar Sathi is open.':
+    {(permission==='default' || (permission==='granted' && !enabled)) && <button type="button" className="secondary" onClick={()=>void requestBrowserAlerts(actor)}>Enable browser alerts</button>}
+    {permission==='granted' && enabled && <button type="button" className="secondary" onClick={()=>setAlertsEnabled(actor,false)}>Disable browser alerts</button>}
+    <small>{permission==='granted'?(enabled?'Browser alerts enabled while Safar Sathi is open.':'Browser alerts disabled for your account on this device.'):
       permission==='denied'?'Browser alerts are blocked. You can allow site notifications in browser settings.':
       permission==='unsupported'?'Ride updates are available in your inbox.':'Enable alerts for seat requests and price offers while the site is open.'}</small>
   </div>;
@@ -65,6 +95,14 @@ export function RideAlerts({ actor }: { actor:string }) {
   const navigate=useNavigate();
   const notifications=useRideNotifications(actor);
   const seen=useRef<Set<string>|null>(null);
+  useEffect(()=>{
+    if (permissionState()!=='default' || !alertsEnabled(actor)) return;
+    const key='safar-browser-alert-prompt:'+actor;
+    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'shown'); } catch { /* Storage is optional. */ }
+    const id=toast('Stay updated on your rides',{description:'Enable browser alerts for seat requests and price offers.',duration:15000,
+      action:{label:'Enable',onClick:()=>void requestBrowserAlerts(actor)},cancel:{label:'Later',onClick:()=>{}}});
+    return ()=>{toast.dismiss(id);};
+  },[actor]);
   useEffect(()=>()=>{toast.dismiss();},[actor]);
   useEffect(()=>{
     if (!notifications.data) return;
@@ -87,7 +125,7 @@ export function RideAlerts({ actor }: { actor:string }) {
       for (const item of fresh) {
         toast(notificationText[item.kind] || 'Ride update',{id:item.event_id,duration:10000,
           action:{label:'Open ride',onClick:()=>navigate('/trip/'+item.target_id)}});
-        void showBrowserAlert(item);
+        void showBrowserAlert(item,actor);
       }
     }
   },[notifications.data,actor,client,navigate]);

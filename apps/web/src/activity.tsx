@@ -11,7 +11,7 @@ function Updates({ actor }: { actor: string }) {
   const client = useQueryClient();
   const [failure, setFailure] = useState('');
   const items = useRideNotifications(actor);
-  return <section className="list-stack section-space"><h2>Updates</h2><BrowserAlertControl/><Failure value={failure || items.error?.message}/>
+  return <section className="list-stack section-space"><h2>Updates</h2><BrowserAlertControl actor={actor}/><Failure value={failure || items.error?.message}/>
     {items.data?.map(item => <article key={item.event_id} className="ride-row notification-row">
       <div><h3>{notificationText[item.kind] || 'Ride update'}</h3><p>{formatDate(item.created_at)}{item.read_at ? '' : ' · Unread'}</p></div>
       {item.kind.startsWith('Booking') && <Link className="text-link" to={'/bookings/' + item.target_id}>Open booking</Link>}
