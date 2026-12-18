@@ -8,6 +8,7 @@ import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { browserDate, browserInput, browserInstant, Failure, PageTitle, useCommand } from './ui.tsx';
+import { CountrySelect, initialCountry } from './country.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
 export type Field = { text: string; place: RoadPlace | null };
@@ -19,8 +20,6 @@ const emptyFields = (): Fields => ({
   riderOrigin: { text: '', place: null }, riderDestination: { text: '', place: null },
 });
 const draftKey = 'safarsathi-pending-journey';
-const region = new Intl.Locale(navigator.language).region?.toLowerCase();
-const addressCountry = region && /^[a-z]{2}$/.test(region) ? region : undefined;
 function restoreDraft(path: string): Fields {
   const fields = emptyFields();
   try {
@@ -54,8 +53,8 @@ function CoordinateEntry({ label, point, confirm }: {
   </>;
 }
 
-export function Address({ label, field, canSearch, picking, locate, onText, onSelect, onPick, onCoordinates }: {
-  label: string; field: Field; canSearch: boolean; picking: boolean; locate?: () => void; onText: (text: string) => void;
+export function Address({ label, field, canSearch, picking, locate, country, onText, onSelect, onPick, onCoordinates }: {
+  label: string; field: Field; canSearch: boolean; picking: boolean; locate?: () => void; country:string; onText: (text: string) => void;
   onSelect: (value: RoadPlace) => void; onPick: () => void; onCoordinates: (point: Point) => boolean;
 }) {
   const [debounced, setDebounced] = useState('');
@@ -69,8 +68,8 @@ export function Address({ label, field, canSearch, picking, locate, onText, onSe
     return () => clearTimeout(timer);
   }, [field.text]);
   const enabled = focused && canSearch && !field.place && field.text.trim() === debounced && debounced.length >= 3;
-  const results = useQuery({ queryKey: ['road-places', debounced], enabled, gcTime: 0,
-    queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced, country:addressCountry }, undefined, signal) });
+  const results = useQuery({ queryKey: ['road-places', country,debounced], enabled, gcTime: 0,
+    queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced, country:country || undefined }, undefined, signal) });
   const items = enabled ? results.data ?? [] : [];
   const active = items[highlight];
   const point = field.place?.point;
@@ -128,6 +127,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   const location = useLocation();
   const navigate = useNavigate();
   const [fields, setFields] = useState(() => restoreDraft(location.pathname));
+  const [country,setCountry] = useState(initialCountry);
   const [picking, setPicking] = useState<Slot | null>(null);
   const [departure, setDeparture] = useState(() => browserInput(new Date(Date.now()+3600000)));
   const [ready, setReady] = useState(() => browserInput(new Date(Date.now()+3600000)));
@@ -197,7 +197,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   }
 
   function address(slot: Slot) {
-    return <Address label={labels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot}
+    return <Address label={labels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot} country={country}
       locate={slot === 'pickup' ? locate : undefined}
       onText={text => { setFields(value => ({ ...value, [slot]: { text, place: null } })); clearResult(); }}
       onSelect={place => select(slot, place)}
@@ -218,6 +218,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
         <form className="search-form" onSubmit={submit}>
           <fieldset className="journey-fields" disabled={busy}>
             <legend>{comparing ? 'Driver’s journey' : 'Your journey'}</legend>
+            <CountrySelect country={country} onChange={setCountry}/>
             {address('pickup')}{address('destination')}
             {canRoute && <label className="check"><input type="checkbox" checked={comparing} onChange={event => { setComparing(event.target.checked); setPicking(null); clearResult(); }}/>
               Compare with a second journey</label>}

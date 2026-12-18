@@ -164,7 +164,9 @@ test('refining either search result updates its coordinates and the road routing
   await expect(page.getByText('2.9 km · 10 min driving')).toBeVisible();
 });
 
-test('guests can choose a US address suggestion with the keyboard before sign-in', async ({ page }) => {
+test.describe('country-scoped search',()=>{
+test.use({timezoneId:'Asia/Kolkata',locale:'en-US'});
+test('India is selected locally and guests can switch to US addresses', async ({ page }) => {
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), roadPreview: true } });
@@ -177,6 +179,8 @@ test('guests can choose a US address suggestion with the keyboard before sign-in
     ] });
   });
   await page.goto('/');
+  await expect(page.getByLabel('Search country')).toHaveValue('in');
+  await page.getByLabel('Search country').selectOption('us');
   const pickup = page.getByRole('combobox', { name: 'Pickup' });
   await pickup.fill('1625 H St Washington');
   await expect(page.getByRole('listbox', { name: 'Pickup suggestions' }).getByRole('option')).toHaveCount(2);
@@ -184,6 +188,7 @@ test('guests can choose a US address suggestion with the keyboard before sign-in
   await pickup.press('Enter');
   await expect(pickup).toHaveValue('1625 H Street NW, Washington, DC');
   await expect(page.getByText('Location set · Lat 38.900000 · Lng -77.037000')).toBeVisible();
+});
 });
 
 test('a private ride draft persists after reload and can be removed', async ({ page }) => {

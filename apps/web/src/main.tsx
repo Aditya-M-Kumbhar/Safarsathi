@@ -14,6 +14,7 @@ import { DriverVerification, ManagedOperations } from './driver.tsx';
 import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
+import { BrowserAlertControl, RideAlerts } from './ride-notifications.tsx';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10000 } } });
@@ -80,7 +81,8 @@ function Profile({ data }: { data: Bootstrap }) {
       try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
-  </section>{data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
+  </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl/></section>}
+    {data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
     {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
 }
 function Privacy() {
@@ -99,7 +101,7 @@ function Terms() {
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
         <p>You can use Safar Sathi to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
-        <p>When bookings are open, drivers who have submitted vehicle details can offer free rides. Passengers can see whether the driver and vehicle review is pending. A request becomes a confirmed booking when the driver accepts it.</p>
+        <p>When bookings are open, drivers can offer free rides, or approved cost-sharing rides with a disclosed per-seat contribution. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
       </section>
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
@@ -120,6 +122,7 @@ function App() {
   const data = bootstrap.data;
   const terms = useMatch('/terms');
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
+    {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
     <main className="wrap main" id="main-content">
       {terms ? <Terms/> : data ? <Routes>
         <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>

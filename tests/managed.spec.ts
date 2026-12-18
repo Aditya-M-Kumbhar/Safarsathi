@@ -129,6 +129,52 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff } });
 });
 
+test('a passenger receives a live price offer and accepts the current per-seat amount', async ({ page,context }) => {
+  await context.grantPermissions(['notifications']);
+  await page.addInitScript(()=>{
+    const notifications:string[]=[];
+    Object.defineProperty(window,'testBrowserAlerts',{value:notifications});
+    // Headless Chromium on Windows can report denied despite the test context grant.
+    Object.defineProperty(Notification,'permission',{get:()=> 'granted',configurable:true});
+    ServiceWorkerRegistration.prototype.showNotification=async (_title,options)=>{
+      notifications.push(options?.body || '');
+    };
+  });
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,
+    managed:{open:true,contributionsOpen:true,canReview:false,canOperate:false},
+    actor:{id:driverId,name:'Synthetic passenger',verified:false}}}));
+  let counter=false;
+  let confirmed=false;
+  const trip={ id:tripId,driver:'Synthetic driver',driver_id:sharingId,pickup:'Pune',dropoff:'Mumbai',
+    departure:new Date(Date.now()+7200000).toISOString(),arrival:new Date(Date.now()+14400000).toISOString(),
+    state:'published',seats:4,fare_minor:5000,currency:'INR',is_driver:false };
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>route.fulfill({json:{...trip,bookings:[{
+    id:sharingId,name:'Synthetic passenger',seats:2,state:confirmed?'confirmed':'pending',picked_up_at:null,
+    fare_minor:counter?4500:4000,fare_ceiling_minor:5000,fare_revision:counter?2:1,fare_proposer:counter?'driver':'passenger',
+  }]}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:counter?[{
+    event_id:'41000000-0000-4000-8000-000000000006',kind:'ManagedFareOffered',target_id:tripId,
+    created_at:new Date().toISOString(),read_at:null,
+  }]:[]}));
+  await page.route('**/api/v1/commands/managed/accept-fare',route=>{
+    expect(route.request().postDataJSON()).toEqual({id:sharingId,revision:2});
+    confirmed=true;
+    return route.fulfill({json:{id:sharingId}});
+  });
+  await page.goto('/trip/'+tripId);
+  await expect(page.getByText('Waiting for a response')).toBeVisible();
+  counter=true;
+  await expect(page.getByText('A new seat price has been offered')).toBeVisible({timeout:12000});
+  await expect(page.getByRole('button',{name:'Accept offer'})).toBeVisible();
+  await page.getByRole('button',{name:'Accept offer'}).click();
+  await expect(page.getByText('Agreed price')).toBeVisible();
+  await expect(page.getByText('Booking confirmed')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>
+    (window as Window & {testBrowserAlerts?:string[]}).testBrowserAlerts?.includes('A new seat price has been offered')),
+  {timeout:10000}).toBe(true);
+});
+
 test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ longitude:73.85,latitude:18.53,accuracy:18 });

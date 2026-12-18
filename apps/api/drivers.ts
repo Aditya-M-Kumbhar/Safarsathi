@@ -43,7 +43,8 @@ export class DriverOperations {
     if (!await this.authorized(actor, role, tx)) throw forbidden();
   }
   async settings(actor: Actor | null) {
-    return { open: (await this.db.query('SELECT open FROM managed_market_policy WHERE singleton')).rows[0]?.open === true,
+    const policy=(await this.db.query('SELECT open,contributions_open FROM managed_market_policy WHERE singleton')).rows[0];
+    return { open: policy?.open===true,contributionsOpen:policy?.contributions_open===true,
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
@@ -143,5 +144,12 @@ export class DriverOperations {
     await tx.query('UPDATE managed_market_policy SET open=$1 WHERE singleton', [body.open]);
     await audit(tx,actor.id,'managed_market_' + (body.open ? 'opened' : 'closed'),null,body.reference);
     return { open: body.open };
+  }
+  async contributionAvailability(tx: DatabaseQuery, actor: Actor, payload: unknown) {
+    await this.requireRole(tx,actor,'operations_admin');
+    const body=z.object({ open:z.boolean(),reference:z.string().trim().min(10).max(200) }).strict().parse(payload);
+    await tx.query('UPDATE managed_market_policy SET contributions_open=$1 WHERE singleton',[body.open]);
+    await audit(tx,actor.id,'managed_contributions_'+(body.open?'opened':'closed'),null,body.reference);
+    return { open:body.open };
   }
 }

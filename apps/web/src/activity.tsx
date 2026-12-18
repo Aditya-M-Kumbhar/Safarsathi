@@ -6,27 +6,12 @@ import type { Booking, Ride } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap, type MyRides } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Empty, Failure, formatDate, name, PageTitle, useCommand } from './ui.tsx';
-
-const notificationText: Record<string, string> = {
-  PassengerRequestOpened: 'A passenger requested a seat',
-  BookingConfirmed: 'A booking was confirmed',
-  BookingCancelled: 'A booking was cancelled',
-  RideCancelled: 'A ride was cancelled',
-  CommunityMembershipApproved: 'Your community membership was approved',
-  CommunityMembershipRejected: 'Your community request was declined',
-  ManagedSeatRequested: 'A passenger requested seats',
-  ManagedBookingConfirmed: 'Your seat request was confirmed',
-  ManagedBookingDeclined: 'Your seat request was declined',
-  ManagedBookingCancelled: 'A passenger cancelled a seat request',
-  ManagedTripCancelled: 'Your ride was cancelled',
-};
+import { BrowserAlertControl,notificationText,useRideNotifications } from './ride-notifications.tsx';
 function Updates({ actor }: { actor: string }) {
   const client = useQueryClient();
   const [failure, setFailure] = useState('');
-  const items = useQuery({ queryKey: ['notifications', actor], refetchInterval: 15000,
-    queryFn: () => api<{ event_id: string; kind: string; target_id: string; created_at: string; read_at: string | null }[]>('me/notifications') });
-  if (!items.data?.length && !items.error) return null;
-  return <section className="list-stack section-space"><h2>Updates</h2><Failure value={failure || items.error?.message}/>
+  const items = useRideNotifications(actor);
+  return <section className="list-stack section-space"><h2>Updates</h2><BrowserAlertControl/><Failure value={failure || items.error?.message}/>
     {items.data?.map(item => <article key={item.event_id} className="ride-row notification-row">
       <div><h3>{notificationText[item.kind] || 'Ride update'}</h3><p>{formatDate(item.created_at)}{item.read_at ? '' : ' · Unread'}</p></div>
       {item.kind.startsWith('Booking') && <Link className="text-link" to={'/bookings/' + item.target_id}>Open booking</Link>}

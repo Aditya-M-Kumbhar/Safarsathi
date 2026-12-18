@@ -8,6 +8,10 @@ import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Address, type Field } from './road.tsx';
 import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
+import { CountrySelect, initialCountry } from './country.tsx';
+import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
+import { currencyDigits, formatContribution, suggestedSeatPrice, toMinor } from '../../../packages/pricing/contributions.ts';
+import { BrowserAlertControl } from './ride-notifications.tsx';
 
 function SignIn() {
   const page = useLocation();
@@ -56,6 +60,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const admitted = !!data.managed?.open;
   const command = useCommand();
   const [fields,setFields] = useState<Record<RideEndpoint, Field>>({ pickup:{ text:'',place:null }, dropoff:{ text:'',place:null } });
+  const [country,setCountry]=useState(initialCountry);
+  const [fare,setFare]=useState<FareDraft>(()=>({currency:defaultCurrency(country),cost:'',seat:'0'}));
   const [picking,setPicking] = useState<RideEndpoint | null>(null);
   const [departure,setDeparture] = useState(() => browserInput(new Date(Date.now()+(offer ? 7200000 : 0))));
   const today = browserInput(new Date()).slice(0,10);
@@ -83,6 +89,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   if (!data.actor) return <SignIn/>;
   const validVehicle = vehicle.data?.state === 'pending' || (vehicle.data?.state === 'approved' &&
     !!vehicle.data.valid_until && Date.parse(vehicle.data.valid_until)>Date.now());
+  const pricingAvailable=!!data.managed?.contributionsOpen && vehicle.data?.state==='approved';
   const { pickup, dropoff } = fields;
   const pins = [pickup.place,dropoff.place].flatMap(place => place ? [place.point] : []);
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
@@ -118,7 +125,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     return true;
   }
   function address(slot: RideEndpoint) {
-    return <Address label={endpointLabels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot}
+    return <Address label={endpointLabels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot} country={country}
       onText={text => { setFields(current => ({ ...current, [slot]: { text,place:null } })); clearSearch(); }}
       onSelect={place => select(slot,place)} onPick={() => setPicking(current => current === slot ? null : slot)}
       onCoordinates={point => pin(slot,point)}/>;
@@ -135,9 +142,15 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         return;
       }
       if (!ready || !pickup.place || !dropoff.place) return;
+      const costMinor=toMinor(fare.cost,fare.currency) ?? 0;
+      const seatMinor=pricingAvailable ? toMinor(fare.seat,fare.currency) : 0;
+      if (seatMinor===null || seatMinor>suggestedSeatPrice(costMinor,seats)) {
+        setError('Enter a valid price per seat within the estimated trip cost limit.'); return;
+      }
       const endpoints = { pickup:{ label:pickup.place.label,point:pickup.place.point },
         dropoff:{ label:dropoff.place.label,point:dropoff.place.point } };
-      const published = await command.run<{ id: string }>('managed/publish', { ...endpoints,departure:browserInstant(departure),seats,community:community || null });
+      const published = await command.run<{ id: string }>('managed/publish', { ...endpoints,departure:browserInstant(departure),seats,community:community || null,
+        ...(seatMinor>0 ? {contribution:{currency:fare.currency,costMinor,seatMinor}}:{}) });
       if (published) navigate('/trip/' + published.id);
     }}>
       {offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
@@ -148,15 +161,18 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
           disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></label>
           <button type="button" className="secondary" disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Today</button></div>}
       <small>Times and dates use your device’s time zone ({browserZone.replaceAll('_',' ')}).</small>
+      <CountrySelect country={country} onChange={value=>{ setCountry(value); clearSearch(); if (!fare.cost) setFare({...fare,currency:defaultCurrency(value)}); }}/>
       {address('pickup')}{address('dropoff')}
       <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); clearSearch(); }}>
         {Array.from({ length: offer ? vehicle.data?.seat_limit || 1 : 6 },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
+      {offer && (pricingAvailable ? <FareFields draft={fare} change={setFare} seats={seats}/> :
+        <p><strong>Free ride</strong> · Cost-sharing is available with approved pricing and driver details.</p>)}
       {offer && <label>Who can see this ride?<select value={community} onChange={event => setCommunity(event.target.value)}>
         <option value="">General platform</option>
         {data.communities.filter(group => group.status === 'approved').map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></label>}
       <button className="primary" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
-        {searching || command.busy ? 'Checking…' : offer ? 'Publish free ride' : pinsEntered ? 'Find matching rides' : 'Show all rides for this date'}
+        {searching || command.busy ? 'Checking…' : offer ? (pricingAvailable ? 'Publish ride' : 'Publish free ride') : pinsEntered ? 'Find matching rides' : 'Show all rides for this date'}
       </button>
       {!offer && pinsEntered && <button type="button" className="secondary" disabled={searching || !travelDate}
         onClick={() => void searchDay(0)}>Show all rides for this date</button>}
@@ -172,7 +188,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         results.pins ? 'No bookable rides match this route and date.' : 'No bookable rides are listed for this date.'}</p>}
       {results.rides.map(trip => <article className="ride-row" key={trip.id}><div><h3>{trip.pickup} → {trip.dropoff}</h3>
         <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
-          browserDate(trip.departure)} · {trip.available} seats available · Free</p>
+          browserDate(trip.departure)} · {trip.available} seats available · {seatPrice(trip.match?.fareMinor ?? trip.fare_minor ?? 0,trip.currency || 'INR')}</p>
         {trip.match && <p>{trip.match.coveragePercent && `About ${trip.match.coveragePercent}% of your route · `}
           {accessDistance(trip.match.sharedMetres)} on this ride · {accessDistance(trip.match.pickupDistance)} to pickup ·
           {' '}{accessDistance(trip.match.dropoffDistance)} from drop-off</p>}
@@ -193,7 +209,7 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
     {trips.isPending && <p role="status">Loading rides…</p>}
     {trips.data?.length === 0 && <p>Your published rides and seat requests will appear here.</p>}
     <div className="list-stack">{trips.data?.map(trip => <Link className="ride-row" key={trip.id} to={'/trip/' + trip.id}>
-      <div><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {trip.is_driver ? 'Driving' : trip.booking_state} · {trip.state}</p></div>
+      <div><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {trip.is_driver ? 'Driving' : trip.booking_state} · {trip.state} · {seatPrice(trip.fare_minor ?? 0,trip.currency || 'INR')}</p></div>
     </Link>)}</div>
   </>;
 }
@@ -284,6 +300,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const { id } = useParams();
   const selection = useLocation().state as { match:RideMatch; pins:RidePins } | null;
   const [seats,setSeats] = useState(1);
+  const [offerDraft,setOfferDraft]=useState<string|null>(null);
   const command = useCommand();
   const ride = useQuery({ queryKey: ['managed-trip',id,data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedTrip>('managed/trips/' + id), refetchInterval: 10000 });
@@ -292,12 +309,17 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   if (!trip) return <><Failure value={ride.error?.message}/>{ride.isPending && <p role="status">Loading ride…</p>}</>;
   const ownBooking = !trip.is_driver ? trip.bookings?.[0] : undefined;
   const scheduled = trip.state === 'published' && Date.parse(trip.departure)>Date.now();
+  const currency=trip.currency || 'INR';
+  const paid=(trip.fare_minor ?? 0)>0;
+  const listed=selection?.match.fareMinor ?? trip.fare_minor ?? 0;
+  const requested=offerDraft===null ? listed : toMinor(offerDraft,currency);
   return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
     <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
-      <p>Driver {trip.driver} · Free</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}
+      <p>Driver {trip.driver} · {seatPrice(listed,currency)}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
       <Failure value={command.failure}/>
       {trip.is_driver ? <>
+        <BrowserAlertControl/>
         {trip.state === 'published' && <>
           <button className="primary" disabled={command.busy || Date.now()<Date.parse(trip.departure)-900000}
             onClick={() => void command.run('managed/start',{ id })}>Start ride</button>
@@ -310,11 +332,12 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         }}>Finish ride</button>}
         <h3>Seat requests</h3>
         {trip.bookings?.map(booking => <div className="membership-row" key={booking.id}><span>{booking.name} · {booking.seats} · {booking.state}</span>
+          {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.contributionsOpen}/>}
           {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment}/>}
           {booking.passenger_phone && <a className="secondary" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
           {booking.state === 'confirmed' && !booking.passenger_phone && ['published','active'].includes(trip.state) && <small>Passenger hasn’t shared a phone number.</small>}
           {booking.state === 'pending' && scheduled && <div className="row-actions">
-            <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/accept',{ id:booking.id })}>Accept</button>
+            {!paid && <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/accept',{ id:booking.id })}>Accept</button>}
             <button className="secondary" disabled={command.busy} onClick={() => void command.run('managed/decline',{ id:booking.id })}>Decline</button>
           </div>}
           {trip.state === 'active' && booking.state === 'confirmed' &&
@@ -325,6 +348,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         </div>)}
       </> : <>
         {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
+        {paid && ownBooking && <FareNegotiation key={ownBooking.fare_revision} booking={ownBooking} currency={currency} driver={false}
+          scheduled={scheduled && !!data.managed?.contributionsOpen}/>}
         {ownBooking?.dropped_off_at && <p>Dropped off at {browserDate(ownBooking.dropped_off_at)}</p>}
         {trip.driver_phone && <a className="secondary" href={'tel:' + trip.driver_phone}>Call driver</a>}
         {ownBooking?.state === 'confirmed' && !trip.driver_phone && ['published','active'].includes(trip.state) && <p>The driver hasn’t shared a phone number.</p>}
@@ -335,8 +360,12 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
           {selection?.match && <MeetingSegment match={selection.match}/>}
           <label>Seats<select value={seats} onChange={event => setSeats(Number(event.target.value))}>
             {Array.from({ length:trip.seats },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
-          <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/request',{
+          {paid && <><label>Your offer per seat ({currency})<input type="number" inputMode="decimal" min="0" max={moneyInput(listed,currency)}
+            value={offerDraft ?? moneyInput(listed,currency)} step={10**(-currencyDigits(currency))} onChange={event=>setOfferDraft(event.target.value)}/></label>
+            {requested!==null && <p>Proposed total for {seats} {seats===1?'seat':'seats'}: <strong>{formatContribution(requested*seats,currency)}</strong></p>}</>}
+          <button className="primary" disabled={command.busy || (paid && (!data.managed?.contributionsOpen || requested===null || requested>listed))} onClick={() => void command.run('managed/request',{
             id,seats,...(selection?.pins ? { pins:selection.pins } : {}),
+            ...(paid ? {fareMinor:requested} : {}),
           })}>Request seats</button>
         </>}
         {scheduled && ownBooking && ['pending','confirmed'].includes(ownBooking.state) &&

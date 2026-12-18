@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { wgs84, type Point } from './road.ts';
 import { localInstant } from './index.ts';
+import { currencies, maxMinor, suggestedSeatPrice } from '../pricing/contributions.ts';
+
+export const minorAmount = z.number().int().min(0).max(maxMinor);
+export const contributionInput = z.object({ currency:z.string().refine(value => currencies.includes(value)),
+  costMinor:minorAmount, seatMinor:minorAmount }).strict();
 
 export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
   plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
@@ -19,8 +24,10 @@ function differentEndpoints({ pickup, dropoff }: { pickup: z.infer<typeof endpoi
     : pickup.point.some((value, index) => value !== dropoff.point[index]);
 }
 export const tripInput = z.object({ pickup: endpoint, dropoff: endpoint, departure: localInstant,
-  seats: z.number().int().min(1).max(6), community: z.uuid().nullable() }).strict()
-  .refine(differentEndpoints, 'Choose two different meeting points.');
+  seats: z.number().int().min(1).max(6), community: z.uuid().nullable(), contribution:contributionInput.optional() }).strict()
+  .refine(differentEndpoints, 'Choose two different meeting points.')
+  .refine(value => !value.contribution || value.contribution.seatMinor<=suggestedSeatPrice(value.contribution.costMinor,value.seats),
+    'Choose a seat contribution within the trip cost-sharing limit.');
 const seats = z.number().int().min(1).max(6);
 export const ridePins = z.object({ pickup:wgs84,dropoff:wgs84 }).strict()
   .refine(value => value.pickup.some((part,index) => part !== value.dropoff[index]), 'Choose two different locations.');
@@ -35,7 +42,7 @@ export const tripSearch = z.union([
 export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Include the country code, for example +91.').nullable() }).strict();
 export type RidePins = z.infer<typeof ridePins>;
 export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number; estimatedPickup?: string;
-  coveragePercent?: number }
+  coveragePercent?: number; fareMinor?: number }
 export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 
 export interface MeetingPlace { id: string; label: string; point: Point }
@@ -49,9 +56,14 @@ export interface ManagedTrip {
   vehicle?: string; plate?: string; lines?: Point[][];
   verification?: 'approved' | 'pending' | 'rejected' | 'revoked';
   match?: RideMatch;
+  fare_minor?: number; currency?: string;
   driver_phone?: string;
-  bookings?: { id: string; name: string; seats: number; state: string; picked_up_at: string | null;
-    dropped_off_at?: string | null; meeting_segment?: RideMatch | null; passenger_phone?: string | null }[];
+  bookings?: ManagedBooking[];
   booking_state?: string; booking_id?: string;
+}
+export interface ManagedBooking {
+  id:string; name:string; seats:number; state:string; picked_up_at:string|null;
+  dropped_off_at?:string|null; meeting_segment?:RideMatch|null; passenger_phone?:string|null;
+  fare_minor?:number; fare_ceiling_minor?:number; fare_revision?:number; fare_proposer?:'driver'|'passenger';
 }
 export interface ManagedLocation { point: Point; accuracy: number; capturedAt: string }

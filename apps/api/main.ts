@@ -327,6 +327,7 @@ class Api {
             case 'add-point': return drivers.addPoint(tx,account,req.body);
             case 'retire-point': return drivers.retirePoint(tx,account,req.body);
             case 'availability': return drivers.availability(tx,account,req.body);
+            case 'contribution-availability': return drivers.contributionAvailability(tx,account,req.body);
             default: return managedTrips.command(tx,account,action,req.body);
           }
         });

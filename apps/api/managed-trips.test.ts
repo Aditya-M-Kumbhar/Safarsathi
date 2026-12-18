@@ -36,6 +36,54 @@ before(async () => {
 });
 after(async () => { if (db) await db.close(); });
 
+test('each passenger negotiates a private per-seat fare and confirmation locks that offer', async t => {
+  const driver=crew[103], passengers=crew.slice(10,15);
+  const cmd=<T>(actor:Actor,action:string,payload:unknown) =>
+    market.mutate(actor,randomUUID(),'managed/'+action,payload,tx=>trips.command(tx,actor,action,payload)) as Promise<T>;
+  const vehicle={vehicle:'Synthetic four-seat car',plate:'MH12FARE99',seats:4};
+  await market.mutate(driver,randomUUID(),'managed/submit-vehicle',vehicle,tx=>drivers.submit(tx,driver,vehicle));
+  const decision={id:driver.id,revision:1,decision:'approved',evidence:'Synthetic cost-sharing test',licence:expiry,registration:expiry,insurance:expiry};
+  await market.mutate(reviewer,randomUUID(),'managed/review-vehicle',decision,tx=>drivers.review(tx,reviewer,decision));
+  const approval={open:true,reference:'Synthetic cost-sharing policy'};
+  await market.mutate(ops,randomUUID(),'managed/availability',approval,tx=>drivers.availability(tx,ops,approval));
+  const publish={pickup:{label:'Synthetic pickup',point:[73.8,18.54]},dropoff:{label:'Synthetic drop-off',point:[73.86,18.54]},
+    departure:future(12),seats:4,community:null,contribution:{currency:'INR',costMinor:40000,seatMinor:5000}};
+  await assert.rejects(trips.publish(driver,randomUUID(),publish),{status:409});
+  await assert.rejects(market.mutate(outsider,randomUUID(),'managed/contribution-availability',approval,
+    tx=>drivers.contributionAvailability(tx,outsider,approval)),{status:403});
+  await market.mutate(ops,randomUUID(),'managed/contribution-availability',approval,tx=>drivers.contributionAvailability(tx,ops,approval));
+  const trip=await trips.publish(driver,randomUUID(),publish);
+  t.after(async ()=>{
+    await cmd(driver,'cancel-trip',trip);
+    const closed={...approval,open:false};
+    await market.mutate(ops,randomUUID(),'managed/contribution-availability',closed,tx=>drivers.contributionAvailability(tx,ops,closed));
+    await market.mutate(ops,randomUUID(),'managed/availability',closed,tx=>drivers.availability(tx,ops,closed));
+  });
+  await assert.rejects(cmd(passengers[0],'request',{id:trip.id,seats:1}),{status:409});
+  await assert.rejects(cmd(passengers[0],'request',{id:trip.id,seats:1,fareMinor:5001}),{status:409});
+  const bids=await Promise.all(passengers.map((person,index)=>cmd<{id:string}>(person,'request',{
+    id:trip.id,seats:1,fareMinor:[4000,3000,5000,5000,4200][index],
+  })));
+  await assert.rejects(cmd(outsider,'counter-fare',{id:bids[0].id,revision:1,fareMinor:4500}),{status:404});
+  await cmd(driver,'counter-fare',{id:bids[0].id,revision:1,fareMinor:4500});
+  await assert.rejects(cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:1}),{status:409});
+  await cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:2});
+  await assert.rejects(cmd(driver,'counter-fare',{id:bids[0].id,revision:2,fareMinor:4600}),{status:409});
+  for (const bid of bids.slice(1,4)) await cmd(driver,'accept-fare',{id:bid.id,revision:1});
+  await cmd(driver,'decline',bids[4]);
+  const view=await trips.view(driver,trip.id);
+  assert.deepEqual(view.bookings.filter(booking=>booking.state==='confirmed').map(booking=>booking.fare_minor).sort(),
+    [3000,4500,5000,5000]);
+  assert.equal((await trips.view(passengers[0],trip.id)).bookings.length,1);
+  assert.equal((await trips.view(outsider,trip.id)).bookings.length,0);
+  await dispatchNotifications(db,200);
+  const driverUpdates=await notifications(db,driver.id);
+  assert.ok(driverUpdates.some(event=>event.kind==='ManagedSeatRequested' && event.target_id===trip.id));
+  assert.ok(driverUpdates.some(event=>event.kind==='ManagedBookingConfirmed' && event.target_id===trip.id));
+  assert.ok((await notifications(db,passengers[0].id)).some(event=>event.kind==='ManagedFareOffered'));
+  assert.ok(!(await notifications(db,passengers[1].id)).some(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id));
+});
+
 test('long routes match intermediate cities in order and use the requested pickup date', async t => {
   const [usDriver,indiaDriver] = [crew[5],crew[6]];
   const vehicle = { vehicle:'Synthetic touring car',plate:'A-1234',seats:2 };

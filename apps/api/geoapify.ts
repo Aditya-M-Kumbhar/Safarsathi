@@ -5,7 +5,8 @@ import { defaultGeoBudget } from './config.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
-const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number() });
+const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number(),
+  country_code:z.string().optional() });
 const placesSchema = z.object({ features: z.array(z.object({ properties })).max(12) });
 const line = z.array(wgs84).min(2).max(150000);
 const totals = { distance: z.number().min(0).max(maxRoadMetres), time: z.number().min(0).max(maxRoadSeconds) };
@@ -68,10 +69,11 @@ export class Geoapify {
 
   async autocomplete(actorId: string, text: string, country?: string): Promise<RoadPlace[]> {
     const raw = await this.request(actorId, '/v1/geocode/autocomplete', { text, format: 'geojson', limit: '5',
-      bias: 'countrycode:' + (country || 'none') }, 1);
+      ...(country ? { filter:'countrycode:'+country } : { bias:'countrycode:none' }) }, 1);
     const parsed = placesSchema.safeParse(raw);
     if (!parsed.success) throw upstreamUnavailable();
     return parsed.data.features.flatMap(({ properties: place }) => {
+      if (country && place.country_code?.toLowerCase()!==country) return [];
       const point = wgs84.safeParse([place.lon, place.lat]);
       return point.success ? [{ id: place.place_id, label: place.formatted, point: point.data }] : [];
     }).slice(0, 5);

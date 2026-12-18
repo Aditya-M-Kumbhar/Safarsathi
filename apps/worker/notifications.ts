@@ -9,6 +9,7 @@ function audience(event: Event): Audience | null {
   const identifier = (key: string) => z.uuid().parse(payload[key]);
   switch (event.type) {
     case 'ManagedSeatRequested':
+    case 'ManagedFareOffered':
     case 'ManagedBookingConfirmed':
     case 'ManagedBookingDeclined':
     case 'ManagedBookingCancelled':

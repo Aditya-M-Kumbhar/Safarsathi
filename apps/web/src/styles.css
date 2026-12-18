@@ -184,5 +184,10 @@ a.ride-row:hover{background:#f7fcf6}
 .weekday-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));column-gap:8px}
 .reported-summary p,.setup-key{overflow-wrap:anywhere}
 .notification-row>div:first-child{flex:1}
+.fare-fields{display:grid;gap:12px;border:1px solid var(--line,#d7e0d7);border-radius:12px;padding:16px}
+.fare-fields legend{font-weight:700;padding:0 5px}
+.fare-negotiation{width:100%;padding:12px;background:#f4f7f3;border-radius:9px}
+.ride-alert{position:fixed;right:24px;bottom:24px;max-width:min(420px,calc(100vw - 48px));z-index:20;background:#fff;border:1px solid #cbd9ce;border-radius:12px;padding:14px;box-shadow:0 6px 24px #18372226;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.ride-alert a{font-weight:700;color:#06674b}
 @media (min-width:1150px){.hero-heading h1{font-size:clamp(3.9rem,4.5vw,4.6rem)}}
 @media (max-width:730px){.hero-heading h1{font-size:clamp(2.4rem,8vw,3.9rem);margin:3px 0 8px}.map-heading{right:9px;left:auto}}
