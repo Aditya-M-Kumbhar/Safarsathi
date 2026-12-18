@@ -68,14 +68,15 @@ test('mobile layout fits a 320px viewport and the finder works by keyboard', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  await page.getByLabel('Search country').selectOption('in');
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('');
-  await page.getByText('Other ways to set pickup', { exact: true }).click();
+  await page.locator('.address-field').nth(0).getByText('Enter coordinates',{exact:true}).click();
   await page.getByLabel('Pickup latitude').fill('18.53123');
   await page.getByLabel('Pickup longitude').fill('73.85123');
   await page.getByRole('button', { name: 'Set pickup', exact: true }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('Pickup pin');
   await expect(page.getByRole('combobox', { name: 'Pickup' })).toHaveAccessibleDescription('Pin set · Lat 18.531230 · Lng 73.851230');
-  await page.getByText('Other ways to set destination', { exact: true }).click();
+  await page.locator('.address-field').nth(1).getByText('Enter coordinates',{exact:true}).click();
   await page.getByLabel('Destination latitude').fill('18.55840');
   await page.getByLabel('Destination longitude').fill('73.81295');
   await page.getByRole('button', { name: 'Set destination', exact: true }).click();
@@ -97,7 +98,7 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
   const map = page.getByRole('region', { name: 'Journey map' });
   await expect(map.getByRole('button', { name: 'Zoom in' })).toBeVisible({ timeout: 16000 });
   await page.getByLabel('Pickup', { exact: true }).fill('College main gate');
-  await page.getByText('Other ways to set pickup', { exact: true }).click();
+  await page.locator('.address-field').nth(0).getByText('Enter coordinates',{exact:true}).click();
   await page.getByRole('button', { name: 'Pick pickup on map' }).click();
   await map.getByRole('button', { name: 'Set pickup at map centre' }).click();
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('College main gate');
@@ -127,6 +128,12 @@ test('refining either search result updates its coordinates and the road routing
     expect(places[text]).toBeDefined();
     await route.fulfill({ json: [places[text]] });
   });
+  let latestRoute: {origin:number[];destination:number[]}|undefined;
+  await page.route('**/api/v1/road/preview', async route => {
+    latestRoute=route.request().postDataJSON();
+    const {origin,destination}=latestRoute!;
+    await route.fulfill({ json: { metres: 2864, seconds: 561, lines: [[origin,destination]], legs: [{ metres: 2864, seconds: 561 }] } });
+  });
   await signIn(page, 'Aarav');
   await page.goto('/find');
   await page.getByLabel('Search country').selectOption('in');
@@ -135,13 +142,13 @@ test('refining either search result updates its coordinates and the road routing
   for (const [slot, text] of [['Pickup', 'Kasba Peth'], ['Destination', 'Yerawada']] as const) {
     await page.getByRole('combobox', { name: slot }).fill(text);
     await page.getByRole('option', { name: places[text].label }).click();
-    await page.getByText('Other ways to set ' + slot.toLowerCase(), { exact: true }).click();
+    await page.locator('.address-field').filter({has:page.getByRole('combobox',{name:slot,exact:true})}).getByText('Enter coordinates',{exact:true}).click();
     await expect(page.getByLabel(slot + ' latitude')).toHaveValue(String(places[text].point[1]));
     await expect(page.getByLabel(slot + ' longitude')).toHaveValue(String(places[text].point[0]));
   }
   async function refinePin(slot: 'Pickup' | 'Destination', original: number[]) {
     await page.getByRole('button', { name: 'Pick ' + slot.toLowerCase() + ' on map' }).click();
-    await expect(page.getByRole('button', { name: 'Preview road route' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Preview road route|Calculating|View route on map/ })).toBeDisabled();
     const canvas = map.locator('canvas');
     const size = await canvas.boundingBox();
     if (!size) throw new Error('Map canvas is unavailable');
@@ -163,11 +170,7 @@ test('refining either search result updates its coordinates and the road routing
   await expect(page.getByLabel('Pickup longitude')).toHaveValue(String(origin[0]));
   await expect(page.getByRole('combobox', { name: 'Pickup' })).toHaveValue(places['Kasba Peth'].label);
   await expect(page.getByRole('combobox', { name: 'Destination' })).toHaveValue(places.Yerawada.label);
-  await page.route('**/api/v1/road/preview', async route => {
-    expect(route.request().postDataJSON()).toEqual({ origin, destination });
-    await route.fulfill({ json: { metres: 2864, seconds: 561, lines: [[origin, destination]], legs: [{ metres: 2864, seconds: 561 }] } });
-  });
-  await page.getByRole('button', { name: 'Preview road route' }).click();
+  await expect.poll(()=>latestRoute).toEqual({origin,destination});
   await expect(page.getByRole('heading', { name: 'Route estimate' })).toBeVisible();
   await expect(page.getByText('2.9 km · 10 min driving')).toBeVisible();
 });
@@ -204,9 +207,10 @@ test('India is selected locally and guests can switch to US addresses', async ({
 test('a private ride draft persists after reload and can be removed', async ({ page }) => {
   await signIn(page, 'Mira');
   await page.goto('/offer/new');
+  await page.getByLabel('Search country').selectOption('in');
   for (const [label, lat, lon] of [['Pickup','18.533','73.852'],['Destination','18.557','73.808']]) {
     await page.getByLabel(label, { exact: true }).fill(label === 'Pickup' ? 'North entrance' : 'Aundh gate');
-    await page.getByText('Other ways to set ' + label.toLowerCase(), { exact: true }).click();
+    await page.locator('.address-field').filter({has:page.getByRole('combobox',{name:label,exact:true})}).getByText('Enter coordinates',{exact:true}).click();
     await page.getByLabel(label + ' latitude').fill(lat);
     await page.getByLabel(label + ' longitude').fill(lon);
     await page.getByRole('button', { name: 'Set ' + label.toLowerCase(), exact: true }).click();
@@ -244,5 +248,5 @@ test('the API rejects writes from another origin and preserves API 404s', async 
   const foreignGeocoder = await request.post('/api/v1/road/places', { data: { text: 'Kasba' }, headers: { Origin: 'https://unrelated.example' } });
   expect(foreignGeocoder.status()).toBe(403);
   const route = await request.post('/api/v1/road/preview', { data: { origin: [73.82,18.54], destination: [73.85,18.57] }, headers: { Origin: origin } });
-  expect(route.status()).toBe(401);
+  expect(route.status()).toBe(503);
 });

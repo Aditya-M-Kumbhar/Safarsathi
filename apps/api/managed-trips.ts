@@ -17,7 +17,7 @@ import { blocked, cancelManagedTrip, databaseTime, forbidden, managedEvent, miss
 type Row = Record<string, unknown>;
 type Trip = Row & { id: string; driver_id: string; verification_revision: number; pickup_id: string; dropoff_id: string;
   departure: Date; arrival: Date; state: string; seats: number; community_id: string | null; route: RoadRoute; sharing_epoch: string | null;
-  fare_minor:number; cost_minor:number; currency:string };
+  fare_minor:number; currency:string };
 type Booking = Row & { id: string; trip_id: string; passenger_id: string; state: string; seats: number; pickup_attempts: number;
   picked_up_at: Date | null; segment_start_mm: number | null; segment_end_mm: number | null;
   fare_minor:number; fare_ceiling_minor:number; fare_revision:number; fare_proposer:'driver'|'passenger' };
@@ -295,7 +295,7 @@ export class ManagedTrips {
       await tx.query(`INSERT INTO managed_trips(id,driver_id,verification_revision,pickup_id,dropoff_id,departure,arrival,seats,route,community_id,currency,cost_minor,fare_minor,country_code)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [id,actor.id,vehicle.revision,pickupId,dropoffId,departure,arrival,value.seats,JSON.stringify(route),value.community,
-        contribution.currency,contribution.costMinor,contribution.seatMinor,country]);
+        contribution.currency,contribution.costMinor ?? 0,contribution.seatMinor,country]);
       return { id };
     });
   }
@@ -517,10 +517,6 @@ export class ManagedTrips {
   }
   private async confirmFare(tx:DatabaseQuery,trip:Trip,booking:Booking,recipient:string) {
     await this.checkOverlap(tx,booking.passenger_id,trip.departure,trip.arrival);
-    const {rows:[total]}=await tx.query<{used:number}>(`SELECT COALESCE(sum(fare_minor*seats),0)::int AS used
-      FROM managed_trip_bookings WHERE trip_id=$1 AND state IN ('confirmed','completed','no-show')`,[trip.id]);
-    if (total.used + booking.fare_minor*booking.seats > Math.floor(trip.cost_minor/2))
-      throw blocked('This booking would exceed the trip’s total cost-sharing limit.');
     await tx.query("UPDATE managed_trip_bookings SET state='confirmed' WHERE id=$1",[booking.id]);
     await managedEvent(tx,'ManagedBookingConfirmed',trip.id,[recipient]);
   }

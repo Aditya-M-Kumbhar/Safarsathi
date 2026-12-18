@@ -15,6 +15,7 @@ import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrowserAlertControl, RideAlerts } from './ride-notifications.tsx';
+import { Toaster } from 'sonner';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10000 } } });
@@ -101,7 +102,7 @@ function Terms() {
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
         <p>You can use Safar Sathi to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
-        <p>When bookings are open, drivers who have submitted vehicle details can offer free rides or disclose a per-seat cost contribution. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
+        <p>When bookings are open, drivers who have submitted vehicle details can offer free rides or set a per-seat price consistent with applicable local requirements. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
       </section>
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
@@ -122,6 +123,7 @@ function App() {
   const data = bootstrap.data;
   const terms = useMatch('/terms');
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
+    <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
     <main className="wrap main" id="main-content">
       {terms ? <Terms/> : data ? <Routes>

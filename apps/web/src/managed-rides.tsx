@@ -7,11 +7,11 @@ import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import { withinCountryExtent } from '../../../packages/geo/countries.ts';
 import { api, ApiError, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
-import { Address, type Field } from './road.tsx';
+import { Address, useRoadRoute, type Field } from './road.tsx';
 import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
 import { CountrySelect, initialCountry } from './country.tsx';
 import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
-import { currencyDigits, formatContribution, suggestedSeatPrice, toMinor } from '../../../packages/pricing/contributions.ts';
+import { currencyDigits, formatContribution, toMinor } from '../../../packages/pricing/contributions.ts';
 import { BrowserAlertControl } from './ride-notifications.tsx';
 
 function SignIn() {
@@ -63,7 +63,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const command = useCommand();
   const [fields,setFields] = useState<Record<RideEndpoint, Field>>({ pickup:{ text:'',place:null }, dropoff:{ text:'',place:null } });
   const [country,setCountry]=useState(initialCountry);
-  const [fare,setFare]=useState<FareDraft>(()=>({currency:defaultCurrency(country),cost:'',seat:'0'}));
+  const [fare,setFare]=useState<FareDraft>(()=>({currency:defaultCurrency(country),seat:'0'}));
   const [picking,setPicking] = useState<RideEndpoint | null>(null);
   const [departure,setDeparture] = useState(() => browserInput(new Date(Date.now()+(offer ? 7200000 : 0))));
   const today = browserInput(new Date()).slice(0,10);
@@ -77,6 +77,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   useEffect(() => () => pendingSearch.current?.abort(),[]);
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: admitted && offer && !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
+  const routeQuery=useRoadRoute(fields.pickup.place,fields.dropoff.place,admitted && !!data.actor && data.roadPreview && !picking);
+  const route=routeQuery.data;
   if (!admitted) return <>
     <PageTitle title="Bookings are currently closed" description="You can still look up addresses and plan a journey."/>
     <section className="panel list-stack" aria-label="Ride options">
@@ -91,7 +93,6 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   if (!data.actor) return <SignIn/>;
   const validVehicle = vehicle.data?.state === 'pending' || (vehicle.data?.state === 'approved' &&
     !!vehicle.data.valid_until && Date.parse(vehicle.data.valid_until)>Date.now());
-  const pricingAvailable=admitted && validVehicle;
   const { pickup, dropoff } = fields;
   const pins = [pickup.place,dropoff.place].flatMap(place => place ? [place.point] : []);
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
@@ -128,7 +129,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     return true;
   }
   function address(slot: RideEndpoint) {
-    return <Address label={endpointLabels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot} country={country}
+    return <Address label={endpointLabels[slot]} field={fields[slot]} canSearch={data.roadPreview} picking={picking === slot} country={country} locate={slot==='pickup'}
       onText={text => { setFields(current => ({ ...current, [slot]: { text,place:null } })); clearSearch(); }}
       onSelect={place => select(slot,place)} onPick={() => setPicking(current => current === slot ? null : slot)}
       onCoordinates={point => pin(slot,point)}/>;
@@ -137,7 +138,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     'Choose when to travel. Add pickup and drop-off locations to find rides near your route.'} action={<Link className="secondary"
     to={offer ? '/find' : '/offer/new'}>{offer ? 'Find a ride' : 'Offer a ride'}</Link>}/>
     {notice==='ride-unavailable' && !offer && <p className="notice" role="status">You’re signed in. That ride is no longer available. Search for another ride below.</p>}
-    <div className="journey-grid"><form className="panel form-panel" onSubmit={async event => {
+    <div className="journey-grid"><form className="panel form-panel ride-form" onSubmit={async event => {
       event.preventDefault(); setError(''); setResults(null);
       if (picking || searching) return;
       if (!offer) {
@@ -146,15 +147,14 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         return;
       }
       if (!ready || !pickup.place || !dropoff.place) return;
-      const costMinor=toMinor(fare.cost,fare.currency) ?? 0;
-      const seatMinor=pricingAvailable ? toMinor(fare.seat,fare.currency) : 0;
-      if (seatMinor===null || seatMinor>suggestedSeatPrice(costMinor,seats)) {
-        setError('Enter a valid price per seat within the estimated trip cost limit.'); return;
+      const seatMinor=toMinor(fare.seat,fare.currency);
+      if (seatMinor===null) {
+        setError('Enter a valid price per seat.'); return;
       }
       const endpoints = { pickup:{ label:pickup.place.label,point:pickup.place.point },
         dropoff:{ label:dropoff.place.label,point:dropoff.place.point } };
       const published = await command.run<{ id: string }>('managed/publish', { ...endpoints,departure:browserInstant(departure),seats,community:community || null,
-        country,...(seatMinor>0 ? {contribution:{currency:fare.currency,costMinor,seatMinor}}:{}) });
+        country,contribution:{currency:fare.currency,seatMinor} });
       if (published) navigate('/trip/' + published.id);
     }}>
       {offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
@@ -164,12 +164,15 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         <div className="two-fields equal-fields"><label>Travel date<input type="date" min={today} required value={travelDate}
           disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></label>
           <button type="button" className="secondary" disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Today</button></div>}
-      <small>Times and dates use your device’s time zone ({browserZone.replaceAll('_',' ')}).</small>
+      <small>Local time · {browserZone.replaceAll('_',' ')}</small>
       <CountrySelect country={country} onChange={value=>{
         setCountry(value); setFields({pickup:{text:'',place:null},dropoff:{text:'',place:null}}); setPicking(null);
-        clearSearch(); setFare({currency:defaultCurrency(value),cost:'',seat:'0'});
+        clearSearch(); setFare({currency:defaultCurrency(value),seat:'0'});
       }}/>
-      {address('pickup')}{address('dropoff')}
+      <div className="route-fields">{address('pickup')}{address('dropoff')}</div>
+      {route && <div className="route-summary"><span role="status"><strong>{(route.metres/1000).toLocaleString(undefined,{maximumFractionDigits:1})} km</strong><span>{Math.ceil(route.seconds/60).toLocaleString()} min driving</span></span><button type="button" className="location-action view-route" onClick={()=>document.querySelector('.journey-grid .map-panel')?.scrollIntoView({block:'nearest'})}>View map</button></div>}
+      {routeQuery.isFetching && <small role="status">Calculating road route…</small>}
+      {routeQuery.isError && <div className="route-preview-error"><small>{routeQuery.error.message}</small><button type="button" className="location-action" onClick={()=>void routeQuery.refetch()}>Retry route</button></div>}
       <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); clearSearch(); }}>
         {Array.from({ length: offer ? vehicle.data?.seat_limit || 1 : 6 },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
       {offer && <FareFields draft={fare} change={setFare} seats={seats} country={country}/>}
@@ -177,15 +180,15 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         <option value="">General platform</option>
         {data.communities.filter(group => group.status === 'approved').map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></label>}
-      <button className="primary" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
+      <button className="primary wide" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
         {searching || command.busy ? 'Checking…' : offer ? 'Publish ride' : pinsEntered ? 'Find matching rides' : 'Show all rides for this date'}
       </button>
       {!offer && pinsEntered && <button type="button" className="secondary" disabled={searching || !travelDate}
         onClick={() => void searchDay(0)}>Show all rides for this date</button>}
-      <Link className="text-link" to="/journey">Look up an address or preview a road route</Link>
+      <Link className="text-link" to="/journey">Journey planner</Link>
       {offer && <Link className="text-link" to="/journey/offer">Save a private journey draft</Link>}
       <Failure value={error || command.failure}/>
-    </form><JourneyMap realLines={[]} pins={pins} styleUrl={data.mapStyle} caption="Street map" country={country}
+    </form><JourneyMap realLines={route?.lines ?? []} pins={pins} styleUrl={data.mapStyle} caption={route?'Road route':routeQuery.isFetching?'Calculating route…':'Street map'} country={country}
       selection={picking ? { label:endpointLabels[picking], point:fields[picking].place?.point,
         onPick:point => pin(picking,point), onCancel:() => setPicking(null) } : null}/></div>
     {!!results && <section className="section-space list-stack" aria-live="polite"><h2>Available rides</h2>

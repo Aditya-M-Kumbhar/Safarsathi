@@ -45,7 +45,7 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   const approval={open:true,reference:'Synthetic cost-sharing policy'};
   await market.mutate(ops,randomUUID(),'managed/availability',approval,tx=>drivers.availability(tx,ops,approval));
   const publish={pickup:{label:'Synthetic pickup',point:[73.8,18.54]},dropoff:{label:'Synthetic drop-off',point:[73.86,18.54]},
-    departure:future(12),seats:4,community:null,country:'in',contribution:{currency:'INR',costMinor:40000,seatMinor:5000}};
+    departure:future(12),seats:4,community:null,country:'in',contribution:{currency:'INR',seatMinor:5000}};
   await assert.rejects(trips.publish(driver,randomUUID(),{...publish,contribution:{...publish.contribution,currency:'USD'}}),{status:409});
   const trip=await trips.publish(driver,randomUUID(),publish);
   assert.equal((await trips.view(driver,trip.id)).verification,'pending');

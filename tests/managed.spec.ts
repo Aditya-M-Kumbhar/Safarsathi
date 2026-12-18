@@ -61,33 +61,42 @@ test('driver review request sends vehicle details and shows pending status', asy
   await expect(page.getByRole('button',{ name:'Save private draft' })).toBeVisible();
 });
 
-test('a driver with review pending can publish using their own Pune pickup and drop-off', async ({ page }) => {
+test('a pending driver can use GPS, preview the road automatically and publish their own seat price', async ({ page,context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({longitude:73.83,latitude:18.53,accuracy:10});
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
-    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,
+    await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,roadPreview:true,
       managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test driver',verified:false } } });
   });
   await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ json:{ actor_id:driverId,vehicle:'Blue test car',
     plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null } }));
   await page.route('**/api/v1/commands/managed/publish', route => {
-    expect(route.request().postDataJSON()).toMatchObject({ pickup:{ label:'Pickup pin',point:[73.83,18.53] },
+    expect(route.request().postDataJSON()).toMatchObject({ pickup:{ label:'Current location',point:[73.83,18.53] },
       dropoff:{ label:'Drop-off pin',point:[73.85,18.54] },seats:1,community:null,country:'in',
-      contribution:{currency:'INR',costMinor:40000,seatMinor:9000} });
+      contribution:{currency:'INR',seatMinor:90000} });
     return route.fulfill({ json:{ id:tripId } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ id:tripId,driver_id:driverId,
     driver:'Test driver',is_driver:true,pickup:'Pickup pin',dropoff:'Drop-off pin',departure:new Date().toISOString(),
     arrival:new Date(Date.now()+600000).toISOString(),seats:1,bookings:[],state:'published',verification:'pending' } }));
+  await page.route('**/api/v1/road/preview',route=>{
+    expect(route.request().postDataJSON()).toEqual({origin:[73.83,18.53],destination:[73.85,18.54]});
+    return route.fulfill({json:{metres:3200,seconds:720,lines:[[[73.83,18.53],[73.84,18.535],[73.85,18.54]]],legs:[{metres:3200,seconds:720}]}});
+  });
   await page.goto('/offer/new');
   await page.getByLabel('Search country').selectOption('in');
-  for (const [label,lat,lon] of [['Pickup','18.53','73.83'],['Drop-off','18.54','73.85']]) {
-    await page.getByText('Other ways to set ' + label.toLowerCase(),{ exact:true }).click();
+  await page.getByRole('button',{name:'Use current location'}).click();
+  await expect(page.getByRole('combobox',{name:'Pickup',exact:true})).toHaveValue('Current location');
+  for (const [label,lat,lon] of [['Drop-off','18.54','73.85']]) {
+    await page.locator('.address-field').filter({has:page.getByRole('combobox',{name:label,exact:true})}).getByText('Enter coordinates',{exact:true}).click();
     await page.getByLabel(label + ' latitude').fill(lat);
     await page.getByLabel(label + ' longitude').fill(lon);
     await page.getByRole('button',{ name:'Set ' + label.toLowerCase(),exact:true }).click();
   }
-  await page.getByLabel('Estimated total journey cost').fill('400');
-  await page.getByLabel('Price per seat').fill('90');
+  await expect(page.getByText('3.2 km',{exact:true})).toBeVisible();
+  await expect(page.getByText('12 min driving',{exact:true})).toBeVisible();
+  await page.getByLabel('Price per seat').fill('900');
   await page.getByRole('button',{ name:'Publish ride',exact:true }).click();
   await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
@@ -186,6 +195,7 @@ test('a passenger receives a live price offer and accepts the current per-seat a
   await expect(page.getByText('Waiting for a response')).toBeVisible();
   counter=true;
   await expect(page.getByText('A new seat price has been offered')).toBeVisible({timeout:12000});
+  await expect(page.getByRole('button',{name:'Open ride'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Accept offer'})).toBeVisible();
   await page.getByRole('button',{name:'Accept offer'}).click();
   await expect(page.getByText('Agreed price')).toBeVisible();

@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { wgs84, type Point } from './road.ts';
 import { localInstant } from './index.ts';
-import { currencies, maxMinor, suggestedSeatPrice } from '../pricing/contributions.ts';
+import { currencies, maxMinor } from '../pricing/contributions.ts';
 import { isCountryCode } from '../geo/countries.ts';
 
 export const minorAmount = z.number().int().min(0).max(maxMinor);
 export const contributionInput = z.object({ currency:z.string().refine(value => currencies.includes(value)),
-  costMinor:minorAmount, seatMinor:minorAmount }).strict();
+  costMinor:minorAmount.optional(), seatMinor:minorAmount }).strict();
 
 export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
   plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
@@ -27,9 +27,7 @@ function differentEndpoints({ pickup, dropoff }: { pickup: z.infer<typeof endpoi
 export const tripInput = z.object({ pickup: endpoint, dropoff: endpoint, departure: localInstant,
   seats: z.number().int().min(1).max(6), community: z.uuid().nullable(), contribution:contributionInput.optional(),
   country:z.string().refine(isCountryCode).optional() }).strict()
-  .refine(differentEndpoints, 'Choose two different meeting points.')
-  .refine(value => !value.contribution || value.contribution.seatMinor<=suggestedSeatPrice(value.contribution.costMinor,value.seats),
-    'Choose a seat contribution within the trip cost-sharing limit.');
+  .refine(differentEndpoints, 'Choose two different meeting points.');
 const seats = z.number().int().min(1).max(6);
 export const ridePins = z.object({ pickup:wgs84,dropoff:wgs84 }).strict()
   .refine(value => value.pickup.some((part,index) => part !== value.dropoff[index]), 'Choose two different locations.');

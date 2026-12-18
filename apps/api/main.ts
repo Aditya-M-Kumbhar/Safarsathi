@@ -284,9 +284,10 @@ class Api {
   }
   @Post('road/preview') roadRoute(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
-      const account = await actor(req);
+      const account = await currentActor(req);
+      const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
       const { origin, destination } = roadPreview.parse(req.body);
-      const result = await roadProvider().router(account.id).route([origin, destination], 'drive');
+      const result = await roadProvider().router(account?.id ?? 'guest:' + bucket).route([origin, destination], 'drive');
       if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
       return result;
     });

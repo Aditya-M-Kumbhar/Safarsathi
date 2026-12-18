@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { api } from './api.ts';
 
 export type RideNotification = {event_id:string;kind:string;target_id:string;created_at:string;read_at:string|null};
@@ -61,9 +62,10 @@ export function BrowserAlertControl() {
 
 export function RideAlerts({ actor }: { actor:string }) {
   const client=useQueryClient();
+  const navigate=useNavigate();
   const notifications=useRideNotifications(actor);
   const seen=useRef<Set<string>|null>(null);
-  const [alert,setAlert]=useState<RideNotification|null>(null);
+  useEffect(()=>()=>{toast.dismiss();},[actor]);
   useEffect(()=>{
     if (!notifications.data) return;
     const key='safar-seen-alerts:'+actor;
@@ -80,16 +82,14 @@ export function RideAlerts({ actor }: { actor:string }) {
     seen.current=new Set([...known].slice(-100));
     try { localStorage.setItem(key,JSON.stringify([...seen.current])); } catch { /* Storage is optional. */ }
     if (fresh.length) {
-      setAlert(fresh[0]);
       void client.invalidateQueries({queryKey:['managed-trip']});
       void client.invalidateQueries({queryKey:['managed-mine']});
-      for (const item of fresh) void showBrowserAlert(item);
+      for (const item of fresh) {
+        toast(notificationText[item.kind] || 'Ride update',{id:item.event_id,duration:10000,
+          action:{label:'Open ride',onClick:()=>navigate('/trip/'+item.target_id)}});
+        void showBrowserAlert(item);
+      }
     }
-  },[notifications.data,actor,client]);
-  if (!alert) return null;
-  return <aside className="ride-alert" role="status">
-    <span>{notificationText[alert.kind] || 'Ride update'}</span>
-    <Link to={'/trip/'+alert.target_id} onClick={()=>setAlert(null)}>Open ride</Link>
-    <button className="secondary" type="button" onClick={()=>setAlert(null)} aria-label="Dismiss ride notification">Dismiss</button>
-  </aside>;
+  },[notifications.data,actor,client,navigate]);
+  return null;
 }
