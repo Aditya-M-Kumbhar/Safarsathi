@@ -249,4 +249,6 @@ test('the API rejects writes from another origin and preserves API 404s', async 
   expect(foreignGeocoder.status()).toBe(403);
   const route = await request.post('/api/v1/road/preview', { data: { origin: [73.82,18.54], destination: [73.85,18.57] }, headers: { Origin: origin } });
   expect(route.status()).toBe(503);
+  const foreignRoute = await request.post('/api/v1/road/preview', { data: { origin: [73.82,18.54], destination: [73.85,18.57] }, headers: { Origin: 'https://unrelated.example' } });
+  expect(foreignRoute.status()).toBe(403);
 });

@@ -369,7 +369,8 @@ server.use((req, res, next) => {
       res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the SafarSathi app.' });
       return;
     }
-    if (identity && req.path !== '/api/v1/road/places' && !identity.acceptsCsrf(cookieValue(req, webCookie), req.get('X-CSRF-Token'))) {
+    const publicRoadLookup = req.path === '/api/v1/road/places' || req.path === '/api/v1/road/preview';
+    if (identity && !publicRoadLookup && !identity.acceptsCsrf(cookieValue(req, webCookie), req.get('X-CSRF-Token'))) {
       res.status(403).json({ code: 'CSRF_REJECTED', message: 'Refresh this page or sign in again to continue.' });
       return;
     }
