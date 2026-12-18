@@ -63,12 +63,18 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   await assert.rejects(cmd(outsider,'counter-fare',{id:bids[0].id,revision:1,fareMinor:4500}),{status:404});
   await cmd(driver,'counter-fare',{id:bids[0].id,revision:1,fareMinor:6500});
   await assert.rejects(cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:1}),{status:409});
-  await cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:2});
-  await assert.rejects(cmd(driver,'counter-fare',{id:bids[0].id,revision:2,fareMinor:4600}),{status:409});
+  await cmd(passengers[0],'counter-fare',{id:bids[0].id,revision:2,fareMinor:6200});
+  await cmd(driver,'counter-fare',{id:bids[0].id,revision:3,fareMinor:6300});
+  await cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:4});
+  await assert.rejects(cmd(driver,'counter-fare',{id:bids[0].id,revision:4,fareMinor:4600}),{status:409});
+  const cancelled=await cmd<{id:string}>(crew[15],'request',{id:trip.id,seats:1,fareMinor:5500});
+  await cmd(crew[15],'cancel-booking',cancelled);
+  const declined=await cmd<{id:string}>(crew[16],'request',{id:trip.id,seats:1,fareMinor:5600});
+  await cmd(driver,'decline',declined);
   for (const bid of bids.slice(1,4)) await cmd(driver,'accept-fare',{id:bid.id,revision:1});
   const view=await trips.view(driver,trip.id);
   assert.deepEqual(view.bookings.filter(booking=>booking.state==='confirmed').map(booking=>booking.fare_minor).sort(),
-    [3000,5000,5000,6500]);
+    [3000,5000,5000,6300]);
   assert.equal((await trips.view(passengers[0],trip.id)).bookings.length,1);
   assert.equal((await trips.view(outsider,trip.id)).bookings.length,0);
   await cmd(driver,'start',trip);
@@ -81,7 +87,10 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   const driverUpdates=await notifications(db,driver.id);
   assert.ok(driverUpdates.some(event=>event.kind==='ManagedSeatRequested' && event.target_id===trip.id));
   assert.ok(driverUpdates.some(event=>event.kind==='ManagedBookingConfirmed' && event.target_id===trip.id));
-  assert.ok((await notifications(db,passengers[0].id)).some(event=>event.kind==='ManagedFareOffered'));
+  assert.ok(driverUpdates.some(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id));
+  assert.ok(driverUpdates.some(event=>event.kind==='ManagedBookingCancelled' && event.target_id===trip.id));
+  assert.equal((await notifications(db,passengers[0].id)).filter(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id).length,2);
+  assert.ok((await notifications(db,crew[16].id)).some(event=>event.kind==='ManagedBookingDeclined' && event.target_id===trip.id));
   assert.ok(!(await notifications(db,passengers[1].id)).some(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id));
   await cmd(driver,'finish',trip);
 });
