@@ -101,17 +101,17 @@ test('a pending driver can use GPS, preview the road automatically and publish t
   await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
 
-test('homepage date browsing opens a ride and shows the call link for its confirmed passenger', async ({ page }) => {
+test('homepage date browsing suggests the next available date and opens the ride', async ({ page }) => {
   await page.route('**/api/v1/bootstrap', async route => {
     const response = await route.fetch();
     await route.fulfill({ response,json:{ ...await response.json(),mode:'pilot',bookingsOpen:false,roadPreview:true,
       managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test passenger',verified:false } } });
   });
   const ride = { id:tripId, driver:'Test ride owner',pickup:'Pune Station',dropoff:'Aundh',available:1,
-    seats:2,departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
+    seats:2,departure:'2099-01-11T12:39:00Z',state:'published' };
   await page.route('**/api/v1/managed/search', route => {
     expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',timeZone:expect.any(String),seats:1,page:0,country:'in' });
-    return route.fulfill({ json:{ rides:[ride],more:false,partial:false } });
+    return route.fulfill({ json:{ rides:[],nextRides:[ride],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
     is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
@@ -119,7 +119,9 @@ test('homepage date browsing opens a ride and shows the call link for its confir
   await page.getByLabel('Search country').selectOption('in');
   await page.getByLabel('Travel date').fill('2099-01-10');
   await page.getByRole('button',{ name:'Show all rides for this date' }).click();
-  await expect(page.getByRole('heading',{ name:'Available rides' })).toBeVisible();
+  await expect(page.getByRole('heading',{ name:'Available rides',exact:true })).toBeVisible();
+  await expect(page.getByRole('heading',{ name:'Next available rides' })).toBeVisible();
+  await expect(page.getByText('No rides with 1 seat available on 2099-01-10.')).toBeVisible();
   await page.getByRole('link',{ name:'See ride' }).click();
   await expect(page.getByRole('link',{ name:'Call driver' })).toHaveAttribute('href','tel:+919999000001');
 });

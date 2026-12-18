@@ -44,6 +44,7 @@ const tripId = z.object({ id: z.uuid() }).strict();
 const minute = 60000;
 const pageSize = 30;
 const routeCandidates = 60;
+const alternativeDays = 7;
 
 function accessRadius(pins: RidePins) {
   return Math.min(5000, Math.max(900, metresBetween(pins.pickup,pins.dropoff)*0.025));
@@ -147,12 +148,20 @@ export class ManagedTrips {
 
   private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number; country?:string }) {
     await this.checkOpen(this.db);
-    const { rows:[{ start,end }] } = await this.db.query<{ start:Date; end:Date }>(`SELECT
+    const { rows:[{ start,end,followingEnd }] } = await this.db.query<{ start:Date; end:Date; followingEnd:Date }>(`SELECT
       ($1::date::timestamp AT TIME ZONE $2) AS start,
-      (($1::date+1)::timestamp AT TIME ZONE $2) AS "end"`, [value.date,value.timeZone]);
+      (($1::date+1)::timestamp AT TIME ZONE $2) AS "end",
+      (($1::date+1+$3::int)::timestamp AT TIME ZONE $2) AS "followingEnd"`, [value.date,value.timeZone,alternativeDays]);
+    const samples = value.pins ? await this.searchRoute(actor,value.pins) : [];
+    const exact = await this.searchWindow(actor,value,start,end,samples);
+    if (exact.rides.length || exact.more) return {...exact,nextRides:[]};
+    const following = await this.searchWindow(actor,{...value,page:0},end,followingEnd,samples);
+    return {...exact,nextRides:following.rides};
+  }
+
+  private async searchWindow(actor:Actor,value:{ seats:number; pins?:RidePins; page:number; country?:string },start:Date,end:Date,samples:Point[]) {
     const count = value.pins ? routeCandidates : pageSize;
     const offset = value.page*count;
-    const samples = value.pins ? await this.searchRoute(actor,value.pins) : [];
     const anchors = corridorAnchors(samples);
     const boxes = value.pins ? [nearbyBox(value.pins.pickup,accessRadius(value.pins)),
       nearbyBox(value.pins.dropoff,accessRadius(value.pins))] : [];

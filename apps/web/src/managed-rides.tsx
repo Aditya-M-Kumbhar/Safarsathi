@@ -20,7 +20,7 @@ function SignIn() {
 }
 const endpointLabels = { pickup: 'Pickup', dropoff: 'Drop-off' };
 type RideEndpoint = keyof typeof endpointLabels;
-type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean };
+type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean; nextRides?:ManagedTrip[] };
 const accessDistance = (metres: number) => metres < 1000 ? `${metres} m` : `${(metres/1000).toFixed(1)} km`;
 
 export function RideContact({ account }: { account:string }) {
@@ -194,8 +194,10 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     {!!results && <section className="section-space list-stack" aria-live="polite"><h2>Available rides</h2>
       {results.partial && <p>Showing rides that pass near your pickup and drop-off. Shared-route estimates are unavailable for this search.</p>}
       {results.rides.length === 0 && <p>{results.more ? 'Check the next set of rides for more matches.' :
-        results.pins ? 'No bookable rides match this route and date.' : 'No bookable rides are listed for this date.'}</p>}
-      {results.rides.map(trip => <article className="ride-row" key={trip.id}><div><h3>{trip.pickup} → {trip.dropoff}</h3>
+        `No rides with ${seats} ${seats===1?'seat':'seats'} available ${results.pins?'match this route ':''}on ${travelDate}.`}</p>}
+      {results.rides.length===0 && !!results.nextRides?.length && <div className="section-heading"><div><h3>Next available rides</h3><p>Matching trips over the next seven days. Check the pickup date and time below.</p></div></div>}
+      {results.rides.length===0 && !results.more && !results.nextRides?.length && <p>Try another travel date or fewer seats.</p>}
+      {(results.rides.length ? results.rides : results.nextRides ?? []).map(trip => <article className="ride-row" key={trip.id}><div><h3>{trip.pickup} → {trip.dropoff}</h3>
         <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
           browserDate(trip.departure)} · {trip.available} seats available · {seatPrice(trip.match?.fareMinor ?? trip.fare_minor ?? 0,trip.currency || 'INR')}</p>
         {trip.match && <p>{trip.match.coveragePercent && `About ${trip.match.coveragePercent}% of your route · `}

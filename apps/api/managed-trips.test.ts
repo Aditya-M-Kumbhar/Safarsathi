@@ -2,6 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '../../packages/contracts/index.ts';
+import type { RidePins } from '../../packages/contracts/managed.ts';
 import type { Point, RoutingPort } from '../../packages/contracts/road.ts';
 import { migrate, openDatabase, type Database } from './db.ts';
 import { Market } from './market.ts';
@@ -133,6 +134,16 @@ test('long routes match intermediate cities in order and use the requested picku
     assert.ok(!Array.isArray(result));
     assert.deepEqual(result.rides.map(ride=>ride.id),[expected]);
   }
+  // A late-night search must surface the next day's match without treating it as a same-day ride.
+  const previousDay=new Date(Date.parse(day+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+  const nearPins:RidePins={pickup:[indore[0]+0.001,indore[1]],dropoff:[delhi[0],delhi[1]-0.001]};
+  const lateSearch=await longTrips.search(outsider,{date:previousDay,timeZone:'Asia/Kolkata',seats:2,country:'in',pins:nearPins});
+  assert.ok(!Array.isArray(lateSearch));
+  assert.deepEqual(lateSearch.rides,[]);
+  assert.deepEqual(lateSearch.nextRides?.map(ride=>ride.id),[india.id]);
+  const insufficient=await longTrips.search(outsider,{date:previousDay,timeZone:'Asia/Kolkata',seats:3,country:'in',pins:nearPins});
+  assert.ok(!Array.isArray(insufficient));
+  assert.deepEqual(insufficient.nextRides,[]);
   const search = async (timeZone:string,pickup:Point,dropoff:Point) => {
     const result = await longTrips.search(outsider,{ date:day,timeZone,seats:1,pins:{pickup,dropoff} });
     assert.ok(!Array.isArray(result));
