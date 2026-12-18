@@ -141,6 +141,11 @@ test('long routes match intermediate cities in order and use the requested picku
   assert.ok(!Array.isArray(lateSearch));
   assert.deepEqual(lateSearch.rides,[]);
   assert.deepEqual(lateSearch.nextRides?.map(ride=>ride.id),[india.id]);
+  const laterDay=new Date(Date.parse(day+'T00:00:00Z')+2*86400000).toISOString().slice(0,10);
+  const earlierMatch=await longTrips.search(outsider,{date:laterDay,timeZone:'Asia/Kolkata',seats:2,country:'in',pins:nearPins});
+  assert.ok(!Array.isArray(earlierMatch));
+  assert.deepEqual(earlierMatch.rides,[]);
+  assert.deepEqual(earlierMatch.alternativeRides.map(ride=>ride.id),[india.id]);
   const insufficient=await longTrips.search(outsider,{date:previousDay,timeZone:'Asia/Kolkata',seats:3,country:'in',pins:nearPins});
   assert.ok(!Array.isArray(insufficient));
   assert.deepEqual(insufficient.nextRides,[]);

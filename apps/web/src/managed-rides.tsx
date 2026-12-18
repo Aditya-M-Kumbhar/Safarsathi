@@ -20,8 +20,16 @@ function SignIn() {
 }
 const endpointLabels = { pickup: 'Pickup', dropoff: 'Drop-off' };
 type RideEndpoint = keyof typeof endpointLabels;
-type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean; nextRides?:ManagedTrip[] };
+type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean; nextRides?:ManagedTrip[]; alternativeRides?:ManagedTrip[] };
 const accessDistance = (metres: number) => metres < 1000 ? `${metres} m` : `${(metres/1000).toFixed(1)} km`;
+function dayOffset(ride:ManagedTrip,date:string) {
+  const pickupDate=browserInput(new Date(ride.match?.estimatedPickup ?? ride.departure)).slice(0,10);
+  return Math.round((Date.parse(pickupDate)-Date.parse(date))/86400000);
+}
+function dateDistanceLabel(days:number) {
+  const distance=Math.abs(days);
+  return `${distance} ${distance===1?'day':'days'} ${days<0?'before':'after'}`;
+}
 
 export function RideContact({ account }: { account:string }) {
   const client = useQueryClient();
@@ -97,6 +105,9 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const pins = [pickup.place,dropoff.place].flatMap(place => place ? [place.point] : []);
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
   const pinsEntered = !!(pickup.text.trim() || dropoff.text.trim());
+  const alternatives=[...(results?.alternativeRides ?? results?.nextRides ?? [])].sort((a,b)=>
+    Math.abs(dayOffset(a,travelDate))-Math.abs(dayOffset(b,travelDate)) ||
+    Date.parse(a.match?.estimatedPickup ?? a.departure)-Date.parse(b.match?.estimatedPickup ?? b.departure));
   async function searchDay(page: number, routePins?: RidePins) {
     pendingSearch.current?.abort();
     const request = new AbortController();
@@ -161,9 +172,10 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       {offer && vehicle.data?.state === 'pending' && <p>Vehicle details submitted. Riders will see that review is pending.</p>}
       <Failure value={vehicle.error?.message}/>
       {offer ? <label>Departure<input type="datetime-local" required value={departure} onChange={event => setDeparture(event.target.value)}/></label> :
-        <div className="two-fields equal-fields"><label>Travel date<input type="date" min={today} required value={travelDate}
-          disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></label>
-          <button type="button" className="secondary" disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Today</button></div>}
+        <div className="travel-date-control"><div className="travel-date-heading"><label htmlFor="ride-travel-date">Travel date</label>
+          <button type="button" className="travel-today" aria-pressed={travelDate===today} disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Travel today</button></div>
+          <input id="ride-travel-date" type="date" min={today} required value={travelDate}
+            disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></div>}
       <small>Local time · {browserZone.replaceAll('_',' ')}</small>
       <CountrySelect country={country} onChange={value=>{
         setCountry(value); setFields({pickup:{text:'',place:null},dropoff:{text:'',place:null}}); setPicking(null);
@@ -195,9 +207,11 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       {results.partial && <p>Showing rides that pass near your pickup and drop-off. Shared-route estimates are unavailable for this search.</p>}
       {results.rides.length === 0 && <p>{results.more ? 'Check the next set of rides for more matches.' :
         `No rides with ${seats} ${seats===1?'seat':'seats'} available ${results.pins?'match this route ':''}on ${travelDate}.`}</p>}
-      {results.rides.length===0 && !!results.nextRides?.length && <div className="section-heading"><div><h3>Next available rides</h3><p>Matching trips over the next seven days. Check the pickup date and time below.</p></div></div>}
-      {results.rides.length===0 && !results.more && !results.nextRides?.length && <p>Try another travel date or fewer seats.</p>}
-      {(results.rides.length ? results.rides : results.nextRides ?? []).map(trip => <article className="ride-row" key={trip.id}><div><h3>{trip.pickup} → {trip.dropoff}</h3>
+      {results.rides.length===0 && alternatives.length>0 && <div className="section-heading"><div><h3>Rides on nearby dates</h3><p>Available trips within seven days of your selected date.</p></div></div>}
+      {results.rides.length===0 && !results.more && alternatives.length===0 && <p>Try another travel date or fewer seats.</p>}
+      {(results.rides.length ? results.rides : alternatives).map(trip => <article className="ride-row" key={trip.id}><div>
+        {results.rides.length===0 && dayOffset(trip,travelDate)!==0 && <span className="date-offset">{dateDistanceLabel(dayOffset(trip,travelDate))}</span>}
+        <h3>{trip.pickup} → {trip.dropoff}</h3>
         <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
           browserDate(trip.departure)} · {trip.available} seats available · {seatPrice(trip.match?.fareMinor ?? trip.fare_minor ?? 0,trip.currency || 'INR')}</p>
         {trip.match && <p>{trip.match.coveragePercent && `About ${trip.match.coveragePercent}% of your route · `}
@@ -344,6 +358,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       {trip.is_driver ? <>
         <BrowserAlertControl actor={data.actor.id}/>
         {trip.state === 'published' && <>
+          {!scheduled && <p className="notice">The scheduled departure has passed. This ride is hidden from passenger searches.</p>}
           <button className="primary" disabled={command.busy}
             onClick={() => { if (window.confirm('Start this ride now? Confirmed passengers will be notified and open requests closed.')) void command.run('managed/start',{ id }); }}>Start ride</button>
           <button className="secondary" disabled={command.busy} onClick={() => {

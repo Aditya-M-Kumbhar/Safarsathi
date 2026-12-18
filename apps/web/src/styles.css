@@ -204,6 +204,12 @@ a.ride-row:hover{background:#f7fcf6}
 .panel.ride-form{justify-items:stretch;max-width:none;gap:16px;min-width:0}
 .ride-form>label,.ride-form>button,.ride-form>.two-fields{width:100%;min-width:0}
 .ride-form>.two-fields{align-items:end}
+.travel-date-control{display:grid;gap:5px;min-width:0}
+.travel-date-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.travel-date-heading>label{flex:1}
+.travel-today{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:7px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--green);font-size:.82rem;font-weight:650;white-space:nowrap}
+.travel-today:hover,.travel-today[aria-pressed=true]{background:var(--soft);border-color:#b8d4bf;color:var(--forest)}
+.date-offset{display:inline-flex;align-items:center;min-height:26px;padding:3px 9px;margin-bottom:7px;border-radius:6px;background:#e8f2e9;color:#164938;font-size:.79rem;font-weight:750}
 .route-fields{display:grid;gap:14px;border-block:1px solid var(--line);padding:14px 0 6px;min-width:0}
 .route-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--muted);font-size:.86rem;background:#eef5ee;padding:4px 12px;border-radius:8px;flex-wrap:wrap}
 .route-summary>[role=status]{display:flex;align-items:center;gap:9px;flex-wrap:wrap}

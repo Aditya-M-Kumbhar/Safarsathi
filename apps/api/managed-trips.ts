@@ -148,18 +148,23 @@ export class ManagedTrips {
 
   private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number; country?:string }) {
     await this.checkOpen(this.db);
-    const { rows:[{ start,end,followingEnd }] } = await this.db.query<{ start:Date; end:Date; followingEnd:Date }>(`SELECT
+    const { rows:[{ start,end,previousStart,followingEnd }] } = await this.db.query<{ start:Date; end:Date; previousStart:Date; followingEnd:Date }>(`SELECT
       ($1::date::timestamp AT TIME ZONE $2) AS start,
       (($1::date+1)::timestamp AT TIME ZONE $2) AS "end",
+      (($1::date-$3::int)::timestamp AT TIME ZONE $2) AS "previousStart",
       (($1::date+1+$3::int)::timestamp AT TIME ZONE $2) AS "followingEnd"`, [value.date,value.timeZone,alternativeDays]);
     const samples = value.pins ? await this.searchRoute(actor,value.pins) : [];
     const exact = await this.searchWindow(actor,value,start,end,samples);
-    if (exact.rides.length || exact.more) return {...exact,nextRides:[]};
-    const following = await this.searchWindow(actor,{...value,page:0},end,followingEnd,samples);
-    return {...exact,nextRides:following.rides};
+    if (exact.rides.length || exact.more) return {...exact,nextRides:[],alternativeRides:[]};
+    const alternate={...value,page:0};
+    const [previous,following]=await Promise.all([
+      this.searchWindow(actor,alternate,previousStart,start,samples,true),
+      this.searchWindow(actor,alternate,end,followingEnd,samples),
+    ]);
+    return {...exact,nextRides:following.rides,alternativeRides:[...previous.rides,...following.rides]};
   }
 
-  private async searchWindow(actor:Actor,value:{ seats:number; pins?:RidePins; page:number; country?:string },start:Date,end:Date,samples:Point[]) {
+  private async searchWindow(actor:Actor,value:{ seats:number; pins?:RidePins; page:number; country?:string },start:Date,end:Date,samples:Point[],latestFirst=false) {
     const count = value.pins ? routeCandidates : pageSize;
     const offset = value.page*count;
     const anchors = corridorAnchors(samples);
@@ -182,7 +187,7 @@ export class ManagedTrips {
       AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
         WHERE h.community_id=t.community_id AND h.actor_id=t.driver_id AND h.status='approved'))
       AND ${value.pins ? 't.seats' : `t.seats-${peakLoad}`} >=$4 AND ${visible}
-      ORDER BY t.departure,t.id LIMIT $5 OFFSET $6`,
+      ORDER BY t.departure ${latestFirst?'DESC':'ASC'},t.id LIMIT $5 OFFSET $6`,
     [actor.id,start,end,value.seats,count+1,offset,value.country ?? null,...boxes]);
     if (!value.pins) return { rides:results.rows.slice(0,pageSize),more:results.rows.length>pageSize,partial:false };
     const pins = value.pins;

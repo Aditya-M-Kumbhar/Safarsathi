@@ -108,21 +108,26 @@ test('homepage date browsing suggests the next available date and opens the ride
       managed:{ open:true,canReview:false,canOperate:false },actor:{ id:driverId,name:'Test passenger',verified:false } } });
   });
   const ride = { id:tripId, driver:'Test ride owner',pickup:'Pune Station',dropoff:'Aundh',available:1,
-    seats:2,departure:'2099-01-11T12:39:00Z',state:'published' };
+    seats:2,departure:'2099-01-12T12:39:00Z',state:'published' };
+  const earlier={...ride,id:sharingId,departure:'2099-01-08T12:39:00Z'};
   await page.route('**/api/v1/managed/search', route => {
     expect(route.request().postDataJSON()).toEqual({ date:'2099-01-10',timeZone:expect.any(String),seats:1,page:0,country:'in' });
-    return route.fulfill({ json:{ rides:[],nextRides:[ride],more:false,partial:false } });
+    return route.fulfill({ json:{ rides:[],alternativeRides:[ride,earlier],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
     is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
   await page.goto('/');
   await page.getByLabel('Search country').selectOption('in');
+  await expect(page.getByRole('button',{name:'Travel today'})).toHaveAttribute('aria-pressed','true');
   await page.getByLabel('Travel date').fill('2099-01-10');
+  await expect(page.getByRole('button',{name:'Travel today'})).toHaveAttribute('aria-pressed','false');
   await page.getByRole('button',{ name:'Show all rides for this date' }).click();
   await expect(page.getByRole('heading',{ name:'Available rides',exact:true })).toBeVisible();
-  await expect(page.getByRole('heading',{ name:'Next available rides' })).toBeVisible();
+  await expect(page.getByRole('heading',{ name:'Rides on nearby dates' })).toBeVisible();
   await expect(page.getByText('No rides with 1 seat available on 2099-01-10.')).toBeVisible();
-  await page.getByRole('link',{ name:'See ride' }).click();
+  await expect(page.getByText('2 days before',{exact:true})).toBeVisible();
+  await expect(page.getByText('2 days after',{exact:true})).toBeVisible();
+  await page.locator('.ride-row').filter({hasText:'2 days after'}).getByRole('link',{name:'See ride'}).click();
   await expect(page.getByRole('link',{ name:'Call driver' })).toHaveAttribute('href','tel:+919999000001');
 });
 

@@ -37,8 +37,8 @@ Safar Sathi is a carpool marketplace with worldwide address search and road rout
 
 ### Find and book a ride
 
-1. Sign in with Google. Open **Find a ride** and choose **Today** or a travel date. Dates and displayed times use your device’s time zone.
-2. Choose your seat count and **Show all rides for this date** to browse bookable departures you can access. If the selected date has no matches, the app shows available alternatives over the following seven days with their actual pickup dates. Use **Show more rides** to continue. Your own offers are under **My rides**.
+1. Sign in with Google. Open **Find a ride** and choose **Travel today** or a travel date. Dates and displayed times use your device’s time zone.
+2. Choose your seat count and **Show all rides for this date** to browse bookable departures you can access. If the selected date has no matches, the app shows bookable alternatives within seven days of that date and labels their day difference. Use **Show more rides** to continue. Your own offers are under **My rides**.
 3. To share part of a journey, choose pickup and drop-off suggestions or adjust the pins. Choose **Find matching rides**. Rides that pass near both points in order rank first. When the routing provider returns the requested route, a ride can also qualify by covering at least 70% of that route in the same direction. These results show alternative meeting pins and the estimated share of the requested route.
 4. Open a listing and check the suggested meeting points and the driver’s review status. Ask the driver to confirm a safe place to stop. The pin distances shown are straight-line estimates.
 5. Request one or more seats. The request stays pending until the driver accepts it. **My rides** and **Inbox** show the result. A passenger can cancel a pending or confirmed booking while the ride is still scheduled.
