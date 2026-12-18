@@ -28,7 +28,6 @@ export function FareNegotiation({ booking,currency,driver,scheduled }: { booking
   const command=useCommand();
   const [counter,setCounter]=useState<string|null>(null);
   const amount=booking.fare_minor ?? 0;
-  const ceiling=booking.fare_ceiling_minor ?? 0;
   const myOffer=booking.fare_proposer===(driver?'driver':'passenger');
   const counterMinor=counter===null ? null : toMinor(counter,currency);
   return <div className="fare-negotiation list-stack">
@@ -38,16 +37,16 @@ export function FareNegotiation({ booking,currency,driver,scheduled }: { booking
       <small>{myOffer?'Waiting for a response':'New offer awaiting your response'}</small>
       {!myOffer && <div className="row-actions">
         <button className="primary" disabled={command.busy} onClick={()=>void command.run('managed/accept-fare',{id:booking.id,revision:booking.fare_revision})}>Accept offer</button>
-        {ceiling>0 && <button className="secondary" disabled={command.busy} onClick={()=>setCounter(counter===null ? moneyInput(amount,currency):null)}>Counteroffer</button>}
+        <button className="secondary" disabled={command.busy} onClick={()=>setCounter(counter===null ? moneyInput(amount,currency):null)}>Counteroffer</button>
       </div>}
       {!myOffer && counter!==null && <form className="form-panel" onSubmit={async event=>{
         event.preventDefault();
-        if (counterMinor===null || counterMinor>ceiling || counterMinor===amount) return;
+        if (counterMinor===null || counterMinor===amount) return;
         if (await command.run('managed/counter-fare',{id:booking.id,revision:booking.fare_revision,fareMinor:counterMinor})) setCounter(null);
       }}>
-        <label>New price per seat<input type="number" inputMode="decimal" min="0" max={moneyInput(ceiling,currency)}
+        <label>New price per seat<input type="number" inputMode="decimal" min="0" max={moneyInput(maxMinor,currency)}
           step={10**(-currencyDigits(currency))} required value={counter} onChange={event=>setCounter(event.target.value)}/></label>
-        <button className="primary" disabled={command.busy || counterMinor===null || counterMinor===amount || counterMinor>ceiling}>Send counteroffer</button>
+        <button className="primary" disabled={command.busy || counterMinor===null || counterMinor===amount}>Send counteroffer</button>
       </form>}
     </>}
     <Failure value={command.failure}/>

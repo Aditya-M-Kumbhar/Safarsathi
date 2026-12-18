@@ -11,7 +11,7 @@ import { Address, useRoadRoute, type Field } from './road.tsx';
 import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
 import { CountrySelect, initialCountry } from './country.tsx';
 import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
-import { currencyDigits, formatContribution, toMinor } from '../../../packages/pricing/contributions.ts';
+import { currencyDigits, formatContribution, maxMinor, toMinor } from '../../../packages/pricing/contributions.ts';
 import { BrowserAlertControl } from './ride-notifications.tsx';
 
 function SignIn() {
@@ -342,8 +342,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       {trip.is_driver ? <>
         <BrowserAlertControl actor={data.actor.id}/>
         {trip.state === 'published' && <>
-          <button className="primary" disabled={command.busy || Date.now()<Date.parse(trip.departure)-900000}
-            onClick={() => void command.run('managed/start',{ id })}>Start ride</button>
+          <button className="primary" disabled={command.busy}
+            onClick={() => { if (window.confirm('Start this ride now? Confirmed passengers will be notified and open requests closed.')) void command.run('managed/start',{ id }); }}>Start ride</button>
           <button className="secondary" disabled={command.busy} onClick={() => {
             if (window.confirm('Cancel this ride and its seat requests?')) void command.run('managed/cancel-trip',{ id });
           }}>Cancel ride</button>
@@ -381,10 +381,10 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
           {selection?.match && <MeetingSegment match={selection.match}/>}
           <label>Seats<select value={seats} onChange={event => setSeats(Number(event.target.value))}>
             {Array.from({ length:trip.seats },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
-          {paid && <><label>Your offer per seat ({currency})<input type="number" inputMode="decimal" min="0" max={moneyInput(listed,currency)}
+          {paid && <><label>Your offer per seat ({currency})<input type="number" inputMode="decimal" min="0" max={moneyInput(maxMinor,currency)}
             value={offerDraft ?? moneyInput(listed,currency)} step={10**(-currencyDigits(currency))} onChange={event=>setOfferDraft(event.target.value)}/></label>
             {requested!==null && <p>Proposed total for {seats} {seats===1?'seat':'seats'}: <strong>{formatContribution(requested*seats,currency)}</strong></p>}</>}
-          <button className="primary" disabled={command.busy || (paid && (requested===null || requested>listed))} onClick={() => void command.run('managed/request',{
+          <button className="primary" disabled={command.busy || (paid && requested===null)} onClick={() => void command.run('managed/request',{
             id,seats,...(selection?.pins ? { pins:selection.pins } : {}),
             ...(paid ? {fareMinor:requested} : {}),
           })}>Request seats</button>

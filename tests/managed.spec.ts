@@ -134,12 +134,12 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   };
   await page.route('**/api/v1/road/places', route => route.fulfill({ json:[places[route.request().postDataJSON().text as keyof typeof places]] }));
   const ride = { id:tripId,driver:'Test driver',pickup:'San Francisco',dropoff:'Chicago',available:1,seats:2,
-    departure:new Date(Date.now()+3600000).toISOString(),state:'published' };
+    departure:new Date(Date.now()+3600000).toISOString(),state:'published',currency:'USD',fare_minor:5000 };
   const pickup = [-122.42,37.77], dropoff = places.Chicago.point;
   await page.route('**/api/v1/managed/search', route => {
     expect(route.request().postDataJSON().pins).toEqual({ pickup:places.Eureka.point,dropoff });
     return route.fulfill({ json:{ rides:[{ ...ride,match:{ pickup,dropoff,coveragePercent:90,
-      pickupDistance:367000,dropoffDistance:0,sharedMetres:3600000 } }],more:false,partial:false } });
+      pickupDistance:367000,dropoffDistance:0,sharedMetres:3600000,fareMinor:4663 } }],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,bookings:[] } }));
   await page.route('**/api/v1/commands/managed/request', route => route.fulfill({ json:{ id:sharingId } }));
@@ -153,9 +153,10 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   await expect(page.getByText('About 90% of your route',{ exact:false })).toBeVisible();
   await page.getByRole('link',{ name:'See ride' }).click();
   await expect(page.getByText('These alternative meeting points cover about 90%',{ exact:false })).toBeVisible();
+  await page.getByLabel('Your offer per seat (USD)').fill('50');
   const sent = page.waitForRequest('**/api/v1/commands/managed/request');
   await page.getByRole('button',{ name:'Request seats' }).click();
-  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff } });
+  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff },fareMinor:5000 });
 });
 
 test('a signed-in user is offered browser alerts and can manage them from Profile', async ({page})=>{
@@ -235,11 +236,11 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
   await page.route('**/api/v1/bootstrap', route => route.fulfill({ json:{ ...fixture,mode:'pilot',bookingsOpen:false,
     managed:{ open:true,canReview:false,canOperate:false },
     actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } }));
-  let state = 'active';
+  let state = 'published';
   let bookingState = 'confirmed';
   const ride = { id:tripId,driver_id:'10000000-0000-4000-8000-000000000002',driver:'Test driver',is_driver:true,
-    pickup:'Approved pickup',dropoff:'Approved destination',departure:new Date().toISOString(),
-    arrival:new Date(Date.now()+600000).toISOString(),seats:2 };
+    pickup:'Approved pickup',dropoff:'Approved destination',departure:new Date(Date.now()+7200000).toISOString(),
+    arrival:new Date(Date.now()+7800000).toISOString(),seats:2 };
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,state,
     bookings:[{ id:sharingId,name:'Test passenger',seats:1,state:bookingState,picked_up_at:ride.departure }] } }));
   await page.route('**/api/v1/managed/trips/' + tripId + '/location', async route => {
@@ -250,6 +251,7 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
     return route.fulfill({ json:{ position:null } });
   });
   await page.route('**/api/v1/commands/managed/share-start', route => route.fulfill({ json:{ id:tripId,sharingId } }));
+  await page.route('**/api/v1/commands/managed/start', route => { state='active'; return route.fulfill({ json:{ id:tripId } }); });
   await page.route('**/api/v1/commands/managed/drop-off', route => {
     expect(route.request().postDataJSON()).toEqual({ id:sharingId });
     bookingState='completed';
@@ -257,6 +259,8 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
   });
   await page.route('**/api/v1/commands/managed/finish', route => { state='completed'; return route.fulfill({ json:{ id:tripId } }); });
   await page.goto('/trip/' + tripId);
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button',{name:'Start ride',exact:true}).click();
   await expect(page.getByRole('button',{name:'Share my location'})).toBeVisible();
   const tracked = page.waitForRequest(request => request.url().endsWith('/location') && request.method()==='POST');
   await page.getByRole('button',{name:'Share my location'}).click();

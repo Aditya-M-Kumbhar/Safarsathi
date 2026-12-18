@@ -48,7 +48,7 @@ Safar Sathi is a carpool marketplace with worldwide address search and road rout
 1. Open **Driver and vehicle details** and save the vehicle description, registration plate, issuing region, and passenger seat count. A driver with a pending review can publish under the current pilot workflow, and listings label that review as pending. Staff can later approve, reject, or revoke the submission. An approval records a review reference and document expiry dates.
 2. Open **Offer a ride** and select public meeting locations, a departure, and available seats. A ride can go to **General** or an approved community. The server validates the coordinates, time, vehicle, visibility, schedule conflicts, and the road route before it creates the listing.
 3. In the ride details, accept or decline requests. Confirmation checks capacity again. A segment booking can share a seat with a later non-overlapping booking on the same ride.
-4. Start the ride between 15 minutes before and one hour after the scheduled departure. Confirmed passengers receive a short-lived six-digit pickup code while the ride is active. The driver uses it to record boarding.
+4. Start the ride when ready. The app notifies confirmed passengers, closes outstanding requests and updates the active journey time. Confirmed passengers receive a short-lived six-digit pickup code while the ride is active. The driver uses it to record boarding.
 5. Once a passenger leaves the vehicle, choose **Mark dropped off**. The server checks the number of boarded passengers before permitting the next pickup. Finish the ride to complete boarded bookings, mark unboarded confirmed bookings as no-shows, and stop location sharing.
 
 ### Contact and live location

@@ -315,10 +315,10 @@ export class ManagedTrips {
         'SELECT count(*)::int AS count FROM managed_trip_bookings WHERE trip_id=$1',[trip.id])).rows[0].count >= 100)
         throw blocked('This ride cannot accept more seat requests.');
       const id = existing?.id || randomUUID();
-      const ceiling=segment ? contributionForSegment(trip.fare_minor,(segment.range.dropoff-segment.range.pickup)/1000,pathLength(trip.route.lines)) : trip.fare_minor;
+      const listed=segment ? contributionForSegment(trip.fare_minor,(segment.range.dropoff-segment.range.pickup)/1000,pathLength(trip.route.lines)) : trip.fare_minor;
       if (trip.fare_minor>0 && value.fareMinor===undefined) throw blocked('Review and submit your price per seat.');
-      const offer=value.fareMinor ?? ceiling;
-      if (offer>ceiling) throw blocked('Offer the listed seat contribution or a lower amount.');
+      const offer=value.fareMinor ?? listed;
+      if (!trip.fare_minor && offer>0) throw blocked('This ride was listed as free.');
       const revision=(existing?.fare_revision ?? 0)+1;
       await tx.query(`INSERT INTO managed_trip_bookings(id,trip_id,passenger_id,seats,meeting_segment,segment_start_mm,segment_end_mm,
         fare_minor,fare_ceiling_minor,fare_revision,fare_proposer)
@@ -327,16 +327,18 @@ export class ManagedTrips {
         segment_start_mm=EXCLUDED.segment_start_mm,segment_end_mm=EXCLUDED.segment_end_mm,
         fare_minor=EXCLUDED.fare_minor,fare_ceiling_minor=EXCLUDED.fare_ceiling_minor,fare_revision=EXCLUDED.fare_revision,fare_proposer='passenger'`,
       [id,trip.id,actor.id,value.seats,segment && JSON.stringify(segment.match),segment?.range.pickup ?? null,segment?.range.dropoff ?? null,
-        offer,ceiling,revision]);
+        offer,listed,revision]);
       if (trip.fare_minor>0) await this.recordFare(tx,id,revision,actor.id,offer);
       await managedEvent(tx,'ManagedSeatRequested',trip.id,[trip.driver_id]);
       return { id };
     }
     if (action==='counter-fare' || action==='accept-fare') {
       const value=z.object({ id:z.uuid(),revision:z.number().int().positive(),fareMinor:minorAmount.optional() }).strict().parse(payload);
+      const reference=(await tx.query<{trip_id:string}>('SELECT trip_id FROM managed_trip_bookings WHERE id=$1',[value.id])).rows[0];
+      if (!reference) throw missing();
+      const trip=await this.trip(tx,reference.trip_id);
       const booking=(await tx.query<Booking>('SELECT * FROM managed_trip_bookings WHERE id=$1',[value.id])).rows[0];
       if (!booking) throw missing();
-      const trip=await this.trip(tx,booking.trip_id);
       const party=actor.id===trip.driver_id ? 'driver' : actor.id===booking.passenger_id ? 'passenger' : null;
       if (!party) throw missing();
       await this.checkOpen(tx);
@@ -348,8 +350,8 @@ export class ManagedTrips {
         if (value.fareMinor!==undefined) throw blocked('Accept the currently displayed offer.');
         await this.confirmFare(tx,trip,booking,party==='driver' ? booking.passenger_id : trip.driver_id);
       } else {
-        if (value.fareMinor===undefined || value.fareMinor>booking.fare_ceiling_minor || value.fareMinor===booking.fare_minor)
-          throw blocked('Choose a different price within the listed seat contribution.');
+        if (value.fareMinor===undefined || value.fareMinor===booking.fare_minor)
+          throw blocked('Choose a different price per seat.');
         const revision=booking.fare_revision+1;
         await tx.query('UPDATE managed_trip_bookings SET fare_minor=$2,fare_revision=$3,fare_proposer=$4 WHERE id=$1',
           [booking.id,value.fareMinor,revision,party]);
@@ -360,9 +362,11 @@ export class ManagedTrips {
     }
     const { id } = tripId.parse(payload);
     if (['accept','decline','cancel-booking','drop-off'].includes(action)) {
+      const reference = (await tx.query<{trip_id:string}>('SELECT trip_id FROM managed_trip_bookings WHERE id=$1', [id])).rows[0];
+      if (!reference) throw missing();
+      const trip = await this.trip(tx,reference.trip_id);
       const booking = (await tx.query<Booking>('SELECT * FROM managed_trip_bookings WHERE id=$1', [id])).rows[0];
       if (!booking) throw missing();
-      const trip = await this.trip(tx,booking.trip_id);
       if (action === 'drop-off') {
         if (trip.driver_id !== actor.id) throw missing();
         if (booking.state === 'completed' && booking.picked_up_at) return { id };
@@ -396,9 +400,8 @@ export class ManagedTrips {
       await cancelManagedTrip(tx,id);
     } else if (action === 'start') {
       const now = await databaseTime(tx);
-      if (trip.state !== 'published' || now.getTime()<trip.departure.getTime()-15*minute || now.getTime()>trip.departure.getTime()+60*minute)
-        throw blocked('Start the ride within 15 minutes before or one hour after departure.');
-      const arrival = new Date(Math.max(trip.arrival.getTime(),now.getTime()+trip.route.seconds*1000));
+      if (trip.state !== 'published') throw blocked('Only a scheduled ride can be started.');
+      const arrival = new Date(now.getTime()+trip.route.seconds*1000);
       const vehicle = await this.validVehicle(tx,actor.id,arrival,trip.seats);
       if (vehicle.revision !== trip.verification_revision) throw blocked('The vehicle verification changed after publishing.');
       await this.point(tx,trip.pickup_id,arrival);
@@ -407,11 +410,13 @@ export class ManagedTrips {
         throw blocked('Finish your active ride first.');
       const confirmed = (await tx.query<{ passenger_id: string }>(
         "SELECT passenger_id FROM managed_trip_bookings WHERE trip_id=$1 AND state='confirmed'", [id])).rows;
-      const start = new Date(Math.min(now.getTime(),trip.departure.getTime()));
+      const start = now;
       for (const participant of [actor.id,...confirmed.map(row => row.passenger_id)])
         await this.checkOverlap(tx,participant,start,arrival,id);
       await tx.query("UPDATE managed_trips SET state='active',departure=$2,arrival=$3 WHERE id=$1", [id,start,arrival]);
-      await tx.query("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending'", [id]);
+      const pending=(await tx.query<{passenger_id:string}>("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending' RETURNING passenger_id", [id])).rows;
+      if (confirmed.length) await managedEvent(tx,'ManagedTripStarted',id,confirmed.map(row=>row.passenger_id));
+      if (pending.length) await managedEvent(tx,'ManagedBookingDeclined',id,pending.map(row=>row.passenger_id));
     } else if (action === 'finish') {
       if (trip.state !== 'active') throw blocked('This ride is not active.');
       await tx.query("UPDATE managed_trips SET state='completed' WHERE id=$1", [id]);

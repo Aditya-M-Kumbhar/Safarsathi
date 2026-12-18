@@ -18,6 +18,7 @@ export const notificationText: Record<string,string> = {
   ManagedBookingConfirmed:'A seat request was confirmed',
   ManagedBookingDeclined:'A seat request was declined',
   ManagedBookingCancelled:'A passenger cancelled a seat request',
+  ManagedTripStarted:'Your driver has started the ride',
   ManagedTripCancelled:'Your ride was cancelled',
 };
 

@@ -50,33 +50,40 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   const trip=await trips.publish(driver,randomUUID(),publish);
   assert.equal((await trips.view(driver,trip.id)).verification,'pending');
   t.after(async ()=>{
-    await cmd(driver,'cancel-trip',trip);
+    const state=(await trips.view(driver,trip.id)).state;
+    if (state==='published') await cmd(driver,'cancel-trip',trip);
+    if (state==='active') await cmd(driver,'finish',trip);
     const closed={...approval,open:false};
     await market.mutate(ops,randomUUID(),'managed/availability',closed,tx=>drivers.availability(tx,ops,closed));
   });
   await assert.rejects(cmd(passengers[0],'request',{id:trip.id,seats:1}),{status:409});
-  await assert.rejects(cmd(passengers[0],'request',{id:trip.id,seats:1,fareMinor:5001}),{status:409});
   const bids=await Promise.all(passengers.map((person,index)=>cmd<{id:string}>(person,'request',{
-    id:trip.id,seats:1,fareMinor:[4000,3000,5000,5000,4200][index],
+    id:trip.id,seats:1,fareMinor:[6000,3000,5000,5000,4200][index],
   })));
   await assert.rejects(cmd(outsider,'counter-fare',{id:bids[0].id,revision:1,fareMinor:4500}),{status:404});
-  await cmd(driver,'counter-fare',{id:bids[0].id,revision:1,fareMinor:4500});
+  await cmd(driver,'counter-fare',{id:bids[0].id,revision:1,fareMinor:6500});
   await assert.rejects(cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:1}),{status:409});
   await cmd(passengers[0],'accept-fare',{id:bids[0].id,revision:2});
   await assert.rejects(cmd(driver,'counter-fare',{id:bids[0].id,revision:2,fareMinor:4600}),{status:409});
   for (const bid of bids.slice(1,4)) await cmd(driver,'accept-fare',{id:bid.id,revision:1});
-  await cmd(driver,'decline',bids[4]);
   const view=await trips.view(driver,trip.id);
   assert.deepEqual(view.bookings.filter(booking=>booking.state==='confirmed').map(booking=>booking.fare_minor).sort(),
-    [3000,4500,5000,5000]);
+    [3000,5000,5000,6500]);
   assert.equal((await trips.view(passengers[0],trip.id)).bookings.length,1);
   assert.equal((await trips.view(outsider,trip.id)).bookings.length,0);
+  await cmd(driver,'start',trip);
+  assert.equal((await trips.view(driver,trip.id)).state,'active');
+  assert.equal((await trips.view(passengers[4],trip.id)).bookings[0].state,'declined');
   await dispatchNotifications(db,200);
+  for (const passenger of passengers.slice(0,4)) assert.ok((await notifications(db,passenger.id)).some(event=>event.kind==='ManagedTripStarted' && event.target_id===trip.id));
+  assert.ok((await notifications(db,passengers[4].id)).some(event=>event.kind==='ManagedBookingDeclined' && event.target_id===trip.id));
+  assert.ok(!(await notifications(db,outsider.id)).some(event=>event.kind==='ManagedTripStarted' && event.target_id===trip.id));
   const driverUpdates=await notifications(db,driver.id);
   assert.ok(driverUpdates.some(event=>event.kind==='ManagedSeatRequested' && event.target_id===trip.id));
   assert.ok(driverUpdates.some(event=>event.kind==='ManagedBookingConfirmed' && event.target_id===trip.id));
   assert.ok((await notifications(db,passengers[0].id)).some(event=>event.kind==='ManagedFareOffered'));
   assert.ok(!(await notifications(db,passengers[1].id)).some(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id));
+  await cmd(driver,'finish',trip);
 });
 
 test('long routes match intermediate cities in order and use the requested pickup date', async t => {
