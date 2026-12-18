@@ -4,6 +4,32 @@ const tripId = '41000000-0000-4000-8000-000000000001';
 const sharingId = '41000000-0000-4000-8000-000000000002';
 const driverId = '10000000-0000-4000-8000-000000000002';
 
+test('My rides shows clear status and driver labels on mobile',async ({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},
+    actor:{id:driverId,name:'Test rider',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  const common={departure:new Date(Date.now()+7200000).toISOString(),dropoff:'Pune',seats:2,currency:'INR',fare_minor:5000};
+  await page.route('**/api/v1/managed/my-trips',route=>route.fulfill({json:[
+    {...common,id:tripId,pickup:'Driver active',is_driver:true,state:'active'},
+    {...common,id:sharingId,pickup:'Passenger active',is_driver:false,state:'active',booking_state:'confirmed'},
+    {...common,id:'41000000-0000-4000-8000-000000000003',pickup:'Completed ride',state:'completed',is_driver:true},
+    {...common,id:'41000000-0000-4000-8000-000000000004',pickup:'Cancelled booking',state:'active',booking_state:'cancelled'},
+    {...common,id:'41000000-0000-4000-8000-000000000005',pickup:'Cancelled ride',state:'cancelled',is_driver:true},
+    {...common,id:'41000000-0000-4000-8000-000000000006',pickup:'Completed booking',state:'active',booking_state:'completed'},
+  ]}));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/my-rides');
+  const row=(name:string)=>page.locator('.my-ride-row').filter({has:page.getByRole('heading',{name:name+' → Pune',exact:true})});
+  await expect(row('Driver active').locator('.ride-status')).toHaveText(['Active','Driver']);
+  await expect(row('Passenger active').locator('.ride-status')).toHaveText(['Active']);
+  await expect(row('Completed ride').locator('.ride-status')).toHaveText(['Completed','Driver']);
+  await expect(row('Cancelled booking').locator('.ride-status')).toHaveText(['Cancelled']);
+  await expect(row('Cancelled ride').locator('.ride-status')).toHaveText(['Cancelled','Driver']);
+  await expect(row('Completed booking').locator('.ride-status')).toHaveText(['Completed']);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+
 test('an unavailable ride link has a clear recovery on a signed-in mobile browser', async ({ page }) => {
   await page.setViewportSize({width:390,height:844});
   const fixture = await (await page.request.get('/api/v1/bootstrap')).json();

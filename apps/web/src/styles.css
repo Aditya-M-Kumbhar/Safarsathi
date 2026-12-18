@@ -121,6 +121,19 @@ legend{font-weight:750;color:var(--muted);font-size:.79rem}
 .ride-row>div:nth-child(2){flex:1;min-width:0}
 .ride-row h3{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ride-row p{font-size:.85rem;margin-top:4px}
+.my-ride-row{padding:16px 18px;gap:16px;display:grid;grid-template-columns:minmax(0,1fr) auto 18px;align-items:center}
+.my-ride-row .my-ride-main{min-width:0}
+.my-ride-main h3{overflow-wrap:anywhere;line-height:1.35}
+.my-ride-statuses{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px}
+.ride-status{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border-radius:7px;border:1px solid transparent;white-space:nowrap;font-size:.78rem;font-weight:700;line-height:1.25;background:#edf3ed;color:#3c5145}
+.ride-status svg{flex:none}
+.ride-status-active{background:#dff2e7;color:#12633f;border-color:#c5e5d0}
+.ride-status-completed,.ride-status-confirmed{background:#edf4f0;color:#245340;border-color:#d7e6db}
+.ride-status-cancelled,.ride-status-declined{background:#faeeed;color:#9d302c;border-color:#f2d6d4}
+.ride-status-pending,.ride-status-expired,.ride-status-no-show{background:#fff3dd;color:#805719;border-color:#f4e1b9}
+.ride-driver{background:#f1f4f3;color:#334a40;border-color:#dce5df}
+.my-ride-chevron{color:#6c7f73}
+@media(max-width:600px){.my-ride-row{grid-template-columns:minmax(0,1fr) 18px;padding:14px;gap:9px 10px}.my-ride-main{grid-column:1;grid-row:1}.my-ride-statuses{grid-column:1;grid-row:2;justify-content:flex-start}.my-ride-chevron{grid-column:2;grid-row:1 / 3}}
 .booking-link{margin-left:9px}
 a.ride-row:hover{background:#f7fcf6}
 .row-actions,.membership-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

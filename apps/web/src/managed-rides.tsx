@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CarFront, ChevronRight, CircleCheck, CirclePlay, CircleX, Clock3, CalendarClock, UserRoundX } from 'lucide-react';
 import type { ManagedTrip, ManagedVehicle, ManagedLocation, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
 import type { Point, RoadPlace } from '../../../packages/contracts/road.ts';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
@@ -225,6 +226,28 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   </>;
 }
 
+const rideStatuses = {
+  active:{ label:'Active',Icon:CirclePlay },
+  cancelled:{ label:'Cancelled',Icon:CircleX },
+  completed:{ label:'Completed',Icon:CircleCheck },
+  pending:{ label:'Request pending',Icon:Clock3 },
+  declined:{ label:'Declined',Icon:CircleX },
+  'no-show':{ label:'No-show',Icon:UserRoundX },
+  scheduled:{ label:'Scheduled',Icon:CalendarClock },
+  confirmed:{ label:'Confirmed',Icon:CircleCheck },
+  expired:{ label:'Departure passed',Icon:Clock3 },
+} as const;
+
+function rideListStatus(trip:ManagedTrip):keyof typeof rideStatuses {
+  if (trip.state==='cancelled' || trip.booking_state==='cancelled') return 'cancelled';
+  if (trip.booking_state==='declined' || trip.booking_state==='no-show') return trip.booking_state;
+  if (trip.state==='completed' || trip.booking_state==='completed') return 'completed';
+  if (trip.booking_state==='pending') return 'pending';
+  if (trip.state==='active') return 'active';
+  if (trip.state==='published' && Date.parse(trip.departure)<=Date.now()) return 'expired';
+  return trip.is_driver ? 'scheduled' : 'confirmed';
+}
+
 export function ManagedRideList({ data }: { data: Bootstrap }) {
   const trips = useQuery({ queryKey: ['managed-mine',data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedTrip[]>('managed/my-trips'), refetchInterval: 15000 });
@@ -233,9 +256,18 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
     <Failure value={trips.error?.message}/>
     {trips.isPending && <p role="status">Loading rides…</p>}
     {trips.data?.length === 0 && <p>Your published rides and seat requests will appear here.</p>}
-    <div className="list-stack">{trips.data?.map(trip => <Link className="ride-row" key={trip.id} to={'/trip/' + trip.id}>
-      <div><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {trip.is_driver ? 'Driving' : trip.booking_state} · {trip.state} · {seatPrice(trip.fare_minor ?? 0,trip.currency || 'INR')}</p></div>
-    </Link>)}</div>
+    <div className="list-stack">{trips.data?.map(trip => {
+      const status=rideListStatus(trip);
+      const {label,Icon}=rideStatuses[status];
+      return <Link className="ride-row my-ride-row" key={trip.id} to={'/trip/' + trip.id}>
+        <div className="my-ride-main"><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {seatPrice(trip.fare_minor ?? 0,trip.currency || 'INR')}</p></div>
+        <div className="my-ride-statuses">
+          <span className={`ride-status ride-status-${status}`}><Icon size={16} aria-hidden="true"/>{label}</span>
+          {trip.is_driver && <span className="ride-status ride-driver"><CarFront size={16} aria-hidden="true"/>Driver</span>}
+        </div>
+        <ChevronRight className="my-ride-chevron" size={18} aria-hidden="true"/>
+      </Link>;
+    })}</div>
   </>;
 }
 
