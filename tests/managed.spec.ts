@@ -141,7 +141,7 @@ test('homepage date browsing suggests the next available date and opens the ride
     return route.fulfill({ json:{ rides:[],alternativeRides:[ride,earlier],more:false,partial:false } });
   });
   await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,driver_phone:'+919999000001',
-    is_driver:false,bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
+    is_driver:false,pickup_point:[73.85,18.53],dropoff_point:[73.80,18.56],bookings:[{ id:sharingId,state:'confirmed',seats:1,picked_up_at:null }] } }));
   await page.goto('/');
   await page.getByLabel('Search country').selectOption('in');
   await expect(page.getByRole('button',{name:'Travel today'})).toHaveAttribute('aria-pressed','true');
@@ -155,6 +155,11 @@ test('homepage date browsing suggests the next available date and opens the ride
   await expect(page.getByText('2 days after',{exact:true})).toBeVisible();
   await page.locator('.ride-row').filter({hasText:'2 days after'}).getByRole('link',{name:'See ride'}).click();
   await expect(page.getByRole('link',{ name:'Call driver' })).toHaveAttribute('href','tel:+919999000001');
+  await page.getByRole('button',{name:'Navigate to pickup'}).click();
+  const maps=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(maps.searchParams.get('destination')).toBe('18.53,73.85');
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Navigate to destination'})).toBeVisible();
 });
 
 test('a shared route shows alternate meeting pins and requests seats for that segment', async ({ page }) => {
@@ -168,14 +173,23 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   await page.route('**/api/v1/road/places', route => route.fulfill({ json:[places[route.request().postDataJSON().text as keyof typeof places]] }));
   const ride = { id:tripId,driver:'Test driver',pickup:'San Francisco',dropoff:'Chicago',available:1,seats:2,
     departure:new Date(Date.now()+3600000).toISOString(),state:'published',currency:'USD',fare_minor:5000 };
-  const pickup = [-122.42,37.77], dropoff = places.Chicago.point;
+  const pickup = [-122.42,37.77], dropoff = [-87.64,41.879];
+  const requestedPins={pickup:places.Eureka.point,dropoff:places.Chicago.point};
+  const match={pickup,dropoff,coveragePercent:90,pickupDistance:367000,dropoffDistance:850,sharedMetres:3600000,
+    fareMinor:4663,requestedPins,dropoffWalk:{metres:1300,seconds:900}};
+  let bookingState:string|null=null;
   await page.route('**/api/v1/managed/search', route => {
-    expect(route.request().postDataJSON().pins).toEqual({ pickup:places.Eureka.point,dropoff });
-    return route.fulfill({ json:{ rides:[{ ...ride,match:{ pickup,dropoff,coveragePercent:90,
-      pickupDistance:367000,dropoffDistance:0,sharedMetres:3600000,fareMinor:4663 } }],more:false,partial:false } });
+    expect(route.request().postDataJSON().pins).toEqual(requestedPins);
+    return route.fulfill({ json:{ rides:[{ ...ride,match }],more:false,partial:false } });
   });
-  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,bookings:[] } }));
-  await page.route('**/api/v1/commands/managed/request', route => route.fulfill({ json:{ id:sharingId } }));
+  await page.route('**/api/v1/managed/trips/'+tripId+'/meeting-plan',route=>{
+    expect(route.request().postDataJSON()).toEqual({requested:requestedPins,proposed:{pickup,dropoff},seats:1});
+    return route.fulfill({json:{match,token:'signed-meeting-plan'}});
+  });
+  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,bookings:bookingState?[{
+    id:sharingId,state:bookingState,seats:1,picked_up_at:null,meeting_segment:match,fare_minor:5000,fare_revision:1,fare_proposer:'passenger',
+  }]:[] } }));
+  await page.route('**/api/v1/commands/managed/request', route => { bookingState='pending'; return route.fulfill({ json:{ id:sharingId } }); });
   await page.goto('/find');
   await page.getByLabel('Search country').selectOption('us');
   for (const [field,query] of [['Pickup','Eureka'],['Drop-off','Chicago']] as const) {
@@ -186,10 +200,25 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   await expect(page.getByText('About 90% of your route',{ exact:false })).toBeVisible();
   await page.getByRole('link',{ name:'See ride' }).click();
   await expect(page.getByText('These alternative meeting points cover about 90%',{ exact:false })).toBeVisible();
+  await expect(page.getByText('Drop-off pin · 1.3 km walk · 15 min')).toBeVisible();
   await page.getByLabel('Your offer per seat (USD)').fill('50');
   const sent = page.waitForRequest('**/api/v1/commands/managed/request');
   await page.getByRole('button',{ name:'Request seats' }).click();
-  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,pins:{ pickup,dropoff },fareMinor:5000 });
+  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,meetingPlan:'signed-meeting-plan',fareMinor:5000 });
+  await expect(page.getByText('Booking pending')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Navigate to pickup'})).toHaveCount(0);
+  bookingState='confirmed';
+  await page.reload();
+  await page.getByRole('button',{name:'Navigate to pickup'}).click();
+  const pickupURL=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(pickupURL.searchParams.get('destination')).toBe('37.77,-122.42');
+  expect(pickupURL.searchParams.get('origin')).toBeNull();
+  expect(pickupURL.searchParams.get('travelmode')).toBe('walking');
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Navigate to destination'}).click();
+  const destinationURL=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(destinationURL.searchParams.get('origin')).toBe('41.879,-87.64');
+  expect(destinationURL.searchParams.get('destination')).toBe('41.88,-87.63');
 });
 
 test('a signed-in user is offered browser alerts and can manage them from Profile', async ({page})=>{

@@ -215,6 +215,9 @@ class Api {
   @Get('managed/trips/:id') managedTrip(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.view(await actor(req), z.uuid().parse(req.params.id)); });
   }
+  @Post('managed/trips/:id/meeting-plan') managedMeetingPlan(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{ requireManaged(); return managedTrips.meetingPlan(await actor(req),z.uuid().parse(req.params.id),req.body); });
+  }
   @Get('managed/trips/:id/location') managedLocation(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.location(await actor(req), z.uuid().parse(req.params.id)); });
   }

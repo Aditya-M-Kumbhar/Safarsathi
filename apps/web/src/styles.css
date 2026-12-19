@@ -214,6 +214,13 @@ a.ride-row:hover{background:#f7fcf6}
 .price-input span{padding:0 12px;font-weight:650;color:var(--muted);border-right:1px solid var(--line)}
 .price-input input:not([type=checkbox]){border:0;background:transparent;min-width:0;outline-offset:-3px}
 .fare-negotiation{width:100%;padding:12px;background:#f4f7f3;border-radius:9px}
+.ride-navigation{display:grid;gap:9px;width:100%;padding:12px 0;border-block:1px solid var(--line)}
+.ride-navigation h3{margin-bottom:2px}
+.ride-navigation>button{justify-content:flex-start;width:100%;text-align:left}
+.navigation-dialog{width:min(420px,calc(100% - 32px));border:1px solid var(--line);border-radius:14px;padding:22px;color:var(--ink);background:white;box-shadow:0 12px 36px #13282230}
+.navigation-dialog::backdrop{background:#14251f75}
+.navigation-dialog h2{font-size:1.3rem;line-height:1.25}
+.navigation-dialog .row-actions{margin-top:18px}
 .panel.ride-form{justify-items:stretch;max-width:none;gap:16px;min-width:0}
 .ride-form>label,.ride-form>button,.ride-form>.two-fields{width:100%;min-width:0}
 .ride-form>.two-fields{align-items:end}

@@ -2,11 +2,12 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
 import { minorAmount, ridePhoneInput, ridePins, tripInput, tripLocation, tripSearch,
-  type RideMatch, type RidePins } from '../../packages/contracts/managed.ts';
+  type MeetingPlan, type RideMatch, type RidePins } from '../../packages/contracts/managed.ts';
 import { maxRoadMetres, maxRoadSeconds, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
 import { metresBetween, pathLength, projectSegments, routeSegments } from '../../packages/geo/geometry.ts';
 import { availableSeats, type Segment } from '../../packages/matching/index.ts';
 import { corridorAnchors, corridorRadius, sampleRoad, sharedRoadSection } from '../../packages/matching/corridor.ts';
+import { optimizeWalkingMeetings } from '../../packages/matching/walking-meetings.ts';
 import { contributionForSegment } from '../../packages/pricing/contributions.ts';
 import { countryCurrency, countryMap, isCountryCode, withinCountryExtent } from '../../packages/geo/countries.ts';
 import type { Database, DatabaseQuery } from './db.ts';
@@ -30,6 +31,7 @@ const labels = `FROM managed_trips t JOIN meeting_points p ON p.id=t.pickup_id J
 const listColumns = 't.id,t.driver_id,t.departure,t.arrival,t.state,t.seats,t.currency,t.fare_minor,p.label AS pickup,d.label AS dropoff';
 type SeatRange = Pick<Segment,'pickup' | 'dropoff'>;
 type SegmentMatch = { match:RideMatch; range:SeatRange };
+type SignedMeetingPlan = SegmentMatch & {actorId:string;tripId:string;expires:number};
 const fullRide: SeatRange = { pickup:0,dropoff:1000000000000 };
 const peakLoad = `COALESCE((SELECT max(used)::int FROM (
   SELECT sum(sum(delta)) OVER (ORDER BY distance) AS used FROM managed_trip_bookings b
@@ -97,6 +99,7 @@ function partialMatch(lines: Point[][], pins: RidePins, samples: Point[]): Segme
 
 export class ManagedTrips {
   private readonly searchRoutes = new Map<string,{ expires:number; samples:Promise<Point[]> }>();
+  private readonly walkingRoutes = new Map<string,{ expires:number; route:Promise<RoadRoute|null> }>();
 
   constructor(private readonly db: Database, private readonly market: Market, private readonly router: (actor: string) => RoutingPort,
     private readonly pickupSecret: string) {}
@@ -144,6 +147,21 @@ export class ManagedTrips {
     if (this.searchRoutes.size>=64) this.searchRoutes.delete(this.searchRoutes.keys().next().value!);
     this.searchRoutes.set(key,{expires:now+120000,samples});
     return samples;
+  }
+
+  private walkingRoute(actor:Actor,points:Point[]) {
+    const key=JSON.stringify([actor.id,points]);
+    const now=Date.now();
+    const cached=this.walkingRoutes.get(key);
+    if (cached && cached.expires>now) return cached.route;
+    const route=Promise.resolve().then(()=>this.router(actor.id).route(points,'walk')).catch((error:unknown)=>{
+      this.walkingRoutes.delete(key);
+      if (error instanceof DomainError && (error.status===429 || error.status===503)) return null;
+      throw error;
+    });
+    if (this.walkingRoutes.size>=256) this.walkingRoutes.delete(this.walkingRoutes.keys().next().value!);
+    this.walkingRoutes.set(key,{expires:now+120000,route});
+    return route;
   }
 
   private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number; country?:string }) {
@@ -227,6 +245,43 @@ export class ManagedTrips {
       WHERE t.driver_id=$1 OR b.id IS NOT NULL ORDER BY t.departure DESC,t.id LIMIT 60`, [actor.id])).rows;
   }
 
+  async meetingPlan(actor:Actor,id:string,payload:unknown):Promise<MeetingPlan> {
+    const {requested,proposed,seats}=z.object({requested:ridePins,proposed:ridePins.optional(),seats:z.number().int().min(1).max(6)}).strict().parse(payload);
+    await this.checkOpen(this.db);
+    const trip=(await this.db.query<Trip>('SELECT * FROM managed_trips WHERE id=$1',[id])).rows[0];
+    if (!trip || trip.driver_id===actor.id) throw missing();
+    await this.accessCommunity(this.db,actor.id,trip.community_id);
+    if (trip.state!=='published' || trip.departure<=await databaseTime(this.db)) throw missing();
+    const lines=trip.route.lines;
+    const baseline=routeMatch(lines,requested) ?? partialMatch(lines,requested,await this.searchRoute(actor,requested)) ??
+      (proposed ? routeMatch(lines,proposed) : null);
+    if (!baseline) throw blocked('This ride no longer matches your route. Search again.');
+    await this.bookable(this.db,trip,actor.id,seats,baseline.range);
+    const {rows:reserved}=await this.db.query<Segment & Row>(`${reservedSegments} WHERE b.trip_id=$1 AND b.state='confirmed'`,[id]);
+    const routing:RoutingPort={route:(points)=>this.walkingRoute(actor,points)};
+    const selected=await optimizeWalkingMeetings(lines,requested,baseline,trip.seats,seats,reserved,routing);
+    const total=pathLength(lines);
+    selected.match.fareMinor=contributionForSegment(trip.fare_minor,(selected.range.dropoff-selected.range.pickup)/1000,total);
+    selected.match.estimatedPickup=new Date(trip.departure.getTime()+selected.range.pickup/1000/total*(trip.arrival.getTime()-trip.departure.getTime())).toISOString();
+    const signed:SignedMeetingPlan={...selected,actorId:actor.id,tripId:id,expires:Date.now()+30*minute};
+    const body=Buffer.from(JSON.stringify(signed)).toString('base64url');
+    const signature=createHmac('sha256',this.pickupSecret).update('meeting-plan:'+body).digest('base64url');
+    return {match:selected.match,token:body+'.'+signature};
+  }
+
+  private verifyMeetingPlan(token:string,actor:Actor,trip:Trip):SegmentMatch {
+    const invalid=()=>blocked('Your meeting point plan has expired. Refresh it and try again.');
+    const [body,signature,...rest]=token.split('.');
+    if (!body || !signature || rest.length) throw invalid();
+    const expected=createHmac('sha256',this.pickupSecret).update('meeting-plan:'+body).digest();
+    const provided=Buffer.from(signature,'base64url');
+    if (provided.length!==expected.length || !timingSafeEqual(provided,expected)) throw invalid();
+    let value:SignedMeetingPlan;
+    try { value=JSON.parse(Buffer.from(body,'base64url').toString('utf8')); } catch { throw invalid(); }
+    if (value.actorId!==actor.id || value.tripId!==trip.id || value.expires<=Date.now()) throw invalid();
+    return {match:value.match,range:value.range};
+  }
+
   async resumeAfterSignIn(actor: Actor, destination: string) {
     const match = /^\/trip\/([^/]+)\/?$/.exec(destination.split(/[?#]/,1)[0]);
     if (!match) return destination;
@@ -243,7 +298,8 @@ export class ManagedTrips {
   }
 
   async view(actor: Actor, id: string) {
-    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification
+    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification,
+      jsonb_build_array(p.lon,p.lat) AS pickup_point,jsonb_build_array(d.lon,d.lat) AS dropoff_point
        ${labels} JOIN people a ON a.id=t.driver_id JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
        JOIN managed_accounts owner ON owner.id=t.driver_id WHERE t.id=$2 AND
        (t.driver_id=$1 OR EXISTS (SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=$1)
@@ -252,7 +308,8 @@ export class ManagedTrips {
           AND EXISTS (SELECT 1 FROM managed_market_policy m WHERE m.open)))`, [actor.id,id])).rows[0];
     if (!details) throw missing();
     const owner = details.driver_id === actor.id;
-    const bookings = (await this.db.query(`SELECT b.id,b.seats,b.state,b.picked_up_at,b.dropped_off_at,p.name,b.meeting_segment,
+    const bookings = (await this.db.query(`SELECT b.id,b.seats,b.state,b.picked_up_at,b.dropped_off_at,p.name,
+      CASE WHEN $2 THEN b.meeting_segment-'requestedPins' ELSE b.meeting_segment END AS meeting_segment,
       b.fare_minor,b.fare_ceiling_minor,b.fare_revision,b.fare_proposer,
       CASE WHEN $2 AND b.state='confirmed' AND contact_trip.state IN ('published','active')
         AND contact_trip.arrival>clock_timestamp()-interval '4 hours' AND passenger.state='active' THEN passenger.ride_phone END AS passenger_phone
@@ -270,7 +327,7 @@ export class ManagedTrips {
       AND d.ride_phone IS NOT NULL`,[id,actor.id])).rows[0] : undefined;
     const { pickup, dropoff, departure, arrival, driver, seats, state, verification, fare_minor, currency } = details;
     return { id, pickup, dropoff, departure, arrival, driver, seats, state, verification, fare_minor,currency,driver_id: details.driver_id, is_driver: owner,
-      bookings, ...vehicle, ...driverContact, ...(owner || confirmed ? { lines: details.route.lines } : {}) };
+      bookings, ...vehicle, ...driverContact, ...(owner || confirmed ? { lines: details.route.lines,pickup_point:details.pickup_point,dropoff_point:details.dropoff_point } : {}) };
   }
 
   async publish(actor: Actor, key: string, payload: unknown) {
@@ -316,12 +373,19 @@ export class ManagedTrips {
 
   async command(tx: DatabaseQuery, actor: Actor, action: string, payload: unknown) {
     if (action === 'request') {
-      const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional(),fareMinor:minorAmount.optional() }).strict().parse(payload);
+      const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional(),requestedPins:ridePins.optional(),
+        meetingPlan:z.string().max(4096).optional(),fareMinor:minorAmount.optional() }).strict().parse(payload);
       await this.checkOpen(tx);
       const trip = await this.trip(tx,value.id);
       if (trip.driver_id === actor.id) throw forbidden();
-      const segment = value.pins ? routeMatch(trip.route.lines,value.pins) : null;
+      const segment = value.meetingPlan ? this.verifyMeetingPlan(value.meetingPlan,actor,trip) : value.pins ? routeMatch(trip.route.lines,value.pins) : null;
       if (value.pins && !segment) throw blocked('This ride no longer matches those pickup and drop-off points. Search again.');
+      if (segment && !value.meetingPlan) {
+        const requested=value.requestedPins ?? value.pins!;
+        segment.match.requestedPins=requested;
+        segment.match.pickupDistance=Math.round(metresBetween(requested.pickup,segment.match.pickup));
+        segment.match.dropoffDistance=Math.round(metresBetween(requested.dropoff,segment.match.dropoff));
+      }
       await this.bookable(tx,trip,actor.id,value.seats,segment?.range || fullRide);
       const existing = (await tx.query<Booking>('SELECT * FROM managed_trip_bookings WHERE trip_id=$1 AND passenger_id=$2', [trip.id,actor.id])).rows[0];
       if (existing && existing.state !== 'cancelled') throw blocked('You already have a request for this ride.');

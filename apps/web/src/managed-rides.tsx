@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CarFront, ChevronRight, CircleCheck, CirclePlay, CircleX, Clock3, CalendarClock, UserRoundX } from 'lucide-react';
-import type { ManagedTrip, ManagedVehicle, ManagedLocation, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
+import { CarFront, ChevronRight, CircleCheck, CirclePlay, CircleX, Clock3, CalendarClock, UserRoundX, Navigation, MapPin } from 'lucide-react';
+import type { ManagedTrip, ManagedVehicle, ManagedLocation, MeetingPlan, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
 import type { Point, RoadPlace } from '../../../packages/contracts/road.ts';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import { withinCountryExtent } from '../../../packages/geo/countries.ts';
@@ -220,7 +220,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
           {' '}{accessDistance(trip.match.dropoffDistance)} from drop-off</p>}
         {trip.verification === 'pending' && <p>Driver and vehicle review pending</p>}</div>
         <Link className="secondary" to={'/trip/' + trip.id} state={trip.match && { match:trip.match,
-          pins:trip.match.coveragePercent ? { pickup:trip.match.pickup,dropoff:trip.match.dropoff } : results.pins }}>See ride</Link></article>)}
+          pins:trip.match.coveragePercent ? { pickup:trip.match.pickup,dropoff:trip.match.dropoff } : results.pins,
+          requestedPins:results.pins,seats }}>See ride</Link></article>)}
       {results.more && <button className="secondary" disabled={searching} onClick={() => void searchDay(results.page+1,results.pins)}>Show more rides</button>}
     </section>}
   </>;
@@ -355,12 +356,18 @@ function VerifyPickup({ bookingId, tripId }: { bookingId: string; tripId: string
 
 export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const { id } = useParams();
-  const selection = useLocation().state as { match:RideMatch; pins:RidePins } | null;
-  const [seats,setSeats] = useState(1);
+  const selection = useLocation().state as { match:RideMatch; pins:RidePins; requestedPins?:RidePins; seats?:number } | null;
+  const [seats,setSeats] = useState(selection?.seats ?? 1);
   const [offerDraft,setOfferDraft]=useState<string|null>(null);
   const command = useCommand();
   const ride = useQuery({ queryKey: ['managed-trip',id,data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedTrip>('managed/trips/' + id), refetchInterval: 10000 });
+  const requestedPins=selection?.requestedPins ?? selection?.pins;
+  const canPlan=!!data.actor && !!requestedPins && !!ride.data && !ride.data.is_driver && ride.data.state==='published' &&
+    Date.parse(ride.data.departure)>Date.now() && (!ride.data.bookings?.length || ride.data.bookings[0].state==='cancelled');
+  const meetingPlan=useQuery({queryKey:['managed-meeting-plan',id,data.actor?.id,requestedPins,selection?.pins,seats],enabled:canPlan,
+    staleTime:5*60*1000,retry:false,refetchOnWindowFocus:false,
+    queryFn:({signal})=>api<MeetingPlan>('managed/trips/'+id+'/meeting-plan',{requested:requestedPins,proposed:selection?.pins,seats},undefined,signal)});
   if (!data.actor) return <SignIn/>;
   const trip = ride.data;
   if (ride.error instanceof ApiError && [403,404].includes(ride.error.status)) {
@@ -380,7 +387,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const scheduled = trip.state === 'published' && Date.parse(trip.departure)>Date.now();
   const currency=trip.currency || 'INR';
   const paid=(trip.fare_minor ?? 0)>0;
-  const listed=selection?.match.fareMinor ?? trip.fare_minor ?? 0;
+  const proposedMatch=meetingPlan.data?.match ?? selection?.match;
+  const listed=proposedMatch?.fareMinor ?? trip.fare_minor ?? 0;
   const requested=offerDraft===null ? listed : toMinor(offerDraft,currency);
   return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
     <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
@@ -403,7 +411,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         <h3>Seat requests</h3>
         {trip.bookings?.map(booking => <div className="membership-row" key={booking.id}><span>{booking.name} · {booking.seats} · {booking.state}</span>
           {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.open}/>}
-          {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment}/>}
+          {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment} confirmed={booking.state==='confirmed'}/>}
           {booking.passenger_phone && <a className="secondary" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
           {booking.state === 'confirmed' && !booking.passenger_phone && ['published','active'].includes(trip.state) && <small>Passenger hasn’t shared a phone number.</small>}
           {booking.state === 'pending' && scheduled && <div className="row-actions">
@@ -423,18 +431,24 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         {ownBooking?.dropped_off_at && <p>Dropped off at {browserDate(ownBooking.dropped_off_at)}</p>}
         {trip.driver_phone && <a className="secondary" href={'tel:' + trip.driver_phone}>Call driver</a>}
         {ownBooking?.state === 'confirmed' && !trip.driver_phone && ['published','active'].includes(trip.state) && <p>The driver hasn’t shared a phone number.</p>}
-        {ownBooking?.meeting_segment && ['pending','confirmed'].includes(ownBooking.state) && <MeetingSegment match={ownBooking.meeting_segment}/>}
+        {ownBooking?.meeting_segment && ['pending','confirmed'].includes(ownBooking.state) && <MeetingSegment match={ownBooking.meeting_segment} confirmed={ownBooking.state==='confirmed'}/>}
+        {ownBooking && ['confirmed','completed'].includes(ownBooking.state) && <RideNavigation
+          pickup={ownBooking.meeting_segment?.pickup ?? trip.pickup_point ?? trip.lines?.[0]?.[0]}
+          dropoff={ownBooking.meeting_segment?.dropoff ?? trip.dropoff_point ?? trip.lines?.at(-1)?.at(-1)}
+          destination={ownBooking.meeting_segment?.requestedPins?.dropoff}/>}
         {trip.state === 'active' && ownBooking?.state === 'confirmed' &&
           (ownBooking.picked_up_at ? <p>Pickup verified</p> : <PickupCode bookingId={ownBooking.id}/>)}
         {scheduled && (!ownBooking || ownBooking.state === 'cancelled') && data.managed?.open && <>
-          {selection?.match && <MeetingSegment match={selection.match}/>}
+          {meetingPlan.isFetching && <p role="status">Finding meeting points with the shortest walks…</p>}
+          {meetingPlan.isError && <div className="route-preview-error"><small>Walking routes are unavailable. The suggested points use straight-line distances.</small><button type="button" className="location-action" onClick={()=>void meetingPlan.refetch()}>Retry walking routes</button></div>}
+          {proposedMatch && <MeetingSegment match={proposedMatch}/>}
           <label>Seats<select value={seats} onChange={event => setSeats(Number(event.target.value))}>
             {Array.from({ length:trip.seats },(_,i) => <option key={i}>{i+1}</option>)}</select></label>
           {paid && <><label>Your offer per seat ({currency})<input type="number" inputMode="decimal" min="0" max={moneyInput(maxMinor,currency)}
             value={offerDraft ?? moneyInput(listed,currency)} step={10**(-currencyDigits(currency))} onChange={event=>setOfferDraft(event.target.value)}/></label>
             {requested!==null && <p>Proposed total for {seats} {seats===1?'seat':'seats'}: <strong>{formatContribution(requested*seats,currency)}</strong></p>}</>}
-          <button className="primary" disabled={command.busy || (paid && requested===null)} onClick={() => void command.run('managed/request',{
-            id,seats,...(selection?.pins ? { pins:selection.pins } : {}),
+          <button className="primary" disabled={command.busy || (canPlan && meetingPlan.isFetching) || (paid && requested===null)} onClick={() => void command.run('managed/request',{
+            id,seats,...(meetingPlan.data ? {meetingPlan:meetingPlan.data.token} : selection?.pins ? {pins:selection.pins,requestedPins} : {}),
             ...(paid ? {fareMinor:requested} : {}),
           })}>Request seats</button>
         </>}
@@ -451,14 +465,41 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   </>;
 }
 
-function MeetingSegment({ match }: { match:RideMatch }) {
-  return <div className="list-stack"><strong>Proposed meeting points on the route</strong>
+function MeetingSegment({ match,confirmed=false }: { match:RideMatch;confirmed?:boolean }) {
+  return <div className="list-stack"><strong>{confirmed?'Agreed meeting points':'Proposed meeting points on the route'}</strong>
     {match.coveragePercent && <small>These alternative meeting points cover about {match.coveragePercent}% of your requested route.</small>}
-    <small>Confirm a safe stopping spot together. These distances are straight-line estimates.</small>
-    {([{ label:'Pickup',point:match.pickup,distance:match.pickupDistance },
-      { label:'Drop-off',point:match.dropoff,distance:match.dropoffDistance }]).map(({ label,point:[lon,lat],distance }) =>
+    <small>Confirm a safe stopping spot together.{!match.pickupWalk || !match.dropoffWalk ? ' Unrouted distances are straight-line estimates.' : ' Walking distances follow pedestrian routes.'}</small>
+    {([{ label:'Pickup',point:match.pickup,distance:match.pickupDistance,walk:match.pickupWalk },
+      { label:'Drop-off',point:match.dropoff,distance:match.dropoffDistance,walk:match.dropoffWalk }]).map(({ label,point:[lon,lat],distance,walk }) =>
       <a className="text-link" target="_blank" rel="noreferrer" key={label}
         href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}`}>
-        {label} pin · {accessDistance(distance)} from requested location</a>)}
+        {label} pin · {walk ? `${accessDistance(walk.metres)} walk · ${Math.ceil(walk.seconds/60)} min` : `${accessDistance(distance)} from requested location`}</a>)}
   </div>;
+}
+
+function googleWalkingDirections(destination:Point,origin?:Point) {
+  const coordinates=([lon,lat]:Point)=>`${lat},${lon}`;
+  const params=new URLSearchParams({api:'1',destination:coordinates(destination),travelmode:'walking',dir_action:'navigate'});
+  if (origin) params.set('origin',coordinates(origin));
+  return 'https://www.google.com/maps/dir/?'+params.toString();
+}
+
+function RideNavigation({pickup,dropoff,destination}:{pickup?:Point;dropoff?:Point;destination?:Point}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [intent,setIntent]=useState<'pickup'|'destination'>('pickup');
+  if (!pickup || !dropoff) return null;
+  const hasFinal=!!destination && destination.some((coordinate,index)=>coordinate!==dropoff[index]);
+  const url=intent==='pickup' ? googleWalkingDirections(pickup) : googleWalkingDirections(hasFinal?destination!:dropoff,hasFinal?dropoff:undefined);
+  function open(next:'pickup'|'destination') { setIntent(next); dialog.current?.showModal(); }
+  return <section className="ride-navigation" aria-label="Walking directions">
+    <h3>Walking directions</h3>
+    <button type="button" className="secondary" onClick={()=>open('pickup')}><Navigation size={17} aria-hidden="true"/> Navigate to pickup</button>
+    <button type="button" className="secondary" onClick={()=>open('destination')}><MapPin size={17} aria-hidden="true"/> Navigate to destination</button>
+    <dialog ref={dialog} className="navigation-dialog" aria-labelledby="navigation-dialog-title">
+      <h2 id="navigation-dialog-title">{intent==='pickup'?'Directions to pickup':'Directions to destination'}</h2>
+      <p>{intent==='pickup'?'Walk from your current location to the agreed pickup point.':hasFinal?'Walk from the agreed drop-off point to your requested destination.':'Get walking directions to the agreed drop-off point.'}</p>
+      <div className="row-actions"><a className="primary" href={url} target="_blank" rel="noreferrer" onClick={()=>dialog.current?.close()}>Open Google Maps</a>
+        <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>Close</button></div>
+    </dialog>
+  </section>;
 }

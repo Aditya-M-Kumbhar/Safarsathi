@@ -42,8 +42,10 @@ export const tripSearch = z.union([
 ]);
 export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Include the country code, for example +91.').nullable() }).strict();
 export type RidePins = z.infer<typeof ridePins>;
+export interface WalkingLeg { metres:number; seconds:number }
 export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number; estimatedPickup?: string;
-  coveragePercent?: number; fareMinor?: number }
+  coveragePercent?: number; fareMinor?: number; requestedPins?:RidePins; pickupWalk?:WalkingLeg; dropoffWalk?:WalkingLeg }
+export interface MeetingPlan { match:RideMatch; token:string }
 export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 
 export interface MeetingPlace { id: string; label: string; point: Point }
@@ -54,6 +56,7 @@ export interface ManagedVehicle {
 export interface ManagedTrip {
   id: string; driver_id: string; driver?: string; pickup: string; dropoff: string; departure: string;
   arrival: string; seats: number; state: string; available?: number; is_driver?: boolean;
+  pickup_point?:Point; dropoff_point?:Point;
   vehicle?: string; plate?: string; lines?: Point[][];
   verification?: 'approved' | 'pending' | 'rejected' | 'revoked';
   match?: RideMatch;
