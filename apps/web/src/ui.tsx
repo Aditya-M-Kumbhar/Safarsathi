@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
+import { IconContext, CaretDown as ChevronDown } from '@phosphor-icons/react';
 import { api, type Bootstrap } from './api.ts';
 
 export const name = (data: Bootstrap, id: string) => data.places.find(place => place.id === id)?.name ?? id;
@@ -20,7 +20,7 @@ export function Failure({ value }: { value?: string }) {
   return value ? <p className="notice error" role="alert">{value}</p> : null;
 }
 export function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return <div className="empty"><span className="tile-icon">{icon}</span><h3>{title}</h3><p>{children}</p></div>;
+  return <div className="empty"><span className="tile-icon"><IconContext.Provider value={{weight:"duotone",size:28,"aria-hidden":true}}>{icon}</IconContext.Provider></span><h3>{title}</h3><p>{children}</p></div>;
 }
 export function PageTitle({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return <div className="page-title"><div><h1>{title}</h1><p>{description}</p></div>{action}</div>;

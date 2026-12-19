@@ -1,7 +1,7 @@
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, CarFront, Clock3, Inbox } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, CalendarBlank as CalendarDays, Car as CarFront, Clock as Clock3, Tray as Inbox } from '@phosphor-icons/react';
 import type { Booking, Ride } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap, type MyRides } from './api.ts';
 import { JourneyMap } from './map.tsx';

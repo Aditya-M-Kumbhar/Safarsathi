@@ -136,7 +136,7 @@ export class ManagedIdentity {
     const claims = await this.proof(tokens.access_token);
     const record = user.parse(await this.upstream('/user', 'GET', undefined, tokens.access_token));
     if (claims.subject !== record.id) throw authFailure();
-    const name = (record.user_metadata?.full_name || record.user_metadata?.name || '').trim().slice(0, 70) || 'SafarSathi member';
+    const name = (record.user_metadata?.full_name || record.user_metadata?.name || '').trim().slice(0, 70) || 'RideNSync member';
     const session = randomId();
     const sessionId = digest(session);
     await this.db.transaction(async tx => {
@@ -215,7 +215,7 @@ export class ManagedIdentity {
     for (const factor of factors.filter(item => item.status === 'unverified').slice(0, 5))
       await this.upstream('/factors/' + factor.id, 'DELETE', undefined, access);
     const created = z.object({ totp: z.object({ secret: z.string().regex(/^[A-Z2-7=]{8,128}$/i) }) })
-      .parse(await this.upstream('/factors', 'POST', { factor_type: 'totp', friendly_name: 'Safar Sathi' }, access));
+      .parse(await this.upstream('/factors', 'POST', { factor_type: 'totp', friendly_name: 'RideNSync' }, access));
     return { secret: created.totp.secret };
   }
 

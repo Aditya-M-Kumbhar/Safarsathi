@@ -1,8 +1,10 @@
 import { useEffect, useMemo,useRef, useState } from 'react';
-import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
+import { Crosshair as LocateFixed, MapPin, Minus, Plus } from '@phosphor-icons/react';
 import type { Place } from '../../../packages/contracts/index.ts';
 import type { Point } from '../../../packages/contracts/road.ts';
-import { wrapLongitude } from '../../../packages/geo/geometry.ts';
+import type { TrafficSnapshot } from '../../../packages/contracts/managed.ts';
+import { trafficGeometry } from '../../../packages/matching/traffic.ts';
+import { routeSegments, wrapLongitude } from '../../../packages/geo/geometry.ts';
 import { countryMap } from '../../../packages/geo/countries.ts';
 import type { Map as MapInstance, GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -17,9 +19,9 @@ const emptyPath:string[]=[];
 const emptyPins:Point[]=[];
 const emptyMarkers:JourneyMarker[]=[];
 
-export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading='Journey map',caption,realLines,pins=emptyPins,selection,country,markers=emptyMarkers,livePosition }: {
+export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading='Journey map',caption,realLines,pins=emptyPins,selection,country,markers=emptyMarkers,livePosition,traffic,routeSummary }: {
   places?: Place[]; path?: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
-  pins?: Point[]; selection?: Selection | null; country?:string; markers?:JourneyMarker[]; livePosition?:Point|null;
+  pins?: Point[]; selection?: Selection | null; country?:string; markers?:JourneyMarker[]; livePosition?:Point|null; traffic?:TrafficSnapshot|null;routeSummary?:string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const section = useRef<HTMLElement>(null);
@@ -27,6 +29,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
   const [mode, setMode] = useState<'loading' | 'live' | 'failed'>('loading');
   const [retry, setRetry] = useState(0);
   const previousLive=useRef<Point|null>(null);
+  const drawnRoute=useRef('');
   const geometryKey=useMemo(()=>JSON.stringify(realLines??[path.flatMap(id=>{
     const place=places.find(point=>point.id===id);return place?[[place.lon,place.lat] as Point]:[];
   })]),[realLines,path,places]);
@@ -61,23 +64,33 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     }, 14000);
     void import('maplibre-gl').then(({ default: lib }) => {
       if (disposed || !container.current) return;
-      map = new lib.Map({ container: container.current, style: styleUrl, center:initialCentre, zoom: initialZoom,
+      const style=styleUrl==='https://tiles.openfreemap.org/styles/liberty'?'https://tiles.openfreemap.org/styles/positron':styleUrl;
+      map = new lib.Map({ container: container.current, style, center:initialCentre, zoom: initialZoom,
         renderWorldCopies:!region || Boolean(region.bounds && (region.bounds[0]<-180 || region.bounds[2]>180)),
         maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true });
       map.once('load', () => {
         if (disposed || !map) return;
         engine.current = map;
-        map.addSource('safar-overlay', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        for (const [id, color, width] of [['safar-outline', '#fff', 9], ['safar-route', '#087f5b', 5]] as const) {
+        const colors=getComputedStyle(document.documentElement);
+        const accent=colors.getPropertyValue('--color-accent').trim(),surface=colors.getPropertyValue('--color-surface').trim();
+        map.addSource('safar-overlay', { type: 'geojson', lineMetrics:true, data: { type: 'FeatureCollection', features: [] } });
+        for (const [id, color, width] of [['safar-outline', surface, 9], ['safar-route', accent, 5]] as const) {
           map.addLayer({ id, type: 'line', source: 'safar-overlay',
             filter: ['==', ['geometry-type'], 'LineString'],
             layout: { 'line-join': 'round', 'line-cap': 'round' },
             paint: { 'line-color': color, 'line-width': width, ...(demo ? { 'line-dasharray': [2, 2] } : {}) } });
         }
+        map.addSource('ridensync-traffic',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addLayer({id:'ridensync-traffic',type:'line',source:'ridensync-traffic',layout:{'line-join':'round','line-cap':'round'},
+          paint:{'line-width':5,'line-color':['match',['get','state'],'clear',colors.getPropertyValue('--color-success').trim(),'slow',colors.getPropertyValue('--color-warning').trim(),colors.getPropertyValue('--color-danger').trim()]}});
         map.addLayer({ id: 'safar-pins', type: 'circle', source: 'safar-overlay',
-          filter: ['==', ['geometry-type'], 'Point'],
-          paint: { 'circle-color': ['match',['get','kind'],'pickup','#087f5b','dropoff','#264d77','completed','#84938a','start','#436050','destination','#113b59','meeting','#a66a1b',['match', ['get', 'index'], 0, '#087f5b', '#113b59']],
-            'circle-radius': 8, 'circle-stroke-width': 3, 'circle-stroke-color': '#fff' } });
+          filter: ['all',['==',['geometry-type'],'Point'],['!', ['any',['==',['get','kind'],'destination'],['==',['get','kind'],'dropoff'],['==',['get','index'],1]]]],
+          paint: { 'circle-color': ['match',['get','kind'],'completed',colors.getPropertyValue('--color-muted').trim(),accent],
+            'circle-radius': 8, 'circle-stroke-width': 3, 'circle-stroke-color': surface } });
+        const canvas=document.createElement('canvas'); canvas.width=28; canvas.height=28;
+        const ctx=canvas.getContext('2d');
+        if(ctx){ctx.fillStyle=surface;ctx.beginPath();ctx.roundRect(1,1,26,26,7);ctx.fill();ctx.fillStyle=accent;ctx.beginPath();ctx.roundRect(4,4,20,20,5);ctx.fill();map.addImage('ridensync-destination',ctx.getImageData(0,0,28,28),{pixelRatio:1.5});}
+        map.addLayer({id:'safar-square',type:'symbol',source:'safar-overlay',filter:['all',['==',['geometry-type'],'Point'],['any',['==',['get','kind'],'destination'],['==',['get','kind'],'dropoff'],['==',['get','index'],1]]],layout:{'icon-image':'ridensync-destination','icon-allow-overlap':true}});
         map.addSource('safar-live-position',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
         map.addLayer({id:'safar-live-driver',type:'circle',source:'safar-live-position',paint:{'circle-radius':10,'circle-color':'#1569bf','circle-stroke-width':3,'circle-stroke-color':'#fff'}});
         if (region?.bounds && !demo) {
@@ -91,7 +104,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
         setMode('live');
       });
     }).catch(() => { if (!disposed) setMode('failed'); });
-    return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; previousLive.current=null; };
+    return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; previousLive.current=null; drawnRoute.current=''; };
     // A route is either a road route or an explicitly labelled demo overlay for the lifetime of this map.
   }, [styleUrl, retry, demo, initialZoom,country]);
 
@@ -119,7 +132,16 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
       ...stops.map((point, index) => ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'Point' as const, coordinates: point } })),
       ...markerList.map(marker=>({type:'Feature' as const,properties:{kind:marker.kind},geometry:{type:'Point' as const,coordinates:marker.point}})),
     ] });
-    if (selecting) return;
+    let frame=0;
+    if(!demo && drawnRoute.current!==geometryKey && lines.length && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+      drawnRoute.current=geometryKey; const start=performance.now(); const colors=getComputedStyle(document.documentElement);
+      const accent=colors.getPropertyValue('--color-accent').trim(),surface=colors.getPropertyValue('--color-surface').trim();
+      const draw=(now:number)=>{const progress=Math.min(1,(now-start)/400);const ease=1-Math.pow(1-progress,3);
+        for(const [id,color] of [['safar-route',accent],['safar-outline',surface]] as const)map.setPaintProperty(id,'line-gradient',['step',['line-progress'],color,Math.max(.001,ease),'rgba(0,0,0,0)']);
+        if(progress<1)frame=requestAnimationFrame(draw);else for(const id of ['safar-route','safar-outline'])map.setPaintProperty(id,'line-gradient',null);
+      };frame=requestAnimationFrame(draw);
+    }
+    if (selecting) return ()=>cancelAnimationFrame(frame);
     const extent = points.length ? [...points, ...explicit,...markerList.map(marker=>marker.point)] : [...stops,...markerList.map(marker=>marker.point)];
     if (extent.length > 1) {
       let [west, south] = extent[0];
@@ -130,7 +152,36 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
       }
       map.fitBounds([[west, south], [east, north]], { padding: 65, maxZoom: 16.25, duration: 0 });
     } else if (extent[0]) map.jumpTo({ center: extent[0], zoom: Math.max(map.getZoom(), 15.5) });
+    return ()=>{cancelAnimationFrame(frame);if(frame&&engine.current===map)for(const id of ['safar-route','safar-outline'])map.setPaintProperty(id,'line-gradient',null);};
   }, [geometryKey, pinsKey, markersKey, mode, selecting]);
+
+  useEffect(()=>{
+    const map=engine.current;
+    if(!map||mode!=='live'||!routeSummary||selecting)return;
+    const segments=routeSegments(JSON.parse(geometryKey) as Point[][]),last=segments.at(-1);
+    if(!last)return;
+    const middle=(last.start+last.length)/2,segment=segments.find(value=>value.start+value.length>=middle);
+    if(!segment)return;
+    const fraction=(middle-segment.start)/segment.length;
+    let marker:import('maplibre-gl').Marker|undefined;let disposed=false;
+    void import('maplibre-gl').then(({default:lib})=>{
+      if(disposed)return;
+      const tag=document.createElement('span');tag.className='map-route-label';tag.textContent=routeSummary;
+      marker=new lib.Marker({element:tag,offset:[0,-18]}).setLngLat([wrapLongitude(segment.from[0]+segment.deltaLon*fraction),segment.from[1]+segment.deltaLat*fraction]).addTo(map);
+    }).catch(()=>{});
+    return()=>{disposed=true;marker?.remove();};
+  },[geometryKey,routeSummary,mode,selecting]);
+
+  const trafficKey=useMemo(()=>JSON.stringify(traffic??null),[traffic]);
+  useEffect(()=>{
+    const source=engine.current?.getSource<GeoJSONSource>('ridensync-traffic');
+    if(!source||mode!=='live')return;
+    const lines=JSON.parse(geometryKey) as Point[][];
+    const anchor=lines[0]?.[0]?.[0]??0;
+    const data=trafficGeometry(lines,JSON.parse(trafficKey));
+    source.setData({type:'FeatureCollection',features:data.map(section=>({type:'Feature',properties:{state:section.state},
+      geometry:{type:'LineString',coordinates:section.points.map(([lon,lat])=>[anchor+wrapLongitude(lon-anchor),lat])}}))});
+  },[geometryKey,trafficKey,mode]);
 
   useEffect(()=>{
     const source=engine.current?.getSource<GeoJSONSource>('safar-live-position');
@@ -176,7 +227,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     <div className={`live-map ${mode === 'live' ? 'shown' : ''}`} ref={container} aria-hidden={mode !== 'live'}/>
     <div className="map-heading"><MapPin size={17}/><span><strong>{region?.name ?? heading}</strong>{caption && <small>{caption}</small>}</span></div>
     {mode !== 'live' && <div className="map-placeholder" role="status">
-      {mode === 'loading' ? 'Loading street map…' : <div><p>The street map is unavailable.</p>
+      {mode === 'loading' ? <div className="loading-map"><span aria-hidden="true"/><p>Loading street map…</p></div> : <div><p>The street map is unavailable.</p>
         <button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Retry map</button>
         <a className="text-link" href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">Open OpenStreetMap</a>
       </div>}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowDownUp, ArrowRight, CarFront, Globe2, Route, Search } from 'lucide-react';
+import { ArrowsDownUp as ArrowDownUp, ArrowRight, Car as CarFront, Globe as Globe2, Path as Route, MagnifyingGlass as Search } from '@phosphor-icons/react';
 import { shortestPath, type Path } from '../../../packages/geo/index.ts';
 import { fixtureEdges } from '../../../packages/test-fixtures/index.ts';
 import { scheduledDates } from '../../../packages/geo/schedules.ts';

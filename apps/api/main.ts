@@ -14,6 +14,7 @@ import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
 import { DriverOperations } from './drivers.ts';
 import { ManagedTrips } from './managed-trips.ts';
+import { TrafficIntelligence } from './traffic.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
 import { isCountryCode } from '../../packages/geo/countries.ts';
@@ -36,8 +37,9 @@ async function localKey() {
 const key = config.identity ? config.identity.csrfKey : await localKey();
 const market = new Market(db, config.identity?.inviteKey || key);
 const drivers = new DriverOperations(db);
+const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
 const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
-  (id,point)=>roadProvider().nearbyLabel(id,point));
+  (id,point)=>roadProvider().nearbyLabel(id,point),traffic);
 if (!identity) await market.seed();
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }
@@ -370,7 +372,7 @@ server.use((req, res, next) => {
     const localDirect = ['localhost:' + config.port, '127.0.0.1:' + config.port].includes(forwarded || '');
     const directOrigin = 'http://' + forwarded;
     if (!origin || (origin !== config.origin && !(!identity && localDirect && origin === directOrigin))) {
-      res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the SafarSathi app.' });
+      res.status(403).json({ code: 'ORIGIN_REJECTED', message: 'This request must come from the RideNSync app.' });
       return;
     }
     const publicRoadLookup = req.path === '/api/v1/road/places' || req.path === '/api/v1/road/preview';
@@ -403,7 +405,7 @@ server.use(async (req, res, next) => {
 });
 await app.init();
 await app.listen(config.port, config.host);
-console.log(`SafarSathi ${config.mode} API listening on ${config.host}:${config.port}`);
+console.log(`RideNSync ${config.mode} API listening on ${config.host}:${config.port}`);
 let dispatch: Promise<void> | undefined;
 function flushOutbox() {
   if (dispatch) return;
@@ -416,6 +418,8 @@ dispatcher.unref();
 const cleanup = setInterval(() => {
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
     .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));
+  void db.query("DELETE FROM traffic_observations WHERE observed_at < clock_timestamp()-interval '30 minutes'")
+    .catch(() => console.error(JSON.stringify({operation:'delete_expired_traffic_observations'})));
 }, 60000);
 cleanup.unref();
 flushOutbox();

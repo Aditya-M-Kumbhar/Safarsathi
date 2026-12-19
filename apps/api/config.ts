@@ -49,10 +49,14 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (geoBudget.guestDaily >= geoBudget.daily)
     throw new Error('GEOAPIFY_GUEST_DAILY_CREDITS must leave credits for signed-in routing.');
 
+  const valhalla=env.VALHALLA_URL?new URL(env.VALHALLA_URL):undefined;
+  if(valhalla&&(!['http:','https:'].includes(valhalla.protocol)||valhalla.username||valhalla.password||valhalla.search||valhalla.hash||!env.VALHALLA_GRAPH_VERSION||!/^[a-zA-Z0-9._-]{1,50}$/.test(env.VALHALLA_GRAPH_VERSION)))
+    throw new Error('VALHALLA_URL requires a valid service URL and VALHALLA_GRAPH_VERSION.');
+  const trafficGraph=valhalla?{url:valhalla.href.endsWith('/')?valhalla.href:valhalla.href+'/',graph:env.VALHALLA_GRAPH_VERSION!}:undefined;
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget };
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph };
   if (fixture) return { ...base, identity: null };
 
   function required(key: string) {

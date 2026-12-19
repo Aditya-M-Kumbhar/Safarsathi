@@ -15,6 +15,7 @@ import type { Database, DatabaseQuery } from './db.ts';
 import type { Market } from './market.ts';
 import { DomainError } from './market.ts';
 import { blocked, cancelManagedTrip, databaseTime, forbidden, managedEvent, missing } from './drivers.ts';
+import type { TrafficIntelligence, Probe } from './traffic.ts';
 
 type Row = Record<string, unknown>;
 type Trip = Row & { id: string; driver_id: string; verification_revision: number; pickup_id: string; dropoff_id: string;
@@ -104,7 +105,7 @@ export class ManagedTrips {
   private readonly landmarkLabels=new Map<string,{expires:number;label:Promise<string|undefined>}>();
 
   constructor(private readonly db: Database, private readonly market: Market, private readonly router: (actor: string) => RoutingPort,
-    private readonly pickupSecret: string,private readonly landmark?:(actor:string,point:Point)=>Promise<string|undefined>) {}
+    private readonly pickupSecret: string,private readonly landmark?:(actor:string,point:Point)=>Promise<string|undefined>,private readonly traffic?:TrafficIntelligence) {}
 
   async points() {
     return (await this.db.query(`SELECT id,label,jsonb_build_array(lon,lat) AS point FROM meeting_points
@@ -520,13 +521,15 @@ export class ManagedTrips {
       const start = now;
       for (const participant of [actor.id,...confirmed.map(row => row.passenger_id)])
         await this.checkOverlap(tx,participant,start,arrival,id);
-      await tx.query("UPDATE managed_trips SET state='active',departure=$2,arrival=$3 WHERE id=$1", [id,start,arrival]);
+      const sharingId=randomUUID();
+      await tx.query("UPDATE managed_trips SET state='active',departure=$2,arrival=$3,sharing_epoch=$4 WHERE id=$1", [id,start,arrival,sharingId]);
       const pending=(await tx.query<{passenger_id:string}>("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending' RETURNING passenger_id", [id])).rows;
       if (confirmed.length) await managedEvent(tx,'ManagedTripStarted',id,confirmed.map(row=>row.passenger_id));
       if (pending.length) await managedEvent(tx,'ManagedBookingDeclined',id,pending.map(row=>row.passenger_id));
+      return {id,sharingId};
     } else if (action === 'finish') {
       if (trip.state !== 'active') throw blocked('This ride is not active.');
-      await tx.query("UPDATE managed_trips SET state='completed' WHERE id=$1", [id]);
+      await tx.query("UPDATE managed_trips SET state='completed',sharing_epoch=NULL WHERE id=$1", [id]);
       const finished=(await tx.query<{passenger_id:string}>(`UPDATE managed_trip_bookings SET state=CASE WHEN picked_up_at IS NULL THEN 'no-show' ELSE 'completed' END,
         dropped_off_at=CASE WHEN picked_up_at IS NOT NULL THEN clock_timestamp() END
         WHERE trip_id=$1 AND state='confirmed' RETURNING passenger_id`, [id])).rows;
@@ -547,25 +550,34 @@ export class ManagedTrips {
 
   async updateLocation(actor: Actor, id: string, body: unknown) {
     const value = tripLocation.parse(body);
-    return this.db.transaction(async tx => {
+    const updated=await this.db.transaction(async tx => {
       const trip = (await tx.query<Trip>('SELECT * FROM managed_trips WHERE id=$1 AND driver_id=$2 FOR UPDATE', [id,actor.id])).rows[0];
       if (!trip || trip.state !== 'active' || trip.sharing_epoch !== value.sharingId) throw missing();
       const now = await databaseTime(tx);
       const captured = new Date(value.capturedAt);
       if (now.getTime() > trip.arrival.getTime()+4*3600000 || captured.getTime()<now.getTime()-45*1000 || captured.getTime()>now.getTime()+15*1000)
         throw blocked('This location update is outside the active tracking window.');
+      const previous=this.traffic?(await tx.query<{lon:number;lat:number;accuracy:number;captured_at:Date}>(
+        'SELECT lon,lat,accuracy,captured_at FROM managed_trip_location WHERE trip_id=$1',[id])).rows[0]:undefined;
       const result = await tx.query(`INSERT INTO managed_trip_location(trip_id,lon,lat,accuracy,captured_at)
         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (trip_id) DO UPDATE
         SET lon=EXCLUDED.lon,lat=EXCLUDED.lat,accuracy=EXCLUDED.accuracy,captured_at=EXCLUDED.captured_at,received_at=clock_timestamp()
         WHERE managed_trip_location.captured_at<EXCLUDED.captured_at
         AND managed_trip_location.received_at<=clock_timestamp()-interval '4 seconds' RETURNING trip_id`,
       [id,...value.point,value.accuracy,captured]);
-      return { accepted: Boolean(result.rows.length) };
+      const accepted=Boolean(result.rows.length);
+      if(!accepted||!previous)return {accepted};
+      const stops=(await tx.query<{start:number|string|null;end:number|string|null}>(`SELECT segment_start_mm AS start,segment_end_mm AS end FROM managed_trip_bookings
+        WHERE trip_id=$1 AND state IN ('confirmed','completed')`,[id])).rows.flatMap(row=>[row.start,row.end]).filter(value=>value!==null).map(value=>Number(value)/1000);
+      const probe:Probe={point:[previous.lon,previous.lat],accuracy:previous.accuracy,capturedAt:previous.captured_at};
+      return {accepted,route:trip.route,previous:probe,current:{point:value.point,accuracy:value.accuracy,capturedAt:captured},stops};
     });
+    if(updated.route&&updated.previous&&updated.current&&updated.stops)this.traffic?.record(actor.id,updated.route,updated.previous,updated.current,updated.stops);
+    return {accepted:updated.accepted};
   }
 
   async location(actor: Actor, id: string) {
-    const row = (await this.db.query(`SELECT t.state,l.captured_at AS last_updated_at,CASE WHEN l.received_at>clock_timestamp()-interval '30 seconds'
+    const row = (await this.db.query(`SELECT t.state,t.route,l.captured_at AS last_updated_at,CASE WHEN l.received_at>clock_timestamp()-interval '30 seconds'
       AND t.arrival>clock_timestamp()-interval '4 hours' THEN
       jsonb_build_object('point',jsonb_build_array(l.lon,l.lat),'accuracy',l.accuracy,'capturedAt',l.captured_at) END AS position
       FROM managed_trips t LEFT JOIN managed_trip_location l ON l.trip_id=t.id
@@ -574,7 +586,8 @@ export class ManagedTrips {
         SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=$1 AND b.state='confirmed'))`,
     [actor.id,id])).rows[0];
     if (!row) throw missing();
-    return { position: row.position || null,lastUpdatedAt:row.last_updated_at ?? null };
+    const traffic=this.traffic?.snapshot(id,row.route as RoadRoute)??null;
+    return { position: row.position || null,lastUpdatedAt:row.last_updated_at ?? null,traffic };
   }
 
   private pickupPin(bookingId: string, bucket: number) {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Compass, Home, UsersRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Compass, House as Home, Users as UsersRound } from '@phosphor-icons/react';
 import type { Membership } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Empty, Failure, formatDate, PageTitle, useCommand } from './ui.tsx';

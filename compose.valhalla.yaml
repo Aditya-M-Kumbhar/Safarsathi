@@ -1,0 +1,13 @@
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    environment:
+      tile_urls: ${VALHALLA_OSM_EXTRACT:?Set an OSM PBF extract URL for the service region}
+      server_threads: '2'
+    volumes:
+      - valhalla-graph:/custom_files
+    ports:
+      - '127.0.0.1:8002:8002'
+    restart: unless-stopped
+volumes:
+  valhalla-graph:

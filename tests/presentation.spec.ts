@@ -1,0 +1,27 @@
+import { expect,test } from '@playwright/test';
+
+test('RideNSync map-first layout fits desktop, tablet and mobile screens',async({page},testInfo)=>{
+  const bootstrap=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...bootstrap,roadPreview:true,
+    actor:{id:'10000000-0000-4000-8000-000000000001',name:'Aarav',verified:false},managed:{open:true}}}));
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Find a ride',exact:true})).toBeVisible();
+  await page.getByLabel('Search country').selectOption('in');
+  // A screenshot can use live public map tiles, or show the honest map loading or retry state.
+  await page.getByRole('region',{name:'Journey map'}).getByRole('button',{name:'Zoom in'}).waitFor({timeout:16000}).catch(()=>{});
+  await page.evaluate(()=>document.fonts.ready);
+  for(const [width,height] of [[1440,900],[768,1024],[390,844]]){
+    await page.setViewportSize({width,height});
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    await expect(page.locator('.brand-wordmark')).toBeVisible();
+    await page.waitForTimeout(650);
+    await page.screenshot({path:testInfo.outputPath(`ridensync-${width}.png`)});
+  }
+  const sheet=page.locator('.planner-sheet');
+  const handle=page.getByRole('button',{name:'Resize journey panel, half'});
+  await handle.click();await expect(sheet).toHaveAttribute('data-level','full');
+  await page.getByRole('button',{name:'Resize journey panel, full'}).click();await expect(sheet).toHaveAttribute('data-level','peek');
+  await page.getByRole('button',{name:'Resize journey panel, peek'}).click();await expect(sheet).toHaveAttribute('data-level','half');
+  await expect(page.getByRole('link',{name:'Contact us'})).toHaveAttribute('href','mailto:ridensyncofficial@gmail.com');
+});

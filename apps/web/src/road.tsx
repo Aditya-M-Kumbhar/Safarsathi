@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, LocateFixed, MapPin, ChevronDown, X } from 'lucide-react';
+import { ArrowRight, Crosshair as LocateFixed, MapPin, CaretDown as ChevronDown, X } from '@phosphor-icons/react';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import { withinCountryExtent } from '../../../packages/geo/countries.ts';
 import type { Point, RoadPlace, RoadRoute, RoadDraft } from '../../../packages/contracts/road.ts';
 import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
-import { browserDate, browserInput, browserInstant, Failure, PageTitle, useCommand } from './ui.tsx';
+import { browserDate, browserInput, browserInstant, Failure, useCommand } from './ui.tsx';
+import { PlannerSheet } from './planner-sheet.tsx';
 import { CountrySelect, initialCountry } from './country.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
@@ -105,9 +106,9 @@ export function Address({ label, field, canSearch, picking, locate, country, onT
     },{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
   }
   return <div className="address-field">
-    <label htmlFor={inputId}>{label}</label>
+    <label className="address-label" htmlFor={inputId}>{label}</label>
     <div className="address-box">
-      <div className="address-input"><MapPin size={18} aria-hidden="true"/>
+      <div className="address-input"><span aria-hidden="true" className={"endpoint-mark"+(/destination|drop-off/i.test(label)?" destination-mark":"")}/>
       <input id={inputId} value={field.text} autoComplete="off" maxLength={120}
         role="combobox" aria-autocomplete="list" aria-controls={suggestionsId} aria-describedby={point ? coordinatesId : undefined}
         aria-expanded={items.length > 0} aria-activedescendant={active ? suggestionsId + '-' + highlight : undefined}
@@ -120,11 +121,20 @@ export function Address({ label, field, canSearch, picking, locate, country, onT
           if (event.key === 'ArrowDown') { event.preventDefault(); setHighlight(index => (index + 1) % items.length); }
           if (event.key === 'ArrowUp') { event.preventDefault(); setHighlight(index => (index <= 0 ? items.length : index) - 1); }
           if (event.key === 'Enter') { event.preventDefault(); confirm(active ?? items[0]); }
-        }}/>{field.text && <button type="button" className="clear-address" aria-label={'Clear '+label.toLowerCase()} onClick={()=>{setHighlight(-1);onText('');}}><X size={16}/></button>}</div>
+        }}/>{field.text && <button type="button" className="clear-address" aria-label={'Clear '+label.toLowerCase()} onClick={()=>{setHighlight(-1);onText('');}}><X size={16}/></button>}
+        <div className="address-input-actions">
+          {locate && <button type="button" className="location-action" title="Use current location" aria-label="Use current location" disabled={locating} onClick={useCurrentLocation}>
+            <LocateFixed size={20}/><span className="sr-only">{locating?'Locating…':'Use current location'}</span>
+          </button>}
+          <button type="button" className="location-action" title="Pick on map" aria-label={'Pick ' + label.toLowerCase() + ' on map'} aria-pressed={picking} onClick={onPick}>
+            <MapPin size={20}/><span className="sr-only">{picking ? 'Selecting on map' : 'Pick on map'}</span>
+          </button>
+        </div>
+      </div>
       {point && <small className="address-coordinates" id={coordinatesId} role="status">{field.place?.id.startsWith('pin:') ? 'Pin set' : 'Location set'}{' · '}
         Lat {point[1].toFixed(6)} · Lng {point[0].toFixed(6)}</small>}
     </div>
-    {enabled && results.isFetching && <small role="status">Searching addresses…</small>}
+    {enabled && results.isFetching && <small role="status">Searching addresses…<span className="suggestion-skeleton" aria-hidden="true"/></small>}
     <ul className="suggestions" role="listbox" id={suggestionsId} aria-label={label + ' suggestions'} hidden={!items.length}>
       {items.map((place, index) => <li key={place.id} role="presentation"><button type="button" tabIndex={-1}
         role="option" id={suggestionsId + '-' + index} aria-selected={highlight === index}
@@ -132,15 +142,9 @@ export function Address({ label, field, canSearch, picking, locate, country, onT
     </ul>
     {enabled && results.data?.length === 0 && <small>No addresses found. Try a nearby landmark or a different spelling.</small>}
     {enabled && <Failure value={results.error?.message}/>}
-    <div className="address-actions">
-      {locate && <button type="button" className="location-action" disabled={locating} onClick={useCurrentLocation}><LocateFixed size={17}/>{locating?'Locating…':'Use current location'}</button>}
-      <button type="button" className="location-action" aria-label={'Pick ' + label.toLowerCase() + ' on map'} aria-pressed={picking} onClick={onPick}>
-        <MapPin size={17}/>{picking ? 'Selecting on map' : 'Pick on map'}
-      </button>
-      </div>
     <Failure value={locationError}/>
     <details className="manual-pins">
-      <summary aria-label={'Enter '+label.toLowerCase()+' coordinates'}>Enter coordinates <ChevronDown size={15} aria-hidden="true"/></summary>
+      <summary title="Enter coordinates" aria-label={'Enter '+label.toLowerCase()+' coordinates'}>Enter coordinates <ChevronDown size={15} aria-hidden="true"/></summary>
       <CoordinateEntry key={field.place ? field.place.id + ':' + point?.join(',') : 'empty'}
         label={label} point={point} confirm={onCoordinates}/>
     </details>
@@ -240,19 +244,18 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   const pins = (comparing && !selected ? [start, end, riderOrigin, riderDestination] : [start, end])
     .flatMap(place => place ? [place.point] : []);
   return <>
-    {home ? <div className="hero-heading"><h1>Find your next carpool</h1><p>Choose your pickup and destination.</p></div> :
-      <PageTitle title={offer ? 'Plan a ride to offer' : 'Plan a journey'} description="Search addresses worldwide or place pins on the street map."/>}
-    <div className="journey-grid">
-      <section className="search-panel">
+    <div className="journey-grid planner-workspace">
+      <PlannerSheet><section className="search-panel">
+        <h1 className="planner-title">{home ? "Find a ride" : offer ? "Plan a ride to offer" : "Plan a journey"}</h1>
         <nav className="trip-tabs" aria-label="Choose a journey action">
-          <NavLink end to="/find" className={!offer ? 'selected' : ''}>Find a ride</NavLink>
-          <NavLink end to="/offer/new" className={offer ? 'selected' : ''}>Offer a ride</NavLink>
+          <NavLink end to="/find" className={!offer ? 'selected' : ''} aria-label="Find a ride">Find</NavLink>
+          <NavLink end to="/offer/new" className={offer ? 'selected' : ''} aria-label="Offer a ride">Offer</NavLink>
         </nav>
         <form className="search-form" onSubmit={submit}>
           <fieldset className="journey-fields" disabled={busy}>
             <legend>{comparing ? 'Driver’s journey' : 'Your journey'}</legend>
             <CountrySelect country={country} onChange={value=>{ setCountry(value);setFields(emptyFields());setPicking(null);clearResult(); }}/>
-            {address('pickup')}{address('destination')}
+            <div className="connected-addresses">{address('pickup')}{address('destination')}</div>
             {canRoute && <label className="check"><input type="checkbox" checked={comparing} onChange={event => { setComparing(event.target.checked); setPicking(null); clearResult(); }}/>
               Compare with a second journey</label>}
             {comparing && !offer && <label>Driver departs<input type="datetime-local" value={departure} onChange={event => { setDeparture(event.target.value); clearResult(); }} required/></label>}
@@ -265,7 +268,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
           {data.roadPreview ? <button className="primary wide" disabled={busy || routeQuery.isFetching || !!picking || !start || !end || (comparing && (!riderOrigin || !riderDestination))}>
             {busy || routeQuery.isFetching ? 'Calculating…' : comparing ? 'Compare journeys' : route ? 'View route on map' : routeQuery.isError ? 'Retry road route' : 'Preview road route'} <ArrowRight className="end-icon" size={17}/>
           </button> :
-            <p className="booking-note">Map pins and coordinates are available. Address search and road estimates are pending provider setup.</p>}
+            <p className="booking-note">Choose locations directly on the map or enter coordinates.</p>}
           {picking && <p role="status">Select {labels[picking].toLowerCase()} on the map.</p>}
           <Failure value={error}/>
           {!comparing && <Failure value={routeQuery.error?.message}/>}
@@ -287,8 +290,9 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
           {draftNote && <p role="status">{draftNote}</p>}
           <Failure value={command.failure}/>
         </section>}
-      </section>
+      </section></PlannerSheet>
       <JourneyMap realLines={lines} pins={selected ? [] : pins} styleUrl={data.mapStyle} heading="Journey map" country={country}
+        routeSummary={route?`${km(route.metres)} km · ${mins(route.seconds)} min`:undefined}
         caption={route ? `${km(route.metres)} km · ${mins(route.seconds)} min` : lines.length ? 'Estimated road route' : routeQuery.isFetching ? 'Calculating route…' : 'Street map'}
         selection={picking ? { label: labels[picking], point: fields[picking].place?.point,
           onPick: point => selectPoint(picking, point), onCancel: () => setPicking(null) } : null}/>

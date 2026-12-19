@@ -16,7 +16,7 @@ export function initialCountry() {
 }
 
 export function CountrySelect({ country,onChange }: { country:string;onChange:(value:string)=>void }) {
-  return <label>Search country<select value={country} onChange={event=>{
+  return <label className="country-chip"><span className="sr-only">Search country</span><select value={country} onChange={event=>{
     try { localStorage.setItem('safar-country-preference',JSON.stringify({zone:deviceZone,country:event.target.value})); } catch { /* Storage is optional. */ }
     onChange(event.target.value);
   }}>

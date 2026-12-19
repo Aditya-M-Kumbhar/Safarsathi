@@ -150,7 +150,7 @@ test('homepage date browsing suggests the next available date and opens the ride
   await expect(page.getByRole('button',{name:'Travel today'})).toHaveAttribute('aria-pressed','true');
   await page.getByLabel('Travel date').fill('2099-01-10');
   await expect(page.getByRole('button',{name:'Travel today'})).toHaveAttribute('aria-pressed','false');
-  await page.getByRole('button',{ name:'Show all rides for this date' }).click();
+  await page.getByRole('button',{ name:'Search rides' }).click();
   await expect(page.getByRole('heading',{ name:'Available rides',exact:true })).toBeVisible();
   await expect(page.getByRole('heading',{ name:'Rides on nearby dates' })).toBeVisible();
   await expect(page.getByText('No rides with 1 seat available on 2099-01-10.')).toBeVisible();
@@ -199,7 +199,7 @@ test('a shared route shows alternate meeting pins and requests seats for that se
     await page.getByRole('combobox',{ name:field }).fill(query);
     await page.getByRole('option',{ name:places[query].label }).click();
   }
-  await page.getByRole('button',{ name:'Find matching rides' }).click();
+  await page.getByRole('button',{ name:'Search rides' }).click();
   await expect(page.getByText('About 90% of your route',{ exact:false })).toBeVisible();
   await page.getByRole('link',{ name:'See ride' }).click();
   await expect(page.getByText('These alternative meeting points cover about 90%',{ exact:false })).toBeVisible();
@@ -294,7 +294,7 @@ test('a passenger receives a live price offer and accepts the current per-seat a
   {timeout:10000}).toBe(true);
 });
 
-test('a managed driver explicitly shares GPS and can finish the ride from the browser', async ({ page, context }) => {
+test('a managed driver automatically shares permitted GPS and can finish the ride from the browser', async ({ page, context }) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ longitude:73.85,latitude:18.53,accuracy:18 });
   const fixture = await (await page.request.get('/api/v1/bootstrap')).json();
@@ -324,7 +324,7 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
     return route.fulfill({ json:{ position:null,lastUpdatedAt:new Date(Date.now()-120000).toISOString() } });
   });
   await page.route('**/api/v1/commands/managed/share-start', route => {sharing=sharingId;return route.fulfill({ json:{ id:tripId,sharingId } });});
-  await page.route('**/api/v1/commands/managed/start', route => { state='active'; return route.fulfill({ json:{ id:tripId } }); });
+  await page.route('**/api/v1/commands/managed/start', route => { state='active'; sharing=sharingId; return route.fulfill({ json:{ id:tripId,sharingId } }); });
   await page.route('**/api/v1/commands/managed/drop-off', route => {
     expect(route.request().postDataJSON()).toEqual({ id:sharingId });
     bookingState='completed';
@@ -332,26 +332,24 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
   });
   await page.route('**/api/v1/commands/managed/finish', route => { state='completed';sharing=null; return route.fulfill({ json:{ id:tripId } }); });
   await page.goto('/trip/' + tripId);
+  const tracked = page.waitForRequest(request => request.url().endsWith('/location') && request.method()==='POST');
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Start ride',exact:true}).click();
+  await tracked;
   await expect(page.getByRole('heading',{name:'Your journey is ready'})).toBeVisible();
   const initialMaps=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
   expect(initialMaps.searchParams.get('origin')).toBe('18.53,73.85');
   expect(initialMaps.searchParams.get('travelmode')).toBe('driving');
-  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
+  await page.getByRole('button',{name:'Continue in RideNSync'}).click();
   await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
   await page.getByLabel('Navigation mode').selectOption('two-wheeler');
   expect(new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!).searchParams.get('travelmode')).toBe('two-wheeler');
-  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
+  await page.getByRole('button',{name:'Continue in RideNSync'}).click();
   await page.reload();
   await expect(page.getByRole('heading',{name:'Your journey is ready'})).toHaveCount(0);
   await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
   await expect(page.getByLabel('Navigation mode')).toHaveValue('two-wheeler');
-  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
-  await expect(page.getByRole('button',{name:'Share my location'})).toBeVisible();
-  const tracked = page.waitForRequest(request => request.url().endsWith('/location') && request.method()==='POST');
-  await page.getByRole('button',{name:'Share my location'}).click();
-  await tracked;
+  await page.getByRole('button',{name:'Continue in RideNSync'}).click();
   await expect(page.getByRole('button',{name:'Stop location sharing'})).toBeVisible();
   await expect(page.getByText(/Location update delayed · last received/)).toBeVisible();
   const recovered=page.waitForRequest(request=>request.url().endsWith('/location')&&request.method()==='POST');

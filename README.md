@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="apps/web/public/safar-sathi.png" alt="Safar Sathi logo" width="112">
+  <img src="apps/web/public/ridensync.png" alt="RideNSync logo" width="112">
 </p>
 
-<h1 align="center">Safar Sathi</h1>
+<h1 align="center">RideNSync</h1>
 
 <p align="center">Find a free carpool for a local or long-distance journey.</p>
 
@@ -21,7 +21,7 @@
 
 ## One seat, two bookings
 
-![Animated Safar Sathi booking example showing one seat reserved from A to B, released at B, then reused from B to C. An overlapping A-to-C request is rejected.](docs/assets/seat-reuse.gif)
+![Animated RideNSync booking example showing one seat reserved from A to B, released at B, then reused from B to C. An overlapping A-to-C request is rejected.](docs/assets/seat-reuse.gif)
 
 Two riders can book the same seat on adjacent stretches of a trip. At confirmation, the server rechecks the busiest part of the requested segment inside a PostgreSQL transaction. At pickup, it also checks how many passengers have actually boarded.
 
@@ -54,7 +54,7 @@ The hosted deployment runs in pilot mode. Benchmark figures describe synthetic w
 
 ## Android app
 
-Safar Sathi for Android uses the hosted site in a Trusted Web Activity. It shares the same accounts, rides, and maps as the website and requires a network connection. The APK supports Android 7.0 and later. A Trusted Web Activity-compatible browser such as Chrome provides the full-screen experience.
+RideNSync for Android uses the hosted site in a Trusted Web Activity. It shares the same accounts, rides, and maps as the website and requires a network connection. The APK supports Android 7.0 and later. A Trusted Web Activity-compatible browser such as Chrome provides the full-screen experience.
 
 [Build and verify the Android APK](android/README.md).
 

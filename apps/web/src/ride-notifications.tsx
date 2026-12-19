@@ -61,14 +61,14 @@ async function showBrowserAlert(item:RideNotification,actor:string) {
   if (permissionState()!=='granted' || !alertsEnabled(actor)) return;
   const body=notificationText[item.kind] || 'Ride update';
   const target='/trip/'+item.target_id;
-  const options={body,tag:'safar-'+item.event_id,icon:'/safar-sathi.png',data:{target}};
+  const options={body,tag:'safar-'+item.event_id,icon:'/ridensync.png',data:{target}};
   try {
     if ('serviceWorker' in navigator) {
       await navigator.serviceWorker.register('/ride-notifications.js');
       const worker=await navigator.serviceWorker.ready;
-      if (alertsEnabled(actor) && permissionState()==='granted') await worker.showNotification('Safar Sathi',options);
+      if (alertsEnabled(actor) && permissionState()==='granted') await worker.showNotification('RideNSync',options);
     } else {
-      const notification=new Notification('Safar Sathi',options);
+      const notification=new Notification('RideNSync',options);
       notification.onclick=()=>{ window.focus(); window.location.assign(target); };
     }
   } catch { /* The in-app notification remains available if the browser blocks a system alert. */ }
@@ -88,7 +88,7 @@ export function BrowserAlertControl({actor}:{actor:string}) {
   return <div className="row-actions">
     {(permission==='default' || (permission==='granted' && !enabled)) && <button type="button" className="secondary" onClick={()=>void requestBrowserAlerts(actor)}>Enable browser alerts</button>}
     {permission==='granted' && enabled && <button type="button" className="secondary" onClick={()=>setAlertsEnabled(actor,false)}>Disable browser alerts</button>}
-    <small>{permission==='granted'?(enabled?'Browser alerts enabled while Safar Sathi is open.':'Browser alerts disabled for your account on this device.'):
+    <small>{permission==='granted'?(enabled?'Browser alerts enabled while RideNSync is open.':'Browser alerts disabled for your account on this device.'):
       permission==='denied'?'Browser alerts are blocked. You can allow site notifications in browser settings.':
       permission==='unsupported'?'Ride updates are available in your inbox.':'Enable alerts for seat requests and price offers while the site is open.'}</small>
   </div>;

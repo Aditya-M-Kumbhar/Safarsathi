@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CarFront, Compass, Home, Inbox, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
+import { IconContext, EnvelopeSimple, ArrowRight, Car as CarFront, Compass, House as Home, Tray as Inbox, ShieldCheck, User as UserRound, Users as UsersRound } from '@phosphor-icons/react';
 import type { Actor } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Finder, OfferRide } from './finder.tsx';
@@ -16,6 +16,8 @@ import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
+import '@fontsource-variable/manrope';
+import './design-tokens.css';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10000 } } });
@@ -24,12 +26,12 @@ const nav = [
   { path: '/communities', text: 'Communities', icon: UsersRound }, { path: '/inbox', text: 'Inbox', icon: Inbox },
   { path: '/profile', text: 'Profile', icon: UserRound },
 ];
-function BrandMark() { return <span className="brand-mark" aria-hidden="true"/>; }
+function BrandMark() { return <img className="brand-mark" src="/ridensync-icon.png" alt="" width="303" height="189"/>; }
 function Header({ actor }: { actor: Actor | null }) {
   return <header className="site-header"><div className="wrap header-inner">
-    <Link className="brand" to="/"><BrandMark/><span>Safar <span>Sathi</span></span></Link>
+    <Link className="brand" to="/"><BrandMark/><img className="brand-wordmark" src="/ridensync-wordmark.png" alt="RideNSync" width="621" height="134"/></Link>
     <nav aria-label="Main navigation">{nav.map(({ path, text, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'}>
-      <Icon size={19} aria-hidden="true"/><span>{text}</span></NavLink>)}</nav>
+      {({isActive})=><><Icon size={24} weight={isActive?"bold":"regular"} aria-hidden="true"/><span>{text}</span></>}</NavLink>)}</nav>
     <div className="header-actions"><Link to="/safety" className="safety-link" aria-label="Safety centre"><ShieldCheck size={18}/><span>Safety</span></Link>
       <Link className="session-link" to={actor ? '/profile' : '/auth'}>{actor ? <><span className="avatar">{actor.name[0]}</span><span>{actor.name.split(' ')[0]}</span></> : 'Sign in'}</Link></div>
   </div></header>;
@@ -51,16 +53,16 @@ function Auth({ managed }: { managed: boolean }) {
     } catch (error) { setFailure((error as Error).message); }
     finally { setBusy(false); }
   }
-  return <section className="panel auth-panel"><BrandMark/><h1>{managed ? 'Sign in' : 'Welcome to SafarSathi'}</h1>
+  return <section className="panel auth-panel"><BrandMark/><h1>{managed ? 'Sign in' : 'Welcome to RideNSync'}</h1>
     {managed ? <>
-      <p>Use your Google account to sign in to SafarSathi.</p>
+      <p>Use your Google account to sign in to RideNSync.</p>
       <a className="primary wide" href={'/api/v1/auth/google/start?' + new URLSearchParams(next ? { next } : {})}>
         Continue with Google <ArrowRight size={17}/>
       </a>
       <Link className="text-link" to="/privacy">Privacy</Link>
       <Failure value={query.has('error') ? 'Sign-in did not finish. Try again when you’re ready.' : undefined}/>
     </> : <>
-      <p>Choose a demo account to try SafarSathi locally.</p>
+      <p>Choose a demo account to try RideNSync locally.</p>
       <button className="primary wide" onClick={() => void login('passenger')} disabled={busy}>Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
       <button className="secondary wide" onClick={() => void login('driver')} disabled={busy}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
       <Failure value={failure}/>
@@ -73,7 +75,7 @@ function Profile({ data }: { data: Bootstrap }) {
   const [failure, setFailure] = useState('');
   if (!data.actor) return <Navigate to="/auth?next=%2Fprofile" replace/>;
   const actorId=data.actor.id;
-  return <><PageTitle title="Profile" description="Manage your SafarSathi account."/><section className="panel form-panel">
+  return <><PageTitle title="Profile" description="Manage your RideNSync account."/><section className="panel form-panel">
     <span className="avatar large">{data.actor.name[0]}</span><h2>{data.actor.name}</h2>
     <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
@@ -85,24 +87,25 @@ function Profile({ data }: { data: Bootstrap }) {
     }}>Sign out</button><Failure value={failure}/>
   </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl actor={actorId}/></section>}
     {data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
-    {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}</>;
+    {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}<section className="panel form-panel section-space"><h2>Contact us</h2><a className="text-link" href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/>ridensyncofficial@gmail.com</a></section></>;
 }
 function Privacy() {
-  return <><PageTitle title="Privacy" description="How SafarSathi uses information in this environment."/>
+  return <><PageTitle title="Privacy" description="How RideNSync uses information in this environment."/>
     <div className="panel list-stack"><h2>Account and route information</h2><p>Google sign-in is handled through Supabase.
-      SafarSathi keeps a session cookie and stores your account identifier and display name.</p>
+      RideNSync keeps a session cookie and stores your account identifier and display name.</p>
       <p>When you look up an address or preview a route, the places you enter are sent to Geoapify. Map tiles are served by the map provider.</p>
       <p>Saving a journey draft stores the selected locations, departure and seats in your account. You can remove it from the journey planner.</p>
-      <p>If you choose to save a ride phone number, Safar Sathi shows it to the driver or confirmed passengers on your upcoming or active ride. You can update or remove it from your profile.</p>
+      <p>If you choose to save a ride phone number, RideNSync shows it to the driver or confirmed passengers on your upcoming or active ride. You can update or remove it from your profile.</p>
       <p>If you request a seat using a route match, the suggested pickup and drop-off pins are stored with your booking and shown to you and your driver.</p>
+      <p>During active location sharing, recent driver GPS observations may produce aggregated road-speed estimates. The traffic system keeps rotating pseudonymous road-speed observations for up to 30 minutes and displays estimates only when at least three drivers have contributed.</p>
       <p>You can end your session from your profile.</p></div></>;
 }
 function Terms() {
   return <>
-    <PageTitle title="Terms of Service" description="Using the Safar Sathi website and carpool service."/>
+    <PageTitle title="Terms of Service" description="Using the RideNSync website and carpool service."/>
     <article className="panel list-stack">
       <section><h2>Journey planning and carpooling</h2>
-        <p>You can use Safar Sathi to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
+        <p>You can use RideNSync to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
         <p>When bookings are open, drivers who have submitted vehicle details can offer free rides or set a per-seat price consistent with applicable local requirements. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
       </section>
       <section><h2>Accounts and conduct</h2>
@@ -114,7 +117,7 @@ function Terms() {
       </section>
       <section><h2>Availability and help</h2>
         <p>Ride features may be paused, and scheduled rides may be cancelled if a meeting point or vehicle is no longer approved. You can check your booking status under <Link to="/my-rides">My rides</Link>.</p>
-        <p>For website or account questions, email <a className="text-link" href="mailto:adityakumbharcompetitive4848@gmail.com">Safar Sathi support</a>. See our <Link className="text-link" to="/privacy">Privacy page</Link> for information about how the site uses your data.</p>
+        <p>For website or account questions, email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">RideNSync support</a>. See our <Link className="text-link" to="/privacy">Privacy page</Link> for information about how the site uses your data.</p>
       </section>
     </article>
   </>;
@@ -156,11 +159,11 @@ function App() {
         <Route path="/admin/safety" element={<SafetyAdmin data={data}/>}/>
         <Route path="/privacy" element={<Privacy/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
-      </Routes> : bootstrap.isPending ? <p role="status">Loading SafarSathi…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
+      </Routes> : bootstrap.isPending ? <p role="status">Loading RideNSync…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
     </main>
-    <footer className="wrap site-footer"><span>Safar Sathi</span>
+    <footer className="wrap site-footer"><span>RideNSync</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
-        <Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
+        <a href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us</a><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><App/></BrowserRouter></QueryClientProvider>);
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><IconContext.Provider value={{size:20,weight:"regular","aria-hidden":true}}><App/></IconContext.Provider></BrowserRouter></QueryClientProvider>);

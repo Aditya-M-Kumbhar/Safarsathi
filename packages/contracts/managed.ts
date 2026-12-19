@@ -78,3 +78,5 @@ export interface ManagedBooking {
   segment_start_mm?:number|string|null; segment_end_mm?:number|string|null;
 }
 export interface ManagedLocation { point: Point; accuracy: number; capturedAt: string }
+export interface TrafficSection { from:number; to:number; multiplier:number; speedKph:number; state:'clear'|'slow'|'heavy' }
+export interface TrafficSnapshot { source:'route-corridor'|'valhalla'; observedAt:string; coverage:number; sections:TrafficSection[] }

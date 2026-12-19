@@ -1,10 +1,12 @@
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { Check,ChevronDown,MapPin,Navigation } from 'lucide-react';
+import { Check, CaretDown as ChevronDown, MapPin, NavigationArrow as Navigation } from '@phosphor-icons/react';
 import type { DriverItinerary,ItineraryStop,ManagedTrip } from '../../../packages/contracts/managed.ts';
 import type { Point } from '../../../packages/contracts/road.ts';
 import { googleMapsDirections,navigationSections,suggestedNavigationMode,supportsMotorcycle,waypointLimit,type NavigationMode } from '../../../packages/geo/navigation.ts';
 import { metresBetween,routeSegments } from '../../../packages/geo/geometry.ts';
 import { remainingJourney,stopDwellSeconds } from '../../../packages/matching/itinerary.ts';
+import { trafficTravelSeconds } from '../../../packages/matching/traffic.ts';
+import type { TrafficSnapshot } from '../../../packages/contracts/managed.ts';
 import { browserDate } from './ui.tsx';
 
 const duration=(seconds:number)=>{
@@ -32,12 +34,12 @@ function rememberedLaunch(id:string):Launch|null {
   return null;
 }
 
-export function DriverJourney({trip,current,prompt,onPrompted}:{trip:ManagedTrip;current?:Point;prompt:boolean;onPrompted:()=>void}) {
+export function DriverJourney({trip,current,prompt,onPrompted,traffic}:{trip:ManagedTrip;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null}) {
   if(!trip.itinerary||!['published','active'].includes(trip.state))return null;
-  return <JourneyControls key={trip.id} trip={trip} itinerary={trip.itinerary} current={current} prompt={prompt} onPrompted={onPrompted}/>;
+  return <JourneyControls key={trip.id} trip={trip} itinerary={trip.itinerary} current={current} prompt={prompt} onPrompted={onPrompted} traffic={traffic}/>;
 }
 
-function JourneyControls({trip,itinerary,current,prompt,onPrompted}:{trip:ManagedTrip;itinerary:DriverItinerary;current?:Point;prompt:boolean;onPrompted:()=>void}) {
+function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic}:{trip:ManagedTrip;itinerary:DriverItinerary;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [initial,setInitial]=useState(false);
   const [mode,setMode]=useState(()=>preference(trip.id,suggestedNavigationMode(trip.vehicle_type,trip.seats)));
@@ -46,6 +48,8 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted}:{trip:Manage
   const active=trip.state==='active';
   const segments=useMemo(()=>routeSegments(trip.lines??[]),[trip.lines]);
   const remaining=useMemo(()=>remainingJourney(itinerary,trip.lines??[],current,segments),[itinerary,trip.lines,segments,current?.[0],current?.[1]]);
+  const startFraction=itinerary.pathMetres>0?remaining.progress/itinerary.pathMetres:0;
+  const remainingSeconds=traffic?trafficTravelSeconds(itinerary.routeSeconds,startFraction,1,traffic)+remaining.dwellSeconds:remaining.remainingSeconds;
   const next=remaining.stops[0];
   const sections=navigationSections(remaining.stops,waypointLimit(navigator.userAgent,navigator.maxTouchPoints));
   const section=sections[0]??[];
@@ -82,7 +86,7 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted}:{trip:Manage
     {next&&<div className="journey-next"><MapPin size={20} aria-hidden="true"/><div><strong>{stopType(next)}</strong><p>{stopLocation(next)}</p>
       {next.actions.filter(action=>!action.completed).map(action=><small key={action.bookingId+action.kind}>{action.kind==='pickup'?'Collect':'Drop off'} {action.name} · {action.seats} {action.seats===1?'seat':'seats'}</small>)}</div>
       <strong className="journey-next-distance">{distance(distanceToNext)}</strong></div>}
-    <div className="journey-metrics"><strong>{distance(remaining.remainingMetres)}</strong><span>{duration(remaining.remainingSeconds)} estimated remaining</span></div>
+    <div className="journey-metrics"><strong>{distance(remaining.remainingMetres)}</strong><span>{duration(remainingSeconds)} estimated remaining{traffic?' · fleet traffic':''}</span></div>
     {active&&<>
       <progress max={Math.max(1,itinerary.pathMetres)} value={remaining.progress} aria-label="Estimated route progress"/>
       {remaining.deviated&&<small className="notice">Current location is away from the planned route. Check the next stop.</small>}
@@ -95,8 +99,7 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted}:{trip:Manage
     </>}
     <details className="journey-timeline"><summary>Full itinerary <ChevronDown size={16} aria-hidden="true"/></summary>
       <ol>{itinerary.stops.map(stop=>{
-        const remainingOnRoute=Math.max(0,stop.progress-(active?remaining.progress:0));
-        const seconds=itinerary.pathMetres>0?remainingOnRoute/itinerary.pathMetres*itinerary.routeSeconds:0;
+        const seconds=itinerary.pathMetres>0?trafficTravelSeconds(itinerary.routeSeconds,active?startFraction:0,stop.progress/itinerary.pathMetres,traffic):0;
         const eta=new Date((active?clock:Date.parse(trip.departure))+(seconds+elapsedDwell)*1000);
         if(!stop.completed) elapsedDwell+=stopDwellSeconds(stop);
         return <li key={stop.id} className={stop.completed?'completed':''}><span className="itinerary-marker">{stop.completed?<Check size={13} aria-hidden="true"/>:<MapPin size={14} aria-hidden="true"/>}</span>
@@ -115,7 +118,7 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted}:{trip:Manage
       {mode==='two-wheeler'&&!supportsMotorcycle(trip.country_code)&&<small>Google Maps will show available modes in this region.</small>}
       <small>Google Maps may choose different roads between the same stops.</small>
       <div className="row-actions">{sectionEnd&&<a className="primary" href={fullURL} target="_blank" rel="noreferrer" onClick={()=>recordLaunch(sectionEnd)}>Open Google Maps</a>}
-        <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>Continue in Safar Sathi</button></div>
+        <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>Continue in RideNSync</button></div>
     </dialog>
   </section>;
 }
