@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { buildDriverItinerary } from '../packages/matching/itinerary.ts';
+import type { ManagedBooking } from '../packages/contracts/managed.ts';
+import type { Point } from '../packages/contracts/road.ts';
 
 const tripId = '41000000-0000-4000-8000-000000000001';
 const sharingId = '41000000-0000-4000-8000-000000000002';
@@ -69,7 +72,7 @@ test('driver review request sends vehicle details and shows pending status', asy
   let vehicle: object | null = null;
   await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ body:JSON.stringify(vehicle),contentType:'application/json' }));
   await page.route('**/api/v1/commands/managed/submit-vehicle', route => {
-    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12 TEST23',registrationRegion:'IN-MH',seats:2 });
+    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12 TEST23',registrationRegion:'IN-MH',seats:2,vehicleType:'car' });
     vehicle = { actor_id:driverId,vehicle:'Blue test car',plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null };
     return route.fulfill({ json:{ id:driverId } });
   });
@@ -213,7 +216,7 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   const pickupURL=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
   expect(pickupURL.searchParams.get('destination')).toBe('37.77,-122.42');
   expect(pickupURL.searchParams.get('origin')).toBeNull();
-  expect(pickupURL.searchParams.get('travelmode')).toBe('walking');
+  expect(pickupURL.searchParams.get('travelmode')).toBeNull();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Navigate to destination'}).click();
   const destinationURL=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
@@ -300,39 +303,113 @@ test('a managed driver explicitly shares GPS and can finish the ride from the br
     actor:{ id:'10000000-0000-4000-8000-000000000002',name:'Synthetic managed driver',verified:false } } }));
   let state = 'published';
   let bookingState = 'confirmed';
+  let sharing:string|null=null;
+  const pickupPoint:Point=[73.85,18.53],dropoffPoint:Point=[73.86,18.54];
+  const road={metres:1600,seconds:600,lines:[[pickupPoint,dropoffPoint]],legs:[{metres:1600,seconds:600}]};
   const ride = { id:tripId,driver_id:'10000000-0000-4000-8000-000000000002',driver:'Test driver',is_driver:true,
     pickup:'Approved pickup',dropoff:'Approved destination',departure:new Date(Date.now()+7200000).toISOString(),
-    arrival:new Date(Date.now()+7800000).toISOString(),seats:2 };
-  await page.route('**/api/v1/managed/trips/' + tripId, route => route.fulfill({ json:{ ...ride,state,
-    bookings:[{ id:sharingId,name:'Test passenger',seats:1,state:bookingState,picked_up_at:ride.departure }] } }));
+    arrival:new Date(Date.now()+7800000).toISOString(),seats:1,vehicle_type:'car',country_code:'in',pickup_point:pickupPoint,dropoff_point:dropoffPoint,lines:road.lines };
+  await page.route('**/api/v1/managed/trips/' + tripId, route => {
+    const bookings:ManagedBooking[]=[{id:sharingId,name:'Test passenger',seats:1,state:bookingState,picked_up_at:ride.departure}];
+    return route.fulfill({json:{...ride,state,sharing_id:sharing,bookings,itinerary:{...buildDriverItinerary({pickup:pickupPoint,dropoff:dropoffPoint,pickupLabel:ride.pickup,dropoffLabel:ride.dropoff,state,route:road,bookings}),version:state+bookingState}}});
+  });
   await page.route('**/api/v1/managed/trips/' + tripId + '/location', async route => {
     if (route.request().method()==='POST') {
-      expect(route.request().postDataJSON()).toMatchObject({ sharingId, point:[73.85,18.53],accuracy:18 });
+      const body=route.request().postDataJSON();
+      expect(body).toMatchObject({sharingId,accuracy:18});
+      expect([73.85,73.8501]).toContain(body.point[0]);
+      expect(body.point[1]).toBe(18.53);
       return route.fulfill({ json:{ accepted:true } });
     }
-    return route.fulfill({ json:{ position:null } });
+    return route.fulfill({ json:{ position:null,lastUpdatedAt:new Date(Date.now()-120000).toISOString() } });
   });
-  await page.route('**/api/v1/commands/managed/share-start', route => route.fulfill({ json:{ id:tripId,sharingId } }));
+  await page.route('**/api/v1/commands/managed/share-start', route => {sharing=sharingId;return route.fulfill({ json:{ id:tripId,sharingId } });});
   await page.route('**/api/v1/commands/managed/start', route => { state='active'; return route.fulfill({ json:{ id:tripId } }); });
   await page.route('**/api/v1/commands/managed/drop-off', route => {
     expect(route.request().postDataJSON()).toEqual({ id:sharingId });
     bookingState='completed';
     return route.fulfill({ json:{ id:sharingId } });
   });
-  await page.route('**/api/v1/commands/managed/finish', route => { state='completed'; return route.fulfill({ json:{ id:tripId } }); });
+  await page.route('**/api/v1/commands/managed/finish', route => { state='completed';sharing=null; return route.fulfill({ json:{ id:tripId } }); });
   await page.goto('/trip/' + tripId);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Start ride',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Your journey is ready'})).toBeVisible();
+  const initialMaps=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(initialMaps.searchParams.get('origin')).toBe('18.53,73.85');
+  expect(initialMaps.searchParams.get('travelmode')).toBe('driving');
+  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
+  await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
+  await page.getByLabel('Navigation mode').selectOption('two-wheeler');
+  expect(new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!).searchParams.get('travelmode')).toBe('two-wheeler');
+  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Your journey is ready'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
+  await expect(page.getByLabel('Navigation mode')).toHaveValue('two-wheeler');
+  await page.getByRole('button',{name:'Continue in Safar Sathi'}).click();
   await expect(page.getByRole('button',{name:'Share my location'})).toBeVisible();
   const tracked = page.waitForRequest(request => request.url().endsWith('/location') && request.method()==='POST');
   await page.getByRole('button',{name:'Share my location'}).click();
   await tracked;
   await expect(page.getByRole('button',{name:'Stop location sharing'})).toBeVisible();
+  await expect(page.getByText(/Location update delayed · last received/)).toBeVisible();
+  const recovered=page.waitForRequest(request=>request.url().endsWith('/location')&&request.method()==='POST');
+  await page.reload();
+  await recovered;
+  await expect(page.getByRole('button',{name:'Stop location sharing'})).toBeVisible();
+  await context.setOffline(true);
+  const reconnected=page.waitForRequest(request=>request.url().endsWith('/location')&&request.method()==='POST');
+  await context.setOffline(false);
+  await context.setGeolocation({longitude:73.8501,latitude:18.53,accuracy:18});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await reconnected;
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Mark dropped off'}).click();
+  await page.getByText('Other bookings',{exact:true}).click();
   await expect(page.getByText('Test passenger · 1 · completed')).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Finish ride'}).click();
   await expect(page.getByRole('button',{name:'Share my location'})).toHaveCount(0);
   await expect(page.locator('.page-title').getByText(/completed/)).toBeVisible();
+});
+
+test('driver navigation preserves all mobile stop sections and resumes from the updated itinerary',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.addInitScript(()=>Object.defineProperty(navigator,'userAgent',{get:()=> 'Android Mobile'}));
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},
+    actor:{id:driverId,name:'Test driver',verified:false}}}));
+  const points:Point[]=[[73.80,18.53],[73.81,18.53],[73.82,18.53],[73.83,18.53],[73.84,18.53],[73.85,18.53]];
+  const road={metres:5300,seconds:600,lines:[points],legs:[{metres:5300,seconds:600}]};
+  let finished=false;
+  const now=new Date().toISOString();
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/trips/'+tripId+'/location',route=>route.fulfill({json:{position:null}}));
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>{
+    const bookings:ManagedBooking[]=[{id:'p1',name:'Passenger A',seats:1,state:finished?'completed':'confirmed',picked_up_at:finished?now:null,
+      meeting_segment:{pickup:points[1],dropoff:points[3],pickupDistance:0,dropoffDistance:0,sharedMetres:2000}},
+      {id:'p2',name:'Passenger B',seats:1,state:finished?'completed':'confirmed',picked_up_at:finished?now:null,
+        meeting_segment:{pickup:points[2],dropoff:points[4],pickupDistance:0,dropoffDistance:0,sharedMetres:2000}}];
+    return route.fulfill({json:{id:tripId,driver_id:driverId,is_driver:true,driver:'Test driver',state:'active',seats:2,vehicle_type:'car',country_code:'in',
+      pickup:'Original start',dropoff:'Original destination',pickup_point:points[0],dropoff_point:points[5],departure:now,arrival:new Date(Date.now()+600000).toISOString(),
+      lines:road.lines,bookings,itinerary:{...buildDriverItinerary({pickup:points[0],dropoff:points[5],pickupLabel:'Original start',dropoffLabel:'Original destination',state:'active',route:road,bookings}),version:String(finished)}}});
+  });
+  await page.goto('/trip/'+tripId);
+  await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
+  const first=page.getByRole('link',{name:'Open Google Maps'});
+  const url=new URL((await first.getAttribute('href'))!);
+  expect(url.searchParams.get('waypoints')?.split('|')).toHaveLength(3);
+  expect(url.searchParams.get('destination')).toBe('18.53,73.84');
+  await expect(page.getByText(/This section includes 4 stops/)).toBeVisible();
+  await first.evaluate(element=>element.addEventListener('click',event=>event.preventDefault()));
+  await first.click();
+  finished=true;
+  await page.reload();
+  await expect(page.getByText('The next navigation section is ready.')).toBeVisible();
+  await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
+  const next=new URL((await page.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(next.searchParams.get('destination')).toBe('18.53,73.85');
+  expect(next.searchParams.get('waypoints')).toBeNull();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });

@@ -11,7 +11,7 @@ export const contributionInput = z.object({ currency:z.string().refine(value => 
 export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
   plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
   registrationRegion:z.string().trim().toUpperCase().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/).default('IN'),
-  seats: z.number().int().min(1).max(6) }).strict();
+  seats: z.number().int().min(1).max(6),vehicleType:z.enum(['car','motorcycle']).optional() }).strict();
 export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('approved'), id: z.uuid(), revision: z.number().int().positive(),
     evidence: z.string().trim().min(4).max(100), licence: z.iso.date(), registration: z.iso.date(), insurance: z.iso.date() }).strict(),
@@ -44,19 +44,25 @@ export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]
 export type RidePins = z.infer<typeof ridePins>;
 export interface WalkingLeg { metres:number; seconds:number }
 export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number; estimatedPickup?: string;
-  coveragePercent?: number; fareMinor?: number; requestedPins?:RidePins; pickupWalk?:WalkingLeg; dropoffWalk?:WalkingLeg }
+  coveragePercent?: number; fareMinor?: number; requestedPins?:RidePins; pickupWalk?:WalkingLeg; dropoffWalk?:WalkingLeg; pickupLabel?:string; dropoffLabel?:string }
 export interface MeetingPlan { match:RideMatch; token:string }
 export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
-  valid_until: string | null; name?: string; registration_region?: string;
+  valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
 }
+export interface ItineraryAction { bookingId:string; name:string; seats:number; kind:'pickup'|'dropoff'; completed:boolean }
+export interface ItineraryStop { id:string; point:Point; label:string; progress:number; kind:'start'|'meeting'|'destination';
+  actions:ItineraryAction[]; completed:boolean }
+export interface DriverItinerary { version:string; stops:ItineraryStop[]; routeMetres:number; routeSeconds:number; pathMetres:number; confirmedPassengers:number }
 export interface ManagedTrip {
   id: string; driver_id: string; driver?: string; pickup: string; dropoff: string; departure: string;
   arrival: string; seats: number; state: string; available?: number; is_driver?: boolean;
   pickup_point?:Point; dropoff_point?:Point;
+  country_code?:string; vehicle_type?:'car'|'motorcycle'|null; sharing_id?:string|null;
+  route_metres?:number; route_seconds?:number; itinerary?:DriverItinerary;
   vehicle?: string; plate?: string; lines?: Point[][];
   verification?: 'approved' | 'pending' | 'rejected' | 'revoked';
   match?: RideMatch;
@@ -69,5 +75,6 @@ export interface ManagedBooking {
   id:string; name:string; seats:number; state:string; picked_up_at:string|null;
   dropped_off_at?:string|null; meeting_segment?:RideMatch|null; passenger_phone?:string|null;
   fare_minor?:number; fare_ceiling_minor?:number; fare_revision?:number; fare_proposer?:'driver'|'passenger';
+  segment_start_mm?:number|string|null; segment_end_mm?:number|string|null;
 }
 export interface ManagedLocation { point: Point; accuracy: number; capturedAt: string }

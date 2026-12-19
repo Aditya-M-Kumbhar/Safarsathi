@@ -45,6 +45,20 @@ test('accepts the road near a city centre and rejects a distant road endpoint', 
   assert.equal(await router.route([[-74.006,40.7128],[-71.0589,42.3601]],'drive'),null);
 });
 
+test('reverse geocoding labels a nearby meeting point without moving its coordinates',async()=>{
+  let longitude=73.8002;
+  const geo=new Geoapify(db,'synthetic-key',async input=>{
+    const url=new URL(String(input));
+    assert.equal(url.pathname,'/v1/geocode/reverse');
+    assert.equal(url.searchParams.get('lon'),'73.8');
+    assert.equal(url.searchParams.get('lat'),'18.54');
+    return Response.json({features:[{properties:{place_id:'stop',formatted:'Public crossing, Pune',lon:longitude,lat:18.54,country_code:'in'}}]});
+  });
+  assert.equal(await geo.nearbyLabel('landmark-test',[73.8,18.54]),'Near Public crossing, Pune');
+  longitude=74;
+  assert.equal(await geo.nearbyLabel('landmark-test',[73.8,18.54]),undefined);
+});
+
 test('Geoapify budget is atomic across instances and preserves credits for signed-in requests', async () => {
   await db.exec('DELETE FROM route_credits');
   const { geoBudget } = configuration({ GEOAPIFY_DAILY_CREDITS: '3', GEOAPIFY_GUEST_DAILY_CREDITS: '1' });

@@ -48,7 +48,7 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until,vehicle_type
       FROM managed_driver_vehicles WHERE actor_id=$1`, [actor])).rows[0] || null;
   }
   async queue(actor: Actor) {
@@ -67,11 +67,11 @@ export class DriverOperations {
       throw blocked('Complete or cancel your scheduled rides before updating your vehicle.');
     if (await this.plateUsed(tx,value.plate,value.registrationRegion,actor.id,['approved','pending']))
       throw blocked('This registration is already in use in that region.');
-    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,registration_region,state) VALUES ($1,$2,$3,$4,$5,'pending')
+    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,registration_region,state,vehicle_type) VALUES ($1,$2,$3,$4,$5,'pending',$6)
       ON CONFLICT (actor_id) DO UPDATE SET vehicle=EXCLUDED.vehicle,plate=EXCLUDED.plate,
-      seat_limit=EXCLUDED.seat_limit,registration_region=EXCLUDED.registration_region,state='pending',revision=managed_driver_vehicles.revision+1,
+      seat_limit=EXCLUDED.seat_limit,registration_region=EXCLUDED.registration_region,state='pending',vehicle_type=EXCLUDED.vehicle_type,revision=managed_driver_vehicles.revision+1,
       review_after=clock_timestamp(),reviewer_id=NULL,evidence_ref=NULL,licence_until=NULL,
-      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats,value.registrationRegion]);
+      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats,value.registrationRegion,value.vehicleType ?? null]);
     return { id: actor.id };
   }
   async review(tx: DatabaseQuery, actor: Actor, payload: unknown) {

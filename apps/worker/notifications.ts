@@ -14,6 +14,9 @@ function audience(event: Event): Audience | null {
     case 'ManagedBookingDeclined':
     case 'ManagedBookingCancelled':
     case 'ManagedTripStarted':
+    case 'ManagedPassengerPickedUp':
+    case 'ManagedPassengerDroppedOff':
+    case 'ManagedTripCompleted':
     case 'ManagedTripCancelled':
       return { reference: identifier('tripId'), sql: 'SELECT id AS actor_id FROM people WHERE id=ANY($5::uuid[])',
         explicitActors: z.array(z.uuid()).parse(payload.recipients) };

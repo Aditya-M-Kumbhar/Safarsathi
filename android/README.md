@@ -2,6 +2,8 @@
 
 The Android app opens the hosted Safar Sathi site using Google's Android Browser Helper. Sign-in, ride booking, and foreground location sharing use the existing HTTPS web flows. The browser handles sign-in and location permissions.
 
+Driver navigation uses the live hosted itinerary and opens Google Maps using supported Maps URLs. If switching apps suspends the browser's geolocation watcher, the app marks stale location data and requests a new fix on return. This TWA does not contain a native foreground GPS service or promise continuous background location updates while another app is in use.
+
 ## Build a signed APK
 
 Install JDK 17 or newer and the Android SDK with SDK Platform 36 and Build Tools 36.0.0. Point `ANDROID_HOME` to the SDK. Set `SAFAR_ANDROID_KEYSTORE` to the path of the release keystore and `SAFAR_ANDROID_KEY_PASSWORD` to its password in your build environment. The signing configuration expects a PKCS12 keystore with the alias `safarsathi` and the same password for the keystore and key. Keep both the keystore and password outside Git.

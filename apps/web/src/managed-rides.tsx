@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect,useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CarFront, ChevronRight, CircleCheck, CirclePlay, CircleX, Clock3, CalendarClock, UserRoundX, Navigation, MapPin } from 'lucide-react';
-import type { ManagedTrip, ManagedVehicle, ManagedLocation, MeetingPlan, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
+import type { ManagedTrip, ManagedBooking, ManagedVehicle, ManagedLocation, MeetingPlan, RideMatch, RidePins } from '../../../packages/contracts/managed.ts';
 import type { Point, RoadPlace } from '../../../packages/contracts/road.ts';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
 import { withinCountryExtent } from '../../../packages/geo/countries.ts';
+import { pathLength,projectSegments,routeSegments } from '../../../packages/geo/geometry.ts';
+import { googleMapsDirections } from '../../../packages/geo/navigation.ts';
+import { committedRange } from '../../../packages/matching/itinerary.ts';
 import { api, ApiError, type Bootstrap } from './api.ts';
-import { JourneyMap } from './map.tsx';
+import { JourneyMap,type JourneyMarker } from './map.tsx';
+import { DriverJourney } from './driver-journey.tsx';
 import { Address, useRoadRoute, type Field } from './road.tsx';
 import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
 import { CountrySelect, initialCountry } from './country.tsx';
@@ -272,16 +276,22 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
   </>;
 }
 
-function LiveTracking({ trip, participant, styleUrl }: { trip: ManagedTrip; participant: boolean; styleUrl: string }) {
+function LiveTracking({ trip,participant,styleUrl,navigationPrompt,onNavigationPrompted }: { trip:ManagedTrip;participant:boolean;styleUrl:string;navigationPrompt:boolean;onNavigationPrompted:()=>void }) {
   const client = useQueryClient();
-  const [sharingId,setSharingId] = useState('');
+  const sharingKey='safar-active-sharing:'+trip.id;
+  const rememberedSharing=()=>{try{return sessionStorage.getItem(sharingKey)||'';}catch{return '';}};
+  const [sharingId,setSharingId] = useState(()=>{const saved=rememberedSharing();return trip.sharing_id===undefined||saved===trip.sharing_id?saved:'';});
   const [error,setError] = useState('');
   const [clock,setClock] = useState(Date.now);
   const command = useCommand();
   const active = trip.state === 'active';
   const position = useQuery({ queryKey: ['managed-location',trip.id], enabled: active && participant,
-    queryFn: () => api<{ position: ManagedLocation | null }>('managed/trips/' + trip.id + '/location'),
+    queryFn: () => api<{ position: ManagedLocation | null;lastUpdatedAt?:string|null }>('managed/trips/' + trip.id + '/location'),
     refetchInterval: 5000, gcTime: 0, retry: false });
+  useEffect(()=>{if(trip.sharing_id!==undefined)setSharingId(current=>{
+    if(current&&trip.sharing_id===current)return current;
+    const saved=rememberedSharing();return saved===trip.sharing_id?saved:'';
+  });},[trip.sharing_id,sharingKey]);
   useEffect(() => {
     if (!active || !participant) return;
     const timer = window.setInterval(() => setClock(Date.now()),5000);
@@ -289,39 +299,73 @@ function LiveTracking({ trip, participant, styleUrl }: { trip: ManagedTrip; part
   },[active,participant]);
   useEffect(() => {
     if (!active || !trip.is_driver || !sharingId) return;
+    if (!navigator.geolocation) {setError('Location sharing is unavailable in this browser.');return;}
     let sending = false;
     let last = 0;
     let closed = false;
+    let queued:GeolocationPosition|undefined;
     const controller = new AbortController();
-    const watch = navigator.geolocation.watchPosition(item => {
-      if (closed || sending || Date.now()-last < 5000) return;
+    const send=(item:GeolocationPosition)=>{
+      if (closed || Date.now()-last < 5000) return;
+      if (sending) {queued=item;return;}
       if (item.coords.accuracy>150) { setError('Location accuracy is low. Keep this page open and try again outdoors.'); return; }
       last = Date.now();
       sending = true;
       void api('managed/trips/' + trip.id + '/location', { sharingId, point:[item.coords.longitude,item.coords.latitude],
         accuracy:item.coords.accuracy,capturedAt:new Date(item.timestamp).toISOString() }, undefined, controller.signal)
         .then(() => { if (!closed) setError(''); }).catch(failure => { if (!closed) setError(failure.message); })
-        .finally(() => { sending = false; });
-    }, () => { if (!closed) setError('Location permission or a current GPS fix is unavailable.'); },
-    { enableHighAccuracy:true, maximumAge:0, timeout:15000 });
-    return () => { closed=true; controller.abort(); navigator.geolocation.clearWatch(watch); };
+        .finally(() => { sending=false;if(queued&&!closed){const next=queued;queued=undefined;send(next);} });
+    };
+    const unavailable=()=>{if(!closed)setError('Location permission or a current GPS fix is unavailable.');};
+    const options={enableHighAccuracy:true,maximumAge:0,timeout:15000};
+    const watch=navigator.geolocation.watchPosition(send,unavailable,options);
+    const refresh=()=>{if(document.visibilityState==='visible' && navigator.onLine)navigator.geolocation.getCurrentPosition(send,unavailable,options);};
+    const resume=()=>{last=0;refresh();};
+    const heartbeat=window.setInterval(refresh,15000);
+    document.addEventListener('visibilitychange',resume);window.addEventListener('online',resume);
+    return () => { closed=true; controller.abort(); navigator.geolocation.clearWatch(watch);
+      window.clearInterval(heartbeat);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume); };
   }, [active,trip.id,trip.is_driver,sharingId]);
-  if (!participant || !active) return trip.lines && <JourneyMap realLines={trip.lines} styleUrl={styleUrl} caption="Planned route"/>;
+  useEffect(()=>{
+    if(!active||!participant)return;
+    const resume=()=>{if(document.visibilityState==='visible'){setClock(Date.now());void client.invalidateQueries({queryKey:['managed-location',trip.id]});
+      void client.invalidateQueries({queryKey:['managed-trip',trip.id]});}};
+    document.addEventListener('visibilitychange',resume);window.addEventListener('online',resume);
+    return()=>{document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume);};
+  },[active,participant,trip.id,client]);
   const update = position.data?.position;
   const current = update && !position.error && clock-Date.parse(update.capturedAt)<45000 ? update : null;
+  const staleAt=position.data?.lastUpdatedAt??update?.capturedAt;
+  const markers:JourneyMarker[]=useMemo(()=>trip.itinerary?trip.itinerary.stops.map(stop=>({point:stop.point,kind:stop.completed?'completed':stop.kind==='start'?'start':stop.kind==='destination'?'destination':
+    stop.actions.some(action=>action.kind==='pickup')&&stop.actions.some(action=>action.kind==='dropoff')?'meeting':stop.actions.some(action=>action.kind==='pickup')?'pickup':'dropoff'})):
+    ((trip.bookings?.[0]?.meeting_segment)?[{point:trip.bookings[0].meeting_segment.pickup,kind:trip.bookings[0].picked_up_at?'completed':'pickup'},
+      {point:trip.bookings[0].meeting_segment.dropoff,kind:trip.bookings[0].dropped_off_at?'completed':'dropoff'}]:[]),[trip.itinerary,trip.bookings]);
+  const booking=!trip.is_driver?trip.bookings?.[0]:undefined;
+  const routeStats=useMemo(()=>{if(!booking)return {segments:[],total:0,range:null};const lines=trip.lines??[];const segments=routeSegments(lines),total=pathLength(lines);
+    return {segments,total,range:committedRange(segments,total,booking)};},[trip.lines,booking]);
+  const hit=useMemo(()=>current&&booking?projectSegments(routeStats.segments,current.point,200).sort((a,b)=>a.metresFromPath-b.metresFromPath)[0]:undefined,[current?.point?.[0],current?.point?.[1],booking,routeStats]);
+  if (!participant || !active) return trip.lines && <section className="list-stack">
+    <JourneyMap realLines={trip.lines} markers={markers} styleUrl={styleUrl} caption="Planned route"/>
+    {trip.is_driver&&<DriverJourney trip={trip} prompt={navigationPrompt} onPrompted={onNavigationPrompted}/>}
+  </section>;
+  const target=booking?.picked_up_at?routeStats.range?.end??routeStats.total:routeStats.range?.start??0;
+  const passengerEta=booking&&hit&&trip.route_seconds&&routeStats.total>0 ?new Date(clock+Math.max(0,target-hit.progress)/routeStats.total*trip.route_seconds*1000).toISOString():undefined;
   return <section className="list-stack"><h2>Live ride</h2>
     {trip.is_driver && (sharingId ? <button className="secondary" disabled={command.busy} onClick={async () => {
-      setSharingId(''); await command.run('managed/stop-sharing',{ id:trip.id });
+      setSharingId(''); const stopped=await command.run('managed/stop-sharing',{ id:trip.id });if(!stopped)setSharingId(sharingId);
+      else try{sessionStorage.removeItem(sharingKey);}catch{/* Optional storage. */}
       await client.invalidateQueries({ queryKey:['managed-location',trip.id] });
     }}>Stop location sharing</button> : <button className="primary" disabled={command.busy} onClick={async () => {
       if (!navigator.geolocation) { setError('This browser cannot share location.'); return; }
       const started = await command.run<{ sharingId: string }>('managed/share-start',{ id:trip.id });
-      if (started) setSharingId(started.sharingId);
+      if (started) {try{sessionStorage.setItem(sharingKey,started.sharingId);}catch{/* Optional storage. */}setSharingId(started.sharingId);}
     }}>Share my location</button>)}
-    {trip.is_driver && <p>Keep this page open while sharing. Only confirmed passengers can see the latest update.</p>}
+    {trip.is_driver && <p>Keep this page open while sharing. If switching apps interrupts GPS, tracking resumes when you return.</p>}
     <Failure value={error || command.failure || position.error?.message}/>
-    <p role="status">{current ? 'Updated ' + browserDate(current.capturedAt) + ' · accuracy ' + Math.round(current.accuracy) + ' m' : 'No recent location update.'}</p>
-    <JourneyMap realLines={trip.lines || []} pins={current ? [current.point] : []} styleUrl={styleUrl} caption={current ? 'Latest driver location' : 'Planned route'}/>
+    <p role="status">{current ? 'Updated ' + browserDate(current.capturedAt) + ' · accuracy ' + Math.round(current.accuracy) + ' m' : staleAt?'Location update delayed · last received '+browserDate(staleAt):'No recent location update.'}</p>
+    {passengerEta&&<p>Estimated {booking?.picked_up_at?'drop-off':'pickup'} {browserDate(passengerEta)}</p>}
+    <JourneyMap realLines={trip.lines || []} markers={markers} livePosition={current?.point??null} styleUrl={styleUrl} caption={current ? 'Latest driver location' : staleAt?'Location update delayed':'Planned route'}/>
+    {trip.is_driver&&<DriverJourney trip={trip} current={current?.point} prompt={navigationPrompt} onPrompted={onNavigationPrompted}/>}
   </section>;
 }
 
@@ -359,6 +403,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const selection = useLocation().state as { match:RideMatch; pins:RidePins; requestedPins?:RidePins; seats?:number } | null;
   const [seats,setSeats] = useState(selection?.seats ?? 1);
   const [offerDraft,setOfferDraft]=useState<string|null>(null);
+  const [navigationPrompt,setNavigationPrompt]=useState(false);
   const command = useCommand();
   const ride = useQuery({ queryKey: ['managed-trip',id,data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedTrip>('managed/trips/' + id), refetchInterval: 10000 });
@@ -390,6 +435,24 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const proposedMatch=meetingPlan.data?.match ?? selection?.match;
   const listed=proposedMatch?.fareMinor ?? trip.fare_minor ?? 0;
   const requested=offerDraft===null ? listed : toMinor(offerDraft,currency);
+  const activeItinerary=trip.state==='active' && !!trip.itinerary;
+  const nextStop=trip.itinerary?.stops.find(stop=>!stop.completed && (stop.kind!=='start'||stop.actions.some(action=>!action.completed)));
+  const nextBookings=new Set(nextStop?.actions.filter(action=>!action.completed).map(action=>action.bookingId));
+  const bookingCard=(booking:ManagedBooking)=><div className="membership-row" key={booking.id}><span>{booking.name} · {booking.seats} · {booking.state}</span>
+    {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.open}/>}
+    {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment} confirmed={booking.state==='confirmed'}/>}
+    {booking.passenger_phone && <a className="secondary" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
+    {booking.state === 'confirmed' && !booking.passenger_phone && ['published','active'].includes(trip.state) && <small>Passenger hasn’t shared a phone number.</small>}
+    {booking.state === 'pending' && scheduled && <div className="row-actions">
+      {!paid && <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/accept',{ id:booking.id })}>Accept</button>}
+      <button className="secondary" disabled={command.busy} onClick={() => void command.run('managed/decline',{ id:booking.id })}>Decline</button>
+    </div>}
+    {trip.state === 'active' && booking.state === 'confirmed' &&
+      (booking.picked_up_at ? <div className="row-actions"><span>Pickup verified</span>
+        <button className="secondary" disabled={command.busy} onClick={() => {
+          if (window.confirm('Has this passenger left the vehicle?')) void command.run('managed/drop-off',{ id:booking.id });
+        }}>Mark dropped off</button></div> : <VerifyPickup bookingId={booking.id} tripId={trip.id}/>)}
+  </div>;
   return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
     <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
       <p>Driver {trip.driver} · {seatPrice(listed,currency)}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}
@@ -400,7 +463,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         {trip.state === 'published' && <>
           {!scheduled && <p className="notice">The scheduled departure has passed. This ride is hidden from passenger searches.</p>}
           <button className="primary" disabled={command.busy}
-            onClick={() => { if (window.confirm('Start this ride now? Confirmed passengers will be notified and open requests closed.')) void command.run('managed/start',{ id }); }}>Start ride</button>
+            onClick={async() => { if (window.confirm('Start this ride now? Confirmed passengers will be notified and open requests closed.')&&await command.run('managed/start',{ id })) setNavigationPrompt(true); }}>Start ride</button>
           <button className="secondary" disabled={command.busy} onClick={() => {
             if (window.confirm('Cancel this ride and its seat requests?')) void command.run('managed/cancel-trip',{ id });
           }}>Cancel ride</button>
@@ -408,22 +471,9 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         {trip.state === 'active' && <button className="primary" disabled={command.busy} onClick={() => {
           if (window.confirm('Finish this ride and stop location sharing?')) void command.run('managed/finish',{ id });
         }}>Finish ride</button>}
-        <h3>Seat requests</h3>
-        {trip.bookings?.map(booking => <div className="membership-row" key={booking.id}><span>{booking.name} · {booking.seats} · {booking.state}</span>
-          {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.open}/>}
-          {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment} confirmed={booking.state==='confirmed'}/>}
-          {booking.passenger_phone && <a className="secondary" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
-          {booking.state === 'confirmed' && !booking.passenger_phone && ['published','active'].includes(trip.state) && <small>Passenger hasn’t shared a phone number.</small>}
-          {booking.state === 'pending' && scheduled && <div className="row-actions">
-            {!paid && <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/accept',{ id:booking.id })}>Accept</button>}
-            <button className="secondary" disabled={command.busy} onClick={() => void command.run('managed/decline',{ id:booking.id })}>Decline</button>
-          </div>}
-          {trip.state === 'active' && booking.state === 'confirmed' &&
-            (booking.picked_up_at ? <div className="row-actions"><span>Pickup verified</span>
-              <button className="secondary" disabled={command.busy} onClick={() => {
-                if (window.confirm('Has this passenger left the vehicle?')) void command.run('managed/drop-off',{ id:booking.id });
-              }}>Mark dropped off</button></div> : <VerifyPickup bookingId={booking.id} tripId={trip.id}/>)}
-        </div>)}
+        {activeItinerary ? <>{nextBookings.size>0&&<><h3>Next stop actions</h3>{trip.bookings?.filter(booking=>nextBookings.has(booking.id)).map(bookingCard)}</>}
+          {trip.bookings?.some(booking=>!nextBookings.has(booking.id))&&<details className="journey-timeline"><summary>Other bookings <ChevronRight size={16} aria-hidden="true"/></summary><div className="list-stack">{trip.bookings.filter(booking=>!nextBookings.has(booking.id)).map(bookingCard)}</div></details>}</> :
+          <><h3>Seat requests</h3>{trip.bookings?.map(bookingCard)}</>}
       </> : <>
         {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
         {paid && ownBooking && <FareNegotiation key={ownBooking.fare_revision} booking={ownBooking} currency={currency} driver={false}
@@ -452,7 +502,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
             ...(paid ? {fareMinor:requested} : {}),
           })}>Request seats</button>
         </>}
-        {scheduled && ownBooking && ['pending','confirmed'].includes(ownBooking.state) &&
+        {ownBooking && ((scheduled && ['pending','confirmed'].includes(ownBooking.state)) || (trip.state==='active'&&ownBooking.state==='confirmed'&&!ownBooking.picked_up_at)) &&
           <button className="secondary" disabled={command.busy} onClick={() => {
             if (window.confirm('Cancel your seat request?')) void command.run('managed/cancel-booking',{ id:ownBooking.id });
           }}>Cancel seat request</button>}
@@ -460,7 +510,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       <Link className="text-link" to="/profile">Manage my ride phone number</Link>
       <Link className="text-link" to={ownBooking ? '/safety?managedBooking=' + ownBooking.id : '/safety'}>Safety centre</Link>
     </section>
-    <LiveTracking key={trip.id} trip={trip} participant={!!trip.is_driver || ownBooking?.state === 'confirmed'} styleUrl={data.mapStyle}/>
+    <LiveTracking key={trip.id} trip={trip} participant={!!trip.is_driver || ownBooking?.state === 'confirmed'} styleUrl={data.mapStyle}
+      navigationPrompt={navigationPrompt} onNavigationPrompted={()=>setNavigationPrompt(false)}/>
     </div>
   </>;
 }
@@ -477,27 +528,20 @@ function MeetingSegment({ match,confirmed=false }: { match:RideMatch;confirmed?:
   </div>;
 }
 
-function googleWalkingDirections(destination:Point,origin?:Point) {
-  const coordinates=([lon,lat]:Point)=>`${lat},${lon}`;
-  const params=new URLSearchParams({api:'1',destination:coordinates(destination),travelmode:'walking',dir_action:'navigate'});
-  if (origin) params.set('origin',coordinates(origin));
-  return 'https://www.google.com/maps/dir/?'+params.toString();
-}
-
 function RideNavigation({pickup,dropoff,destination}:{pickup?:Point;dropoff?:Point;destination?:Point}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [intent,setIntent]=useState<'pickup'|'destination'>('pickup');
   if (!pickup || !dropoff) return null;
   const hasFinal=!!destination && destination.some((coordinate,index)=>coordinate!==dropoff[index]);
-  const url=intent==='pickup' ? googleWalkingDirections(pickup) : googleWalkingDirections(hasFinal?destination!:dropoff,hasFinal?dropoff:undefined);
+  const url=intent==='pickup' ? googleMapsDirections(pickup) : googleMapsDirections(hasFinal?destination!:dropoff,{origin:hasFinal?dropoff:undefined});
   function open(next:'pickup'|'destination') { setIntent(next); dialog.current?.showModal(); }
-  return <section className="ride-navigation" aria-label="Walking directions">
-    <h3>Walking directions</h3>
+  return <section className="ride-navigation" aria-label="Directions">
+    <h3>Directions</h3>
     <button type="button" className="secondary" onClick={()=>open('pickup')}><Navigation size={17} aria-hidden="true"/> Navigate to pickup</button>
     <button type="button" className="secondary" onClick={()=>open('destination')}><MapPin size={17} aria-hidden="true"/> Navigate to destination</button>
     <dialog ref={dialog} className="navigation-dialog" aria-labelledby="navigation-dialog-title">
       <h2 id="navigation-dialog-title">{intent==='pickup'?'Directions to pickup':'Directions to destination'}</h2>
-      <p>{intent==='pickup'?'Walk from your current location to the agreed pickup point.':hasFinal?'Walk from the agreed drop-off point to your requested destination.':'Get walking directions to the agreed drop-off point.'}</p>
+      <p>{intent==='pickup'?'Choose your travel mode and arrive at the agreed pickup point on time.':hasFinal?'Get directions from the agreed drop-off point to your requested destination.':'Get directions to the agreed drop-off point.'}</p>
       <div className="row-actions"><a className="primary" href={url} target="_blank" rel="noreferrer" onClick={()=>dialog.current?.close()}>Open Google Maps</a>
         <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>Close</button></div>
     </dialog>

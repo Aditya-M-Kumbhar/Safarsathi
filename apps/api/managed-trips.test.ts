@@ -79,10 +79,15 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   assert.equal((await trips.view(passengers[0],trip.id)).bookings.length,1);
   assert.equal((await trips.view(outsider,trip.id)).bookings.length,0);
   await cmd(driver,'start',trip);
-  assert.equal((await trips.view(driver,trip.id)).state,'active');
+  const startedView=await trips.view(driver,trip.id);
+  assert.equal(startedView.state,'active');
+  await assert.rejects(cmd(driver,'start',trip),{status:409});
+  assert.equal(startedView.itinerary?.stops.length,2);
+  assert.equal(startedView.itinerary?.stops[0].actions.length,4);
+  assert.equal((await trips.view(passengers[0],trip.id)).itinerary,undefined);
   assert.equal((await trips.view(passengers[4],trip.id)).bookings[0].state,'declined');
   await dispatchNotifications(db,200);
-  for (const passenger of passengers.slice(0,4)) assert.ok((await notifications(db,passenger.id)).some(event=>event.kind==='ManagedTripStarted' && event.target_id===trip.id));
+  for (const passenger of passengers.slice(0,4)) assert.equal((await notifications(db,passenger.id)).filter(event=>event.kind==='ManagedTripStarted' && event.target_id===trip.id).length,1);
   assert.ok((await notifications(db,passengers[4].id)).some(event=>event.kind==='ManagedBookingDeclined' && event.target_id===trip.id));
   assert.ok(!(await notifications(db,outsider.id)).some(event=>event.kind==='ManagedTripStarted' && event.target_id===trip.id));
   const driverUpdates=await notifications(db,driver.id);
@@ -93,7 +98,15 @@ test('a pending driver sets a local per-seat price and each passenger negotiates
   assert.equal((await notifications(db,passengers[0].id)).filter(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id).length,2);
   assert.ok((await notifications(db,crew[16].id)).some(event=>event.kind==='ManagedBookingDeclined' && event.target_id===trip.id));
   assert.ok(!(await notifications(db,passengers[1].id)).some(event=>event.kind==='ManagedFareOffered' && event.target_id===trip.id));
+  await cmd(passengers[0],'cancel-booking',bids[0]);
+  const updated=await trips.view(driver,trip.id);
+  assert.notEqual(updated.itinerary?.version,startedView.itinerary?.version);
+  assert.equal(updated.itinerary?.stops[0].actions.length,3);
+  await dispatchNotifications(db,200);
+  assert.ok((await notifications(db,driver.id)).some(event=>event.kind==='ManagedBookingCancelled' && event.target_id===trip.id));
   await cmd(driver,'finish',trip);
+  await dispatchNotifications(db,200);
+  assert.ok((await notifications(db,passengers[1].id)).some(event=>event.kind==='ManagedTripCompleted' && event.target_id===trip.id));
 });
 
 test('long routes match intermediate cities in order and use the requested pickup date', async t => {
@@ -222,18 +235,29 @@ test('adjacent segments share a seat while overlapping confirmations and out-of-
   await command(driver,'accept',replacement.booking);
   await db.query("UPDATE managed_trips SET departure=clock_timestamp()-interval '1 minute',arrival=clock_timestamp()+interval '15 minutes' WHERE id=$1",[trip.id]);
   await command(driver,'start',trip);
+  const grouped=(await trips.view(driver,trip.id)).itinerary;
+  assert.equal(grouped?.stops.length,3);
+  assert.deepEqual(grouped?.stops[1].actions.map(action=>action.kind),['dropoff','pickup']);
   await assert.rejects(command(driver,'drop-off',firstRider.booking),{ status:409 });
   const { code:firstCode } = await trips.passengerPin(firstRider.actor,firstRider.booking.id);
   const { code:secondCode } = await trips.passengerPin(replacement.actor,replacement.booking.id);
   await trips.recordPickup(driver,firstRider.booking.id,{ code:firstCode });
+  await assert.rejects(command(firstRider.actor,'cancel-booking',firstRider.booking),{status:409});
   await assert.rejects(trips.recordPickup(driver,replacement.booking.id,{ code:secondCode }),{ status:409 });
   await assert.rejects(command(outsider,'drop-off',firstRider.booking),{ status:404 });
   await command(driver,'drop-off',firstRider.booking);
+  const midpoint=(await trips.view(driver,trip.id)).itinerary?.stops[1];
+  assert.equal(midpoint?.completed,false);
+  assert.equal(midpoint?.actions.find(action=>action.kind==='dropoff')?.completed,true);
   await assert.rejects(trips.location(firstRider.actor,trip.id),{ status:404 });
   await trips.recordPickup(driver,replacement.booking.id,{ code:secondCode });
   await command(driver,'finish',trip);
   const completed = await trips.view(driver,trip.id);
   assert.equal(completed.bookings.filter(booking => booking.state==='completed' && booking.dropped_off_at).length,2);
+  await dispatchNotifications(db,200);
+  const firstUpdates=await notifications(db,firstRider.actor.id);
+  assert.ok(firstUpdates.some(event=>event.kind==='ManagedPassengerPickedUp'&&event.target_id===trip.id));
+  assert.ok(firstUpdates.some(event=>event.kind==='ManagedPassengerDroppedOff'&&event.target_id===trip.id));
   const link='/trip/'+trip.id;
   assert.equal(await trips.resumeAfterSignIn(reviewerBase,link),'/find?notice=ride-unavailable');
   assert.equal(await trips.resumeAfterSignIn(driver,link),link);
@@ -245,9 +269,10 @@ test('adjacent segments share a seat while overlapping confirmations and out-of-
 test('managed driver review, publication, concurrent bookings and private tracking work together', async () => {
   const cmd = <T>(actor: Actor, action: string, payload: unknown, perform: Parameters<Market['mutate']>[4]) =>
     market.mutate(actor,randomUUID(),'managed/' + action,payload,perform) as Promise<T>;
-  const vehicle = { vehicle:'Synthetic blue car',plate:'MH12TEST01',seats:1 };
+  const vehicle = { vehicle:'Synthetic blue car',plate:'MH12TEST01',seats:1,vehicleType:'car' };
   const application = await cmd<{ id:string }>(owner,'submit-vehicle',vehicle,tx => drivers.submit(tx,owner,vehicle));
   assert.equal((await drivers.vehicle(owner.id))?.state,'pending');
+  assert.equal((await drivers.vehicle(owner.id))?.vehicle_type,'car');
   await assert.rejects(drivers.queue(reviewerBase),{ status:403 });
   const decision = { id:application.id,revision:1,decision:'approved',evidence:'Synthetic paper check',licence:expiry,registration:expiry,insurance:expiry };
   await assert.rejects(cmd(reviewerBase,'review-vehicle',decision,tx => drivers.review(tx,reviewerBase,decision)),{ status:403 });

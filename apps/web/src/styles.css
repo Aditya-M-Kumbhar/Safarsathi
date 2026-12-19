@@ -221,6 +221,18 @@ a.ride-row:hover{background:#f7fcf6}
 .navigation-dialog::backdrop{background:#14251f75}
 .navigation-dialog h2{font-size:1.3rem;line-height:1.25}
 .navigation-dialog .row-actions{margin-top:18px}
+.driver-itinerary{display:grid;gap:12px;min-width:0}
+.journey-summary-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.journey-summary-heading span{color:var(--muted);font-size:.8rem}
+.journey-next{display:flex;align-items:flex-start;gap:10px;padding:12px;background:#f4f7f4;border-radius:10px;min-width:0}
+.journey-next>svg{color:var(--green);flex:none;margin-top:2px}.journey-next>div{flex:1;min-width:0}.journey-next small{display:block;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.journey-next-distance{color:var(--forest);white-space:nowrap;font-size:.85rem}.journey-metrics{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:.88rem;color:var(--muted)}.journey-metrics strong{color:var(--ink)}
+.driver-itinerary progress{width:100%;height:7px;accent-color:var(--green);border-radius:8px}
+.driver-navigation-actions>*{flex:1;min-width:0}.journey-timeline{border-top:1px solid var(--line);padding-top:7px}
+.journey-timeline summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;cursor:pointer;font-size:.91rem;font-weight:650;list-style:none}.journey-timeline summary::-webkit-details-marker{display:none}.journey-timeline[open] summary svg{transform:rotate(180deg)}
+.journey-timeline ol{list-style:none;margin:0;padding:0;display:grid;gap:0}.journey-timeline li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:11px;align-items:start;position:relative;padding:11px 0;border-bottom:1px solid var(--line)}.journey-timeline li:last-child{border-bottom:0}.journey-timeline li small{display:block;color:var(--muted);font-size:.75rem;line-height:1.35;margin-top:3px}.journey-timeline li>small{text-align:right;max-width:105px}.journey-timeline li.completed{color:var(--muted)}
+.itinerary-marker{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#dcefe3;color:var(--green)}.journey-timeline li.completed .itinerary-marker{background:#e9eeea;color:#62766a}
+.journey-sheet{display:none}.journey-sheet[open]{display:grid;gap:11px;width:min(500px,calc(100% - 28px));max-height:calc(100% - 20px);margin:auto;overflow:auto}.journey-sheet_stats,.journey-sheet-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0;padding:12px;background:#f4f7f4;border-radius:10px}.journey-sheet-stats dt{font-size:.75rem;color:var(--muted)}.journey-sheet-stats dd{margin:3px 0 0;font-weight:750;font-size:1.05rem}.journey-sheet label{display:grid;gap:5px;font-size:.85rem;font-weight:650}.journey-sheet>small{color:var(--muted);font-size:.78rem}
+@media(max-width:600px){.journey-sheet[open]{width:100%;max-width:none;margin:auto 0 0;border-radius:18px 18px 0 0;padding:22px 18px calc(20px + env(safe-area-inset-bottom))}.journey-timeline li{grid-template-columns:24px minmax(0,1fr)}.journey-timeline li>small{grid-column:2;text-align:left;max-width:none;margin-top:0}.driver-itinerary{padding:15px}}
 .panel.ride-form{justify-items:stretch;max-width:none;gap:16px;min-width:0}
 .ride-form>label,.ride-form>button,.ride-form>.two-fields{width:100%;min-width:0}
 .ride-form>.two-fields{align-items:end}

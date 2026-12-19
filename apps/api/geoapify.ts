@@ -79,6 +79,15 @@ export class Geoapify {
     }).slice(0, 5);
   }
 
+  async nearbyLabel(actorId:string,point:Point):Promise<string|undefined> {
+    const raw=await this.request(actorId,'/v1/geocode/reverse',{lon:String(point[0]),lat:String(point[1]),format:'geojson',limit:'1'},1);
+    const parsed=placesSchema.safeParse(raw);
+    if(!parsed.success)throw upstreamUnavailable();
+    const address=parsed.data.features[0]?.properties;
+    if(address && metresBetween(point,[address.lon,address.lat])<=150) return 'Near '+address.formatted;
+    return undefined;
+  }
+
   router(actorId: string): RoutingPort {
     return { route: (points, mode) => this.route(actorId, points, mode) };
   }

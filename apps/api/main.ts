@@ -36,7 +36,8 @@ async function localKey() {
 const key = config.identity ? config.identity.csrfKey : await localKey();
 const market = new Market(db, config.identity?.inviteKey || key);
 const drivers = new DriverOperations(db);
-const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key);
+const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
+  (id,point)=>roadProvider().nearbyLabel(id,point));
 if (!identity) await market.seed();
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }

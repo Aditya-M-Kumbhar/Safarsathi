@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo,useRef, useState } from 'react';
 import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react';
 import type { Place } from '../../../packages/contracts/index.ts';
 import type { Point } from '../../../packages/contracts/road.ts';
@@ -11,22 +11,27 @@ const puneCentre: Point = [73.8567, 18.5204];
 const defaultZoom = 12.35;
 
 type Selection = { label: string; point?: Point; onPick: (point: Point) => void; onCancel: () => void };
+export type JourneyMarker={point:Point;kind:'pickup'|'dropoff'|'completed'|'start'|'destination'|'meeting'};
+const emptyPlaces:Place[]=[];
+const emptyPath:string[]=[];
+const emptyPins:Point[]=[];
+const emptyMarkers:JourneyMarker[]=[];
 
-export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journey map', caption, realLines, pins = [], selection, country }: {
+export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading='Journey map',caption,realLines,pins=emptyPins,selection,country,markers=emptyMarkers,livePosition }: {
   places?: Place[]; path?: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
-  pins?: Point[]; selection?: Selection | null; country?:string;
+  pins?: Point[]; selection?: Selection | null; country?:string; markers?:JourneyMarker[]; livePosition?:Point|null;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const section = useRef<HTMLElement>(null);
   const engine = useRef<MapInstance | null>(null);
   const [mode, setMode] = useState<'loading' | 'live' | 'failed'>('loading');
   const [retry, setRetry] = useState(0);
-  const fixturePoints: Point[] = path.flatMap(id => {
-    const place = places.find(point => point.id === id);
-    return place ? [[place.lon, place.lat] as Point] : [];
-  });
-  const geometryKey = JSON.stringify(realLines ?? [fixturePoints]);
-  const pinsKey = JSON.stringify(pins);
+  const previousLive=useRef<Point|null>(null);
+  const geometryKey=useMemo(()=>JSON.stringify(realLines??[path.flatMap(id=>{
+    const place=places.find(point=>point.id===id);return place?[[place.lon,place.lat] as Point]:[];
+  })]),[realLines,path,places]);
+  const pinsKey=useMemo(()=>JSON.stringify(pins),[pins]);
+  const markersKey=useMemo(()=>JSON.stringify(markers),[markers]);
   const selecting = Boolean(selection);
   const selectionLabel = selection?.label;
   const selectionPoint = selection?.point;
@@ -71,8 +76,10 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journe
         }
         map.addLayer({ id: 'safar-pins', type: 'circle', source: 'safar-overlay',
           filter: ['==', ['geometry-type'], 'Point'],
-          paint: { 'circle-color': ['match', ['get', 'index'], 0, '#087f5b', '#113b59'],
+          paint: { 'circle-color': ['match',['get','kind'],'pickup','#087f5b','dropoff','#264d77','completed','#84938a','start','#436050','destination','#113b59','meeting','#a66a1b',['match', ['get', 'index'], 0, '#087f5b', '#113b59']],
             'circle-radius': 8, 'circle-stroke-width': 3, 'circle-stroke-color': '#fff' } });
+        map.addSource('safar-live-position',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addLayer({id:'safar-live-driver',type:'circle',source:'safar-live-position',paint:{'circle-radius':10,'circle-color':'#1569bf','circle-stroke-width':3,'circle-stroke-color':'#fff'}});
         if (region?.bounds && !demo) {
           const [west,south,east,north]=region.bounds;
           const lngPad=Math.max(0.02,(east-west)*0.2), latPad=Math.max(0.02,(north-south)*0.2);
@@ -84,7 +91,7 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journe
         setMode('live');
       });
     }).catch(() => { if (!disposed) setMode('failed'); });
-    return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; };
+    return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; previousLive.current=null; };
     // A route is either a road route or an explicitly labelled demo overlay for the lifetime of this map.
   }, [styleUrl, retry, demo, initialZoom,country]);
 
@@ -93,6 +100,7 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journe
     if (!map || mode !== 'live') return;
     const lines = (JSON.parse(geometryKey) as Point[][]).filter(line => line.length >= 2);
     const explicit = JSON.parse(pinsKey) as Point[];
+    const markerList=JSON.parse(markersKey) as JourneyMarker[];
     const anchor = lines[0]?.[0][0] ?? explicit[0]?.[0] ?? 0;
     const unwrap = ([lon,lat]: Point): Point => [anchor + wrapLongitude(lon-anchor),lat];
     const dateLine = lines.some(line => line.some(([lon],i) => i > 0 && Math.abs(lon-line[i-1][0]) > 180)) ||
@@ -100,17 +108,19 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journe
     if (dateLine) {
       for (const [i,line] of lines.entries()) lines[i] = line.map(unwrap);
       for (const [i,point] of explicit.entries()) explicit[i] = unwrap(point);
+      for (const marker of markerList) marker.point=unwrap(marker.point);
     }
     const points = lines.flat();
     const endpoints = points.length ? [points[0], points.at(-1)!] : [];
-    const stops = explicit.length ? explicit : endpoints;
+    const stops = explicit.length ? explicit : markerList.length ? [] : endpoints;
     const route = map.getSource<GeoJSONSource>('safar-overlay');
     route?.setData({ type: 'FeatureCollection', features: [
       ...lines.map(coordinates => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates } })),
-      ...stops.map((point, index) => ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'Point' as const, coordinates: point } }))
+      ...stops.map((point, index) => ({ type: 'Feature' as const, properties: { index }, geometry: { type: 'Point' as const, coordinates: point } })),
+      ...markerList.map(marker=>({type:'Feature' as const,properties:{kind:marker.kind},geometry:{type:'Point' as const,coordinates:marker.point}})),
     ] });
     if (selecting) return;
-    const extent = points.length ? [...points, ...explicit] : stops;
+    const extent = points.length ? [...points, ...explicit,...markerList.map(marker=>marker.point)] : [...stops,...markerList.map(marker=>marker.point)];
     if (extent.length > 1) {
       let [west, south] = extent[0];
       let [east, north] = extent[0];
@@ -120,7 +130,25 @@ export function JourneyMap({ places = [], path = [], styleUrl, heading = 'Journe
       }
       map.fitBounds([[west, south], [east, north]], { padding: 65, maxZoom: 16.25, duration: 0 });
     } else if (extent[0]) map.jumpTo({ center: extent[0], zoom: Math.max(map.getZoom(), 15.5) });
-  }, [geometryKey, pinsKey, mode, selecting]);
+  }, [geometryKey, pinsKey, markersKey, mode, selecting]);
+
+  useEffect(()=>{
+    const source=engine.current?.getSource<GeoJSONSource>('safar-live-position');
+    if (!source || mode!=='live') return;
+    if (!livePosition) {previousLive.current=null;source.setData({type:'FeatureCollection',features:[]});return;}
+    const from=previousLive.current??livePosition,to=livePosition;
+    const start=performance.now();
+    let frame=0;
+    const draw=(now:number)=>{
+      const fraction=Math.min(1,(now-start)/450);
+      const point:Point=[wrapLongitude(from[0]+wrapLongitude(to[0]-from[0])*fraction),from[1]+(to[1]-from[1])*fraction];
+      previousLive.current=point;
+      source.setData({type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:{type:'Point',coordinates:point}}]});
+      if(fraction<1) frame=requestAnimationFrame(draw);
+    };
+    frame=requestAnimationFrame(draw);
+    return ()=>cancelAnimationFrame(frame);
+  },[mode,livePosition?.[0],livePosition?.[1]]);
 
   useEffect(() => {
     const map = engine.current;

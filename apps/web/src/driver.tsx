@@ -20,10 +20,11 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
         !vehicle.isPending && !vehicle.error && <form className="form-panel" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),
+          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),vehicleType:fields.get('vehicleType'),
             plate:String(fields.get('plate')).trim().replace(/\s+/g,' ').toUpperCase(),seats:Number(fields.get('seats')) });
         }}>
           <label>Vehicle make, model and colour<input name="vehicle" required minLength={3} maxLength={80}/></label>
+          <label>Vehicle type<select name="vehicleType" defaultValue={vehicle.data?.vehicle_type ?? 'car'}><option value="car">Car</option><option value="motorcycle">Motorcycle or scooter</option></select></label>
           <label>Registration plate<input name="plate" required maxLength={20} autoComplete="off"/></label>
           <label>Plate issuing region<input name="region" required pattern="[A-Za-z]{2}(?:-[A-Za-z0-9]{1,3})?"
             placeholder="US-CA or IN-MH" maxLength={6} autoCapitalize="characters"/></label>
