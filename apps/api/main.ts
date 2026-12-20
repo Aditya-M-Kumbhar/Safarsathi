@@ -6,7 +6,7 @@ import { Controller, Get, Post, Module, Req, Res } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { configuration } from './config.ts';
+import { configuration, legacySiteRedirect } from './config.ts';
 import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
 import { ManagedIdentity } from './oauth.ts';
@@ -366,6 +366,10 @@ server.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff').set('Referrer-Policy', 'no-referrer').set('X-Frame-Options', 'DENY');
   res.set('Permissions-Policy', 'geolocation=(self)');
   if (identity) res.set('Strict-Transport-Security', 'max-age=31536000');
+  if(identity && req.method==='GET' && req.accepts('html')) {
+    const canonical=legacySiteRedirect(config.origin,req.get('Host'),req.path,req.originalUrl);
+    if(canonical){res.set('Cache-Control','no-store');res.redirect(302,canonical);return;}
+  }
   if (req.method === 'POST' && req.path.startsWith('/api/')) {
     const origin = req.get('Origin');
     const forwarded = req.get('Host');

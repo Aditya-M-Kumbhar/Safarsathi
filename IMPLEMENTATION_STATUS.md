@@ -27,6 +27,7 @@ Checkpoint dated 14 December 2026. The booking demo and managed sign-in and rout
 - Migration 006 adds privately saved road-journey drafts. Guest autocomplete runs through the same-origin API and a durable quota. Browser tests exercise keyboard selection, arbitrary coordinates, map pins and draft persistence. Docker and the Render Blueprint include readiness checks.
 - Migration 007 adds the managed free-ride marketplace, role-restricted manual driver and vehicle review, whole-trip seat reservations, pickup codes, and consent-based foreground web tracking. The marketplace remains closed until the operator opens approved intake. The application stores review references and expiry dates rather than copies of documents.
 - The website uses the supplied RideNSync logo, navy and gold brand palette, matching install icon, and responsive mobile and desktop layout. Existing deployment URLs and account identifiers are retained.
+- Android release 1.1.0 retains the existing application ID and signing identity, uses the RideNSync branding, and declares both the legacy Render and `ridensync.in` origins. The server redirects legacy page links after the operator changes its public origin to the verified new domain. See [custom domain configuration](docs/runbooks/custom-domain.md).
 
 ## Decisions and limits
 

@@ -58,6 +58,8 @@ RideNSync for Android uses the hosted site in a Trusted Web Activity. It shares 
 
 [Build and verify the Android APK](android/README.md).
 
+[Connect the new ridensync.in domain](docs/runbooks/custom-domain.md).
+
 ## Run locally
 
 Use Node 24 and pnpm 10.33.0 in a fresh checkout with a development configuration.

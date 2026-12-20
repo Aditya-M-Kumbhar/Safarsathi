@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { migrate, openDatabase, type Database } from './db.ts';
 import { ManagedIdentity, returnPath } from './oauth.ts';
-import { configuration } from './config.ts';
+import { configuration, legacySiteRedirect } from './config.ts';
 
 let db: Database;
 before(async () => { db = await openDatabase(); await migrate(db); });
@@ -16,6 +16,15 @@ test('rejects production fixture profiles, bad database TLS and off-domain redir
   assert.equal(returnPath('/my-rides?state=upcoming'), '/my-rides?state=upcoming');
   assert.equal(returnPath(undefined), '/');
   for (const value of ['//other.example/', '/\\other.example/', '/api/v1/auth/logout', 'https://other.example']) assert.equal(returnPath(value), '/profile');
+});
+
+test('the new branded origin preserves legacy website links and excludes API and app association paths',()=>{
+  const old='safar-sathi-iqtm.onrender.com',origin='https://ridensync.in';
+  assert.equal(legacySiteRedirect(origin,old,'/trip/example','/trip/example?ref=old'),'https://ridensync.in/trip/example?ref=old');
+  assert.equal(legacySiteRedirect(origin,old,'/api/v1/auth/google/start','/api/v1/auth/google/start?next=%2Fprofile'),'https://ridensync.in/api/v1/auth/google/start?next=%2Fprofile');
+  for(const path of ['/api/v1/ready','/api/v1/auth/callback','/.well-known/assetlinks.json','/assets/index.js','//external.test','/\\external.test'])assert.equal(legacySiteRedirect(origin,old,path,path),undefined);
+  assert.equal(legacySiteRedirect('https://'+old,old,'/','/'),undefined);
+  assert.equal(legacySiteRedirect(origin,'different.example','/','/'),undefined);
 });
 
 test('PKCE is bound to one browser and one attempt; sessions rotate, enforce account state, and revoke', async () => {

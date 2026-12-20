@@ -27,6 +27,15 @@ export function requireVerifiedDatabaseUrl(value: string) {
     throw new Error('Managed database connections require verified TLS (sslmode=verify-full).');
 }
 
+// The existing Android package and shared links keep using the established Render hostname.
+export function legacySiteRedirect(origin:string,host:string|undefined,path:string,requestUrl:string) {
+  if(origin!=='https://ridensync.in'||host?.toLowerCase()!=='safar-sathi-iqtm.onrender.com')return undefined;
+  if(path.includes('.')||path==='/api'||(path.startsWith('/api/')&&path!=='/api/v1/auth/google/start'))return undefined;
+  if(!/^\/(?![/\\])/.test(requestUrl))return undefined;
+  const target=new URL(requestUrl,origin);
+  return target.origin===origin?target.href:undefined;
+}
+
 export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const mode = env.APP_ENV || 'development';
   if (mode !== 'development' && mode !== 'pilot' && mode !== 'production') throw new Error('Unknown APP_ENV.');
