@@ -455,3 +455,9 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
   .reviewer-document-row .row-actions>*{flex:1;min-width:0}
 }
 @media(max-width:460px){.profile-options{grid-template-columns:minmax(0,1fr)}.document-card>h3{font-size:var(--type-16)}}
+.photo-picker{display:grid;min-width:0;gap:var(--space-8)}
+.photo-picker-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-8)}
+.photo-picker-actions>button{min-width:0;padding-inline:var(--space-8);text-align:center}
+.photo-picker-actions>button svg{flex:none}
+.photo-selection{overflow-wrap:anywhere}
+@media(max-width:360px){.photo-picker-actions>button{font-size:var(--type-12);gap:var(--space-4);padding-inline:var(--space-4)}.photo-picker-actions>button svg{width:var(--space-16);height:var(--space-16)}}

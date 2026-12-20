@@ -429,6 +429,11 @@ test('driver can upload licence and registration without Aadhaar or waiting for 
   const grid=page.locator('.document-grid');
   await expect(grid).toBeVisible();
   const checkbox=page.getByRole('heading',{name:'Driving licence',exact:true}).locator('..').getByRole('checkbox');
+  const photoCard=page.getByRole('heading',{name:'Driver profile photo',exact:true}).locator('..');
+  const selfieButton=photoCard.getByRole('button',{name:'Take a selfie'});
+  const photoButton=photoCard.getByRole('button',{name:'Choose photo'});
+  await expect(selfieButton).toHaveClass('primary');
+  await expect(photoCard.getByRole('button',{name:'Upload photo'})).toBeDisabled();
   for(const width of [1440,768,320,390]){
     await page.setViewportSize({width,height:900});
     const columns=await grid.evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length);
@@ -438,9 +443,18 @@ test('driver can upload licence and registration without Aadhaar or waiting for 
       return input.left<text.left&&Math.abs(input.top-text.top)<8;
     });
     expect(aligned).toBe(true);
+    const selfie=await selfieButton.boundingBox(),photo=await photoButton.boundingBox();
+    expect(selfie!.x).toBeLessThan(photo!.x);
+    expect(Math.abs(selfie!.y-photo!.y)).toBeLessThan(2);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     if(width===1440||width===390)await page.screenshot({path:testInfo.outputPath('driver-documents-'+width+'.png'),fullPage:true});
   }
+  const syntheticPhoto=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=2;canvas.height=2;return canvas.toDataURL('image/png').split(',')[1];});
+  await photoCard.locator('input[capture=user]').setInputFiles({name:'fixture-selfie.png',mimeType:'image/png',buffer:Buffer.from(syntheticPhoto,'base64')});
+  await expect(photoCard.getByText('Selected: fixture-selfie.png')).toBeVisible();
+  await photoCard.getByRole('checkbox').check();
+  await photoCard.getByRole('button',{name:'Upload photo'}).click();
+  await expect(photoCard.getByText('Uploaded for review')).toBeVisible();
   for(const title of ['Driving licence','Vehicle registration (RC)']){
     const section=page.getByRole('heading',{name:title,exact:true}).locator('..');
     await section.locator('input[type=file]').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic fixture\n%%EOF')});

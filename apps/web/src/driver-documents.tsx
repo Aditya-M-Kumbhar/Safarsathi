@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { Camera, Image as ImageIcon } from '@phosphor-icons/react';
 import { api,uploadDriverDocument } from './api.ts';
 import { Failure } from './ui.tsx';
 const labels={licence:'Driving licence',registration:'Vehicle registration (RC)',aadhaar:'Masked Aadhaar (optional)',photo:'Driver profile photo'};
@@ -19,6 +20,9 @@ async function cleanPhoto(file:File):Promise<Blob> {
 export function DriverDocumentPanel({actor,canUpload}:{actor:string;canUpload:boolean}) {
   const query=useQuery({queryKey:['driver-documents',actor],queryFn:()=>api<Document[]>('managed/documents')});
   const client=useQueryClient();const [busy,setBusy]=useState<Kind|null>(null);const [error,setError]=useState('');const [status,setStatus]=useState('');
+  const [photoName,setPhotoName]=useState('');
+  const photoInput=useRef<HTMLInputElement>(null);
+  const selfieInput=useRef<HTMLInputElement>(null);
   async function refresh(){await client.invalidateQueries({queryKey:['driver-documents',actor]});await client.invalidateQueries({queryKey:['managed-vehicle',actor]});}
   return <section className="verification-documents section-space"><div className="verification-heading"><h2>Verification documents</h2>
     <p>Upload your driving licence and RC for review. A clear profile photo helps confirmed passengers recognise you. Aadhaar is optional.</p>
@@ -31,12 +35,18 @@ export function DriverDocumentPanel({actor,canUpload}:{actor:string;canUpload:bo
         {kind==='aadhaar'&&<p className="document-hint">Hide the first eight digits before uploading. <a className="document-link" href="https://myaadhaar.uidai.gov.in/" target="_blank" rel="noreferrer">Get masked Aadhaar from UIDAI</a>.</p>}
         {existing?<><p className={'document-status '+(existing.state==='ready'?'document-status-ready':'')}>{existing.state==='ready'?'Uploaded for review':existing.state==='removing'?'Removal pending':'Upload in progress'}</p>
           <div className="row-actions document-card-actions">{existing.state==='ready'&&<a className="secondary" href={'/api/v1/managed/documents/file/'+existing.id}>Download</a>}
-            <button type="button" className="secondary" disabled={busy!==null} onClick={async()=>{setBusy(kind);setError('');setStatus('');try{await api('managed/documents/remove/'+existing.id,{});setStatus('File removed.');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>{existing.state==='removing'?'Retry removal':'Remove file'}</button></div></>:
-          canUpload?<form className="form-panel document-upload-form" onSubmit={async event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const file=fields.get('file');if(!(file instanceof File)||!file.size)return;setBusy(kind);setError('');setStatus('');try{await uploadDriverDocument(kind,kind==='photo'?await cleanPhoto(file):file);setStatus(label+' uploaded.');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>
-            <label>{kind==='photo'?'Choose a clear face photo':'Choose file'}<input type="file" name="file" required accept={kind==='photo'?'image/*':'application/pdf,image/jpeg,image/png'}/></label>
-            {kind==='photo'&&<label>Take a selfie (on supported devices)<input type="file" accept="image/*" capture="user" onChange={event=>{const field=event.currentTarget.form?.elements.namedItem('file') as HTMLInputElement|null;if(field&&event.currentTarget.files?.length)field.files=event.currentTarget.files;}}/></label>}
+            <button type="button" className="secondary" disabled={busy!==null} onClick={async()=>{setBusy(kind);setError('');setStatus('');try{await api('managed/documents/remove/'+existing.id,{});setStatus('File removed.');if(kind==='photo')setPhotoName('');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>{existing.state==='removing'?'Retry removal':'Remove file'}</button></div></>:
+          canUpload?<form className="form-panel document-upload-form" onSubmit={async event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const file=fields.get('file');if(!(file instanceof File)||!file.size)return;setBusy(kind);setError('');setStatus('');try{await uploadDriverDocument(kind,kind==='photo'?await cleanPhoto(file):file);setStatus(label+' uploaded.');if(kind==='photo')setPhotoName('');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>
+            {kind==='photo'?<div className="photo-picker">
+              <p className="document-hint">Use a clear, recent photo of your face.</p>
+              <input hidden ref={photoInput} type="file" name="file" accept="image/*" onChange={event=>setPhotoName(event.currentTarget.files?.[0]?.name??'')}/>
+              <input hidden ref={selfieInput} type="file" accept="image/*" capture="user" onChange={event=>{const files=event.currentTarget.files;if(photoInput.current&&files?.length){photoInput.current.files=files;setPhotoName(files[0].name);}}}/>
+              <div className="photo-picker-actions"><button type="button" className="primary" disabled={busy!==null} onClick={()=>selfieInput.current?.click()}><Camera size={20} aria-hidden="true"/>Take a selfie</button>
+                <button type="button" className="secondary" disabled={busy!==null} onClick={()=>photoInput.current?.click()}><ImageIcon size={20} aria-hidden="true"/>Choose photo</button></div>
+              {photoName&&<p className="document-hint photo-selection" role="status">Selected: {photoName}</p>}
+            </div>:<label>Choose file<input type="file" name="file" required accept="application/pdf,image/jpeg,image/png"/></label>}
             <label className="check-row"><input type="checkbox" required/><span>{kind==='aadhaar'?'I confirm the first eight digits are masked and consent to offline verification of this optional document.':kind==='photo'?'I consent to review and sharing this photo with confirmed passengers on upcoming or active rides.':'I consent to use of this document for driver and vehicle review.'}</span></label>
-            <button className="secondary document-submit" disabled={busy!==null}>{busy===kind?'Uploading…':'Upload '+(kind==='photo'?'photo':'document')}</button>
+            <button className="secondary document-submit" disabled={busy!==null||(kind==='photo'&&!photoName)}>{busy===kind?'Uploading…':'Upload '+(kind==='photo'?'photo':'document')}</button>
           </form>:<p>Save updated vehicle details to upload a file.</p>}
       </section>;
     })}</div>}
