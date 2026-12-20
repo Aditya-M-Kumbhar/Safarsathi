@@ -263,7 +263,7 @@ export class Market {
     const target = await this.member(db, member, id);
     if (actor.id === member || !target || target.role === 'owner') denied();
     if (action === 'community/transfer-owner') {
-      if ((actor.assurance && actor.assurance !== 'aal2') || target.status !== 'approved') denied();
+      if ((!actor.owner && actor.assurance && actor.assurance !== 'aal2') || target.status !== 'approved') denied();
       await db.query("UPDATE memberships SET role='administrator' WHERE actor_id=$1 AND community_id=$2", [actor.id, id]);
       await db.query("UPDATE memberships SET role='owner' WHERE actor_id=$1 AND community_id=$2", [member, id]);
     } else if (action === 'community/role') {

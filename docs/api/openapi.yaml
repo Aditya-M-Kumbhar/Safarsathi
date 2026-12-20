@@ -91,7 +91,7 @@ paths:
               properties:
                 enabled: { type: boolean }
       responses:
-        '200': { description: Owner-only MFA-protected global billing availability }
+        '200': { description: Global billing availability restricted to verified owner Google accounts }
   /billing/webhook:
     post:
       parameters:

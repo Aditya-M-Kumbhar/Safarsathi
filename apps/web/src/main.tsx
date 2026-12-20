@@ -120,7 +120,7 @@ function Privacy() {
         <p>Live positions stop being displayed when they are older than 30 seconds. The service removes stale positions and clears the current position when sharing stops or the ride ends. During active sharing, rotating pseudonymous road-speed observations can contribute to traffic estimates. Those observations expire after 30 minutes, and estimates require at least three distinct drivers.</p>
       </section>
       <section><h2>Protecting your data</h2>
-        <p>RideNSync uses HTTPS in its hosted service and verified TLS for database connections. Authentication tokens are encrypted on the server using AES-256-GCM. Secure HTTP-only session cookies, request protection and account-level access checks help prevent unauthorised access. Staff review tools require assigned permissions and multi-factor authentication.</p>
+        <p>RideNSync uses HTTPS in its hosted service and verified TLS for database connections. Authentication tokens are encrypted on the server using AES-256-GCM. Secure HTTP-only session cookies, request protection and account-level access checks help prevent unauthorised access. Staff review tools are restricted to verified owner Google accounts or authorised staff with multi-factor authentication.</p>
         <p>Account sessions expire after eight hours and signing out revokes the current RideNSync session. Cookies and browser storage also remember your country preference, notification choices, navigation settings and temporary journey selections on your device.</p>
       </section>
       <section><h2>Services we use</h2>

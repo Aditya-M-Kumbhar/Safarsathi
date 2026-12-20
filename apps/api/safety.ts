@@ -16,8 +16,8 @@ export class SafetyOperations {
   constructor(private readonly db: Database) {}
 
   async allowed(actor: Actor, role: 'operations_admin' | 'safety_reviewer', db: DatabaseQuery = this.db) {
-    if (actor.assurance !== 'aal2') return false;
     if (actor.owner) return true;
+    if (actor.assurance !== 'aal2') return false;
     return !!(await db.query(`SELECT r.account_id FROM platform_roles r JOIN managed_accounts a ON a.id=r.account_id
       WHERE a.state='active' AND r.account_id=$1 AND r.role=$2`, [actor.id, role])).rows.length;
   }

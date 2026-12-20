@@ -1,6 +1,6 @@
 # RideNSync membership billing
 
-The ₹30 INR monthly plan is hidden from normal navigation while payments are disabled. Ride discovery, existing ride management, cancellation and safety access remain available. Paid membership is needed for new ride publication and seat requests only when billing is enabled. The two verified owner accounts have administrator access without a manual role assignment and retain the existing authenticator requirement for privileged actions.
+The ₹30 INR monthly plan is hidden from normal navigation while payments are disabled. Ride discovery, existing ride management, cancellation and safety access remain available. Paid membership is needed for new ride publication and seat requests only when billing is enabled. The two verified owner Google accounts receive administrator access immediately after sign-in. Delegated staff continue to require their assigned roles and a current authenticator session.
 
 ## Public website verification pages
 
@@ -27,7 +27,7 @@ The sample invoice is illustrative. Actual paid invoice and payment references a
 
 3. In Razorpay's webhook settings add `https://ridensync.in/api/v1/billing/webhook` (or the currently configured `PUBLIC_APP_URL` plus `/api/v1/billing/webhook`). Use exactly the same webhook secret. Enable all available `subscription.*` lifecycle events and `refund.processed`. The receiver authenticates original request bytes, deduplicates event IDs and retrieves subscription invoices and payment status using the server credentials.
 4. Apply schema migration 018 using the existing separate migration database account. Redeploy the application with the environment variables. The new billing tables require runtime access in the same way as other application tables.
-5. Sign in with either of the two configured owner Google accounts. Sign out and back in if a previous session predates this update. Complete the existing authenticator check in Profile or Administration. Open **Profile → Administration**. Confirm Razorpay is configured and select **Enable payments**. The app creates or validates the ₹30 plan through the API automatically.
+5. Sign in with either of the two configured owner Google accounts. Open **Profile → Administration**. Confirm Razorpay is configured and select **Enable payments**. The app creates or validates the ₹30 plan through the API automatically.
 
 The deployment flag is another activation path. Changing `PAYMENTS_ENABLED` from `false` to `true` resets the default on the next deployment. An administrator's subsequent switch is stored in PostgreSQL and survives restarts. Changing the deployment flag back to `false` restores free access. The administrator switch rejects activation without live credentials.
 

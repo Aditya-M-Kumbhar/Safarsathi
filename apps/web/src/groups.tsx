@@ -76,12 +76,12 @@ export function CommunityDetail({ data, admin = false }: { data: Bootstrap; admi
           <button className="secondary" disabled={cmd.busy} onClick={() => {
             if (window.confirm('Suspend community access for ' + member.name + '?')) void cmd.run('community/suspend', { id, member: member.id });
           }}>Suspend</button>
-          <button className="secondary" disabled={cmd.busy || (data.mode !== 'development' && data.actor?.assurance !== 'aal2')} onClick={() => {
+          <button className="secondary" disabled={cmd.busy || (data.mode !== 'development' && !data.actor?.owner && data.actor?.assurance !== 'aal2')} onClick={() => {
             if (window.confirm('Transfer ownership to ' + member.name + '?')) void cmd.run('community/transfer-owner', { id, member: member.id });
           }}>Transfer ownership</button>
         </div>}
       </div>)}
-      {owner && data.mode !== 'development' && data.actor?.assurance !== 'aal2' &&
+      {owner && data.mode !== 'development' && !data.actor?.owner && data.actor?.assurance !== 'aal2' &&
         <p><Link className="text-link" to="/profile">Verify your authenticator to transfer ownership</Link></p>}
       {owner && members.data?.some(member => member.status === 'suspended') && <>
         <h3>Suspended members</h3>{members.data.filter(member => member.status === 'suspended').map(member =>

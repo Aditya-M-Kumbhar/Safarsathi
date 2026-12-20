@@ -141,6 +141,8 @@ test('community roles prevent escalation and invitations cannot bypass a suspens
   await market.command({ ...owner, assurance: 'aal2' }, randomUUID(), 'community/transfer-owner', { id, member: rider.id });
   assert.equal((await market.members(rider.id, id)).find(member => member.id === rider.id)?.role, 'owner');
   await assert.rejects(market.command(rider, randomUUID(), 'community/leave', { id }), isStatus(409));
+  await market.command({ ...rider, owner: true, assurance: 'aal1' }, randomUUID(), 'community/transfer-owner', { id, member: owner.id });
+  assert.equal((await market.members(owner.id, id)).find(member => member.id === owner.id)?.role, 'owner');
 });
 
 test('a road draft stores arbitrary selected locations privately and supports idempotent retries', async () => {

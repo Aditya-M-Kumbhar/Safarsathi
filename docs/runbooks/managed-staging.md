@@ -33,7 +33,7 @@ Identity verification uses signed access tokens and local account status. Local 
 
 ## Safety operations
 
-Only grant `operations_admin` and `safety_reviewer` through an approved database administrator to identified managed account IDs. Staff must set up a TOTP authenticator through **Profile** and verify a code in each session before they enter **Safety operations**. Limit the runtime database user's audit access to inserts. Keep intake closed until trained staff and an escalation owner are available. Rehearse intake, least-privilege queue access and closure using synthetic reports before collecting personal information.
+Only grant delegated `operations_admin` and `safety_reviewer` roles through an approved database administrator to identified managed account IDs. The verified platform owner Google accounts receive direct access. Delegated staff must set up a TOTP authenticator through **Profile** and verify a code in each session before they enter **Safety operations**. Limit the runtime database user's audit access to inserts. Keep intake closed until trained staff and an escalation owner are available. Rehearse intake, least-privilege queue access and closure using synthetic reports before collecting personal information.
 
 The app runs a bounded notification consumer while the web service is awake. To investigate a failed delivery, inspect failed outbox records by event ID and type, repair the event handling issue and requeue the affected record with an audited operations change. A sleeping service does not dispatch background events. [Supabase TOTP MFA](https://supabase.com/docs/guides/auth/auth-mfa/totp) · [India emergency response information](https://www.mha.gov.in/emergency-response-support-system-erss)
 

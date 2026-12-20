@@ -89,7 +89,7 @@ export class Billing {
     const [latest,until]=actor?await Promise.all([this.latest(this.db,actor.id),this.paidUntil(this.db,actor.id)]):[undefined,null];
     return {enabled,entitled:Boolean(actor?.owner||until),paidUntil:until?.toISOString()??null,
       subscription:latest?{state:latest.state,cancellationRequested:latest.cancellation_requested}:null,
-      ...(actor?.owner?{admin:{configured:this.configured,canManage:actor.assurance==='aal2',pendingCancellations:Number((await this.db.query<{count:number}>(
+      ...(actor?.owner?{admin:{configured:this.configured,canManage:true,pendingCancellations:Number((await this.db.query<{count:number}>(
         "SELECT count(*)::int AS count FROM billing_subscriptions WHERE cancellation_requested AND state NOT IN ('cancelled','completed','expired')")).rows[0].count)}}:{})};
   }
   async requireMembership(actor:Actor,db:DatabaseQuery=this.db){
@@ -103,7 +103,7 @@ export class Billing {
     return selected.id;
   }
   async setEnabled(actor:Actor,input:unknown){
-    if(!actor.owner||actor.assurance!=='aal2')throw forbidden();
+    if(!actor.owner)throw forbidden();
     const {enabled}=z.object({enabled:z.boolean()}).strict().parse(input);
     await this.db.transaction(async tx=>{
       const policy=await this.policy(tx,'FOR UPDATE');

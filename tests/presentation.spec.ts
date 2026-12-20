@@ -16,11 +16,12 @@ test('billing documents are directly available and membership links stay hidden 
 test('verified owner administration displays payment availability control',async({page})=>{
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   let enabled=false;
-  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canOperate:true,canReview:true},actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic owner',owner:true,assurance:'aal2'},billing:{enabled,entitled:true,paidUntil:null,subscription:null,admin:{configured:true,canManage:true,pendingCancellations:0}}}}));
-  await page.route('**/api/v1/auth/mfa',route=>route.fulfill({json:{verified:true,assurance:'aal2'}}));
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canOperate:true,canReview:true},actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic owner',owner:true,assurance:'aal1'},billing:{enabled,entitled:true,paidUntil:null,subscription:null,admin:{configured:true,canManage:true,pendingCancellations:0}}}}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.route('**/api/v1/billing/availability',route=>{enabled=Boolean(route.request().postDataJSON().enabled);return route.fulfill({json:{enabled}});});
   await page.goto('/admin');
+  await expect(page.getByRole('heading',{name:'Account security'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Enable payments',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Enable payments',exact:true}).click();
   await expect(page.getByRole('button',{name:'Disable payments',exact:true})).toBeVisible();
   await expect(page.locator('footer').getByRole('link',{name:'Membership',exact:true})).toBeVisible();

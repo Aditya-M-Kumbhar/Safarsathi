@@ -5,7 +5,6 @@ import { ArrowRight, CheckCircle, CreditCard, Receipt } from '@phosphor-icons/re
 import type { BillingCheckout, BillingReceipt, BillingStatus } from '../../../packages/contracts/billing.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Failure, PageTitle } from './ui.tsx';
-import { AccountSecurity } from './security.tsx';
 
 const money=(minor:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(minor/100);
 const date=(value:string)=>new Date(value).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
@@ -122,7 +121,6 @@ export function OwnerAdmin({data}:{data:Bootstrap}){
       <p>When enabled, members need a paid membership to publish or request new rides. Disabling payments stops new checkouts and queues cancellation of existing renewals.</p>
       {!!billing?.admin?.pendingCancellations&&<p role="status">Renewal cancellations pending: {billing.admin.pendingCancellations}</p>}
       <button className="primary" disabled={busy||!billing?.admin?.canManage||(!billing.enabled&&!billing.admin.configured)} onClick={()=>void toggle()}>{billing?.enabled?'Disable payments':'Enable payments'}</button><Failure value={error}/>
-      {!billing?.admin?.canManage&&<p>Verify your authenticator below to manage payments and staff operations.</p>}
     </section><section className="panel form-panel section-space"><h2>Operations</h2><Link className="secondary" to="/admin/trips">Ride and vehicle operations</Link><Link className="secondary" to="/admin/safety">Safety operations</Link></section>
-    <AccountSecurity account={data.actor.id}/></>;
+    </>;
 }

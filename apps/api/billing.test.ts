@@ -4,6 +4,8 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { openDatabase,migrate } from './db.ts';
 import { Billing,Razorpay } from './billing.ts';
 import { verifiedGoogleOwner } from './owners.ts';
+import { DriverOperations } from './drivers.ts';
+import { SafetyOperations } from './safety.ts';
 import type { Actor } from '../../packages/contracts/index.ts';
 
 test('owner recognition requires verified Google identity and matching signed email',()=>{
@@ -22,7 +24,7 @@ test('subscription switch, checkout, confirmed invoices, refunds and cancellatio
   const db=await openDatabase();
   try{
     await migrate(db);
-    const admin:Actor={id:randomUUID(),name:'Synthetic administrator',verified:false,owner:true,assurance:'aal2'};
+    const admin:Actor={id:randomUUID(),name:'Synthetic administrator',verified:false,owner:true,assurance:'aal1'};
     const member:Actor={id:randomUUID(),name:'Synthetic member',verified:false,assurance:'aal1'};
     for(const person of [admin,member]){
       await db.query('INSERT INTO people(id,name,verified) VALUES ($1,$2,false)',[person.id,person.name]);
@@ -46,11 +48,18 @@ test('subscription switch, checkout, confirmed invoices, refunds and cancellatio
     };
     const keys={keyId:'rzp_live_fixture',keySecret:'synthetic-key',webhookSecret:'synthetic-webhook'};
     const billing=new Billing(db,new Razorpay(keys,provider));
+    const drivers=new DriverOperations(db),safety=new SafetyOperations(db);
+    const adminDrivers=await drivers.settings(admin),adminSafety=await safety.settings(admin);
+    assert.equal(adminDrivers.canOperate,true);assert.equal(adminDrivers.canReview,true);
+    assert.equal(adminSafety.canConfigure,true);assert.equal(adminSafety.canReview,true);
+    assert.equal((await drivers.settings(member)).canOperate,false);
+    assert.equal((await safety.settings(member)).canConfigure,false);
+    assert.equal((await billing.settings(admin)).admin?.canManage,true);
     assert.equal((await billing.settings(member)).enabled,false);
     await billing.requireMembership(member);
     await assert.rejects(billing.checkout(member,{accepted:true}),{status:503});
     await assert.rejects(billing.setEnabled(member,{enabled:true}),{status:403});
-    await assert.rejects(billing.setEnabled({...admin,assurance:'aal1'},{enabled:true}),{status:403});
+    await assert.rejects(billing.setEnabled({...member,assurance:'aal2'},{enabled:true}),{status:403});
     await assert.rejects(new Billing(db,null).setEnabled(admin,{enabled:true}),{status:503});
     await billing.setEnabled(admin,{enabled:true});
     await assert.rejects(billing.requireMembership(member),{status:402});
