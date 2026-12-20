@@ -46,7 +46,12 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('TRUST_PROXY_HOPS must be 0 or 1.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.');
   if (fixture && env.NODE_ENV === 'production') throw new Error('Fixture identity is disabled in production.');
-  if (env.PAYMENTS_ENABLED && env.PAYMENTS_ENABLED !== 'false') throw new Error('Payments are unavailable.');
+  if (env.PAYMENTS_ENABLED && !['true','false'].includes(env.PAYMENTS_ENABLED)) throw new Error('PAYMENTS_ENABLED must be true or false.');
+  const paymentKeys = { keyId:env.RAZORPAY_KEY_ID, keySecret:env.RAZORPAY_KEY_SECRET, webhookSecret:env.RAZORPAY_WEBHOOK_SECRET };
+  const payments = !fixture && paymentKeys.keyId && paymentKeys.keySecret && paymentKeys.webhookSecret
+    ? { keyId:paymentKeys.keyId, keySecret:paymentKeys.keySecret, webhookSecret:paymentKeys.webhookSecret } : null;
+  const paymentsEnabled = env.PAYMENTS_ENABLED === 'true';
+  if (paymentsEnabled && (!payments || !payments.keyId.startsWith('rzp_live_'))) throw new Error('Enabling payments requires live Razorpay keys and a webhook secret.');
   const origin = new URL(env.PUBLIC_APP_URL || `http://localhost:${port}`);
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
@@ -65,7 +70,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph };
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph,payments,paymentsEnabled };
   if (fixture) return { ...base, identity: null };
 
   function required(key: string) {

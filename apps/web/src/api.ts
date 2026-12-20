@@ -1,9 +1,11 @@
 import type { Actor, Booking, Membership, Offer, Place, Ride } from '../../../packages/contracts/index.ts';
+import type { BillingStatus } from '../../../packages/contracts/billing.ts';
 
 export interface Bootstrap {
   actor: Actor | null; places: Place[]; communities: Membership[]; mapStyle: string;
   mode: 'development' | 'pilot' | 'production'; roadPreview: boolean; bookingsOpen: boolean;
   managed: { open: boolean; contributionsOpen?:boolean; canReview: boolean; canOperate: boolean } | null;
+  billing?: BillingStatus | null;
   support: { open: boolean; canReview: boolean; canConfigure: boolean };
 }
 export interface Match { id: string; driver: string; pickup: string; dropoff: string; pickupAt: string; dropoffAt: string; available: number; path: string[] }

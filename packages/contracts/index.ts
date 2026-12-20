@@ -30,7 +30,7 @@ export const communityInput = z.object({
 
 export interface Place { id: string; name: string; area: string; lat: number; lon: number }
 export interface Membership { id: string; name: string; category: string; description: string; role: string | null; status: string | null }
-export interface Actor { id: string; name: string; verified: boolean; assurance?: 'aal1' | 'aal2' }
+export interface Actor { id: string; name: string; verified: boolean; assurance?: 'aal1' | 'aal2'; owner?: boolean }
 export interface Ride {
   id: string; driver: string; driverId: string; origin: string; destination: string;
   departure: string; arrival: string; seats: number; path: string[]; status: string; seriesId?: string;

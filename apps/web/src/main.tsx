@@ -16,6 +16,7 @@ import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrandLoading } from './loading.tsx';
+import { AboutUs, ContactUs, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, SubscriptionPage, ReceiptPage } from './billing.tsx';
 import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import '@fontsource-variable/manrope';
@@ -90,6 +91,8 @@ function Profile({ data }: { data: Bootstrap }) {
     <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
     {data.managed && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
+    {data.actor.owner&&<Link className="primary" to="/admin">Administration</Link>}
+    {(data.billing?.enabled||data.billing?.subscription)&&<Link className="secondary" to="/subscription">Manage membership</Link>}
     {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
     <button className="secondary" onClick={async () => {
       try { await api('auth/logout', {}); resetBrowserAlertPrompt(actorId); await client.invalidateQueries(); navigate('/'); }
@@ -122,7 +125,7 @@ function Privacy() {
       </section>
       <section><h2>Services we use</h2>
         <p>Google and Supabase help us authenticate accounts, Supabase hosts the database, and Render hosts our service. Geoapify receives address searches and route coordinates to return suggestions and directions. OpenFreeMap or the configured map provider delivers map tiles to your device. When enabled, the Valhalla map-matching service receives road and GPS coordinates to identify travelled road segments. If you open Google Maps for navigation, Google receives the selected start, destination and any waypoints. These providers process information under their own service terms and privacy notices.</p>
-        <p>RideNSync records agreed fares and booking status to help drivers and passengers coordinate their rides. Payments are arranged directly between drivers and passengers.</p>
+        <p>RideNSync records agreed fares and booking status to help drivers and passengers coordinate their rides. Ride fares are arranged directly between drivers and passengers. When paid platform memberships are available, Razorpay processes subscription payments and recurring mandates. RideNSync retains the payment and invoice references, amounts, billing dates and subscription status needed to verify access, provide receipts and resolve payment issues. The payment provider handles card and UPI authorisation details.</p>
       </section>
       <section><h2>Retention and your choices</h2>
         <p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
@@ -141,6 +144,7 @@ function Terms() {
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
         <p>Sign-in requires acceptance of these terms and acknowledgement of the <Link className="text-link" to="/privacy">Privacy Policy</Link>. Location sharing and browser notifications have their own permission controls.</p>
+        <p>If paid membership is introduced, the applicable price, renewal frequency and cancellation terms will be displayed before payment authorisation. Access to published ride and booking management remains available for existing journeys.</p>
       </section>
       <section><h2>Driver and passenger responsibilities</h2>
         <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the vehicle and public meeting points listed for the ride. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
@@ -158,12 +162,16 @@ function App() {
   const data = bootstrap.data;
   const terms = useMatch('/terms');
   const privacy = useMatch('/privacy');
-  if (!terms && !privacy && !data && bootstrap.isPending) return <BrandLoading label="Loading RideNSync…" variant="splash"/>;
+  const pathname=useLocation().pathname.toLowerCase().replace(/\/$/,'');
+  const publicPage=terms?<Terms/>:privacy?<Privacy/>:['/about','/about-us'].includes(pathname)?<AboutUs/>:pathname==='/contact-us'?<ContactUs/>:
+    ['/pricing','/subscription-pricing'].includes(pathname)?<Pricing enabled={data?.billing?.enabled}/>:
+    ['/refund-policy','/cancellation-and-refund-policy'].includes(pathname)?<RefundPolicy/>:pathname==='/sample-invoice'?<SampleInvoice/>:null;
+  if (!publicPage && !data && bootstrap.isPending) return <BrandLoading label="Loading RideNSync…" variant="splash"/>;
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
     <main className="wrap main" id="main-content">
-      {terms ? <Terms/> : privacy ? <Privacy/> : data ? <Routes>
+      {publicPage ?? (data ? <Routes>
         <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
@@ -187,15 +195,19 @@ function App() {
         <Route path="/communities/:id/admin" element={<CommunityDetail data={data} admin/>}/>
         <Route path="/community/create" element={<NewCommunity data={data}/>}/>
         <Route path="/profile" element={<Profile data={data}/>}/>
+        <Route path="/admin" element={<OwnerAdmin data={data}/>}/>
+        <Route path="/subscription" element={<SubscriptionPage data={data}/>}/>
+        <Route path="/subscription/receipt/:id" element={<ReceiptPage data={data}/>}/>
         <Route path="/auth" element={<Auth managed={data.mode !== 'development'}/>}/>
         <Route path="/safety" element={<Safety data={data}/>}/>
         <Route path="/admin/safety" element={<SafetyAdmin data={data}/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
-      </Routes> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
+      </Routes> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>)}
     </main>
     <footer className="wrap site-footer"><span>RideNSync</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
-        <a href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us <span>ridensyncofficial@gmail.com</span></a><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
+        <Link to="/about-us">About us</Link>{data?.billing?.enabled&&<><Link to="/pricing">Membership</Link><Link to="/cancellation-and-refund-policy">Cancellation and refunds</Link></>}
+        <Link to="/contact-us"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us <span>ridensyncofficial@gmail.com</span></Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><IconContext.Provider value={{size:20,weight:"regular","aria-hidden":true}}><App/></IconContext.Provider></BrowserRouter></QueryClientProvider>);

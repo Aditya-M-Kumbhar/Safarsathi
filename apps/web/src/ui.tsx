@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { IconContext, CaretDown as ChevronDown } from '@phosphor-icons/react';
-import { api, type Bootstrap } from './api.ts';
+import { api, ApiError, type Bootstrap } from './api.ts';
 
 export const name = (data: Bootstrap, id: string) => data.places.find(place => place.id === id)?.name ?? id;
 const date = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
@@ -40,7 +40,7 @@ export function useCommand() {
       key.current = { signature: '', value: '' };
       await client.invalidateQueries();
       return result;
-    } catch (error) { setFailure((error as Error).message); }
+    } catch (error) { setFailure((error as Error).message); if(error instanceof ApiError&&error.status===402)void client.invalidateQueries({queryKey:['bootstrap']}); }
     finally { setBusy(false); }
   }
   return { run, busy, failure };

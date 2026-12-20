@@ -105,7 +105,8 @@ export class ManagedTrips {
   private readonly landmarkLabels=new Map<string,{expires:number;label:Promise<string|undefined>}>();
 
   constructor(private readonly db: Database, private readonly market: Market, private readonly router: (actor: string) => RoutingPort,
-    private readonly pickupSecret: string,private readonly landmark?:(actor:string,point:Point)=>Promise<string|undefined>,private readonly traffic?:TrafficIntelligence) {}
+    private readonly pickupSecret: string,private readonly landmark?:(actor:string,point:Point)=>Promise<string|undefined>,private readonly traffic?:TrafficIntelligence,
+    private readonly membershipGuard?:(actor:Actor,tx:DatabaseQuery)=>Promise<void>) {}
 
   async points() {
     return (await this.db.query(`SELECT id,label,jsonb_build_array(lon,lat) AS point FROM meeting_points
@@ -377,6 +378,7 @@ export class ManagedTrips {
       throw blocked('A supported road route could not be found.');
     const arrival = new Date(departure.getTime()+route.seconds*1000);
     return this.market.mutate(actor,key,'managed/publish',value,async tx => {
+      await this.membershipGuard?.(actor,tx);
       await this.checkOpen(tx);
       if (departure <= await databaseTime(tx)) throw blocked('This departure is already in the past.');
       const vehicle = await this.validVehicle(tx,actor.id,arrival,value.seats);
@@ -400,6 +402,7 @@ export class ManagedTrips {
 
   async command(tx: DatabaseQuery, actor: Actor, action: string, payload: unknown) {
     if (action === 'request') {
+      await this.membershipGuard?.(actor,tx);
       const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional(),requestedPins:ridePins.optional(),
         meetingPlan:z.string().max(4096).optional(),fareMinor:minorAmount.optional() }).strict().parse(payload);
       await this.checkOpen(tx);

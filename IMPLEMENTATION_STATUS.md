@@ -28,6 +28,7 @@ Checkpoint dated 14 December 2026. The booking demo and managed sign-in and rout
 - Migration 007 adds the managed free-ride marketplace, role-restricted manual driver and vehicle review, whole-trip seat reservations, pickup codes, and consent-based foreground web tracking. The marketplace remains closed until the operator opens approved intake. The application stores review references and expiry dates rather than copies of documents.
 - The website uses the supplied RideNSync logo, navy and gold brand palette, matching install icon, and responsive mobile and desktop layout. Existing deployment URLs and account identifiers are retained.
 - Android release 1.1.0 retains the existing application ID and signing identity, uses the RideNSync branding, and declares both the legacy Render and `ridensync.in` origins. The server redirects legacy page links after the operator changes its public origin to the verified new domain. See [custom domain configuration](docs/runbooks/custom-domain.md).
+- Migration 018 adds a disabled-by-default membership billing policy, subscription references, a verified payment ledger and durable webhook processing. The two named owner Google identities are recognised after verified sign-in, while privileged operations retain the existing MFA check. Pricing, refund and sample invoice pages are public by URL, and the normal membership navigation is shown after payment activation. See [billing configuration](docs/runbooks/billing.md). Real payment provider approval and live transaction evidence are pending.
 
 ## Decisions and limits
 

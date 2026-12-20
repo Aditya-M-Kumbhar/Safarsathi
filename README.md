@@ -50,6 +50,8 @@ React, Vite, and MapLibre power the web app. NestJS and PostgreSQL handle the AP
 
 **[Read the full Website and Engineering Guide](docs/website-guide.md)** for screen-by-screen workflows, access rules, API endpoints, data flow, failure handling, deployment steps, troubleshooting, and measured evidence.
 
+[Membership billing setup](docs/runbooks/billing.md) describes the disabled-by-default Razorpay integration and merchant activation steps.
+
 The hosted deployment runs in pilot mode. Benchmark figures describe synthetic workloads. The [requirements ledger](docs/requirements.csv) tracks the remaining field and release evidence.
 
 ## Android app

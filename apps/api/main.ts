@@ -15,6 +15,7 @@ import { SafetyOperations } from './safety.ts';
 import { DriverOperations } from './drivers.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
+import { Billing, Razorpay } from './billing.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
 import { policyConsentVersion } from '../../packages/contracts/policies.ts';
@@ -39,8 +40,10 @@ const key = config.identity ? config.identity.csrfKey : await localKey();
 const market = new Market(db, config.identity?.inviteKey || key);
 const drivers = new DriverOperations(db);
 const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
+const billing = new Billing(db,config.payments?new Razorpay(config.payments):null,config.paymentsEnabled);
+if(identity)await billing.initialize();
 const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
-  (id,point)=>roadProvider().nearbyLabel(id,point),traffic);
+  (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
 if (!identity) await market.seed();
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }
@@ -115,6 +118,7 @@ class Api {
       return { mode: config.mode, mapStyle: config.mapStyle, places: identity ? [] : places, bookingsOpen: !identity,
         roadPreview: Boolean(config.geoKey), actor: account, support: await safety.settings(account),
         managed: identity ? await drivers.settings(account) : null,
+        billing: identity ? await billing.settings(account) : null,
         csrfToken: identity?.csrf(cookieValue(req, webCookie)),
         communities: await market.communities(account?.id) };
     });
@@ -193,6 +197,24 @@ class Api {
       res.cookie(webCookie, result.session, { ...secureCookies, maxAge: result.maxAge });
       return { ok: true, csrfToken: identity.csrf(result.session) };
     });
+  }
+  @Get('billing/status') billingStatus(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();return billing.settings(await currentActor(req));});
+  }
+  @Get('billing/receipts') billingReceipts(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();return billing.receipts(await actor(req));});
+  }
+  @Post('billing/checkout') billingCheckout(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();return billing.checkout(await actor(req),req.body);});
+  }
+  @Post('billing/refresh') billingRefresh(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();return billing.refresh(await actor(req),Object.keys(req.body||{}).length?req.body:undefined);});
+  }
+  @Post('billing/cancel') billingCancel(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();const result=await billing.cancel(await actor(req));void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'})));return result;});
+  }
+  @Post('billing/availability') billingAvailability(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();const result=await billing.setEnabled(await actor(req),req.body);void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'})));return result;});
   }
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
   @Get('me/road-drafts') drafts(@Req() req: Request, @Res() res: Response) {
@@ -375,6 +397,7 @@ server.use((req, res, next) => {
     if(canonical){res.set('Cache-Control','no-store');res.redirect(302,canonical);return;}
   }
   if (req.method === 'POST' && req.path.startsWith('/api/')) {
+    if(req.path==='/api/v1/billing/webhook')return next();
     const origin = req.get('Origin');
     const forwarded = req.get('Host');
     const localDirect = ['localhost:' + config.port, '127.0.0.1:' + config.port].includes(forwarded || '');
@@ -394,6 +417,9 @@ server.use((req, res, next) => {
     }
   }
   next();
+});
+server.post('/api/v1/billing/webhook',express.raw({type:'application/json',limit:'128kb'}),(req,res)=>{
+  void handle(res,async()=>{requireManaged();return billing.webhook(req.body,req.get('X-Razorpay-Signature'),req.get('X-Razorpay-Event-Id'));});
 });
 server.use(express.json({ limit: '24kb' }));
 server.use((error: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
@@ -423,6 +449,8 @@ function flushOutbox() {
 }
 const dispatcher = setInterval(flushOutbox, 5000);
 dispatcher.unref();
+const billingDispatcher=setInterval(()=>void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'}))),5000);
+billingDispatcher.unref();
 const cleanup = setInterval(() => {
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
     .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));

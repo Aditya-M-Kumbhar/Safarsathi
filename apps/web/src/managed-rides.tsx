@@ -22,6 +22,7 @@ import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, typ
 import { currencyDigits, formatContribution, maxMinor, toMinor } from '../../../packages/pricing/contributions.ts';
 import { BrowserAlertControl } from './ride-notifications.tsx';
 import { BrandLoading } from './loading.tsx';
+import { MembershipLink } from './billing.tsx';
 
 function SignIn() {
   const page = useLocation();
@@ -202,12 +203,14 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         <option value="">General platform</option>
         {data.communities.filter(group => group.status === 'approved').map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></label>}
-      <button className="primary wide planner-primary" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
+      {offer&&data.billing?.enabled&&!data.billing.entitled?<Link className="primary wide planner-primary" to="/subscription">Get membership to publish</Link>:<button className="primary wide planner-primary" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
         {searching || command.busy ? <><CircleNotch className="loading-spinner" size={20}/>Checking…</> : offer ? 'Publish ride' : 'Search rides'}
-      </button>
+      </button>}
       {!offer && pinsEntered && <button type="button" className="secondary" disabled={searching || !travelDate}
         onClick={() => void searchDay(0)}>Show all rides for this date</button>}
       <Link className="text-link" to="/journey">Journey planner</Link>
+      <Link className="text-link" to="/about-us">About us</Link><MembershipLink data={data}/>
+      {data.actor?.owner&&<Link className="text-link" to="/admin">Administration</Link>}
       {offer && <Link className="text-link" to="/journey/offer">Save a private journey draft</Link>}
       <Failure value={error || command.failure}/>
     </form>
@@ -510,10 +513,10 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
           {paid && <><label>Your offer per seat ({currency})<input type="number" inputMode="decimal" min="0" max={moneyInput(maxMinor,currency)}
             value={offerDraft ?? moneyInput(listed,currency)} step={10**(-currencyDigits(currency))} onChange={event=>setOfferDraft(event.target.value)}/></label>
             {requested!==null && <p>Proposed total for {seats} {seats===1?'seat':'seats'}: <strong>{formatContribution(requested*seats,currency)}</strong></p>}</>}
-          <button className="primary" disabled={command.busy || (canPlan && meetingPlan.isFetching) || (paid && requested===null)} onClick={() => void command.run('managed/request',{
+          {data.billing?.enabled&&!data.billing.entitled?<Link className="primary" to="/subscription">Get membership to request seats</Link>:<button className="primary" disabled={command.busy || (canPlan && meetingPlan.isFetching) || (paid && requested===null)} onClick={() => void command.run('managed/request',{
             id,seats,...(meetingPlan.data ? {meetingPlan:meetingPlan.data.token} : selection?.pins ? {pins:selection.pins,requestedPins} : {}),
             ...(paid ? {fareMinor:requested} : {}),
-          })}>Request seats</button>
+          })}>Request seats</button>}
         </>}
         {ownBooking && ((scheduled && ['pending','confirmed'].includes(ownBooking.state)) || (trip.state==='active'&&ownBooking.state==='confirmed'&&!ownBooking.picked_up_at)) &&
           <button className="secondary" disabled={command.busy} onClick={() => {

@@ -1,6 +1,53 @@
 import { expect,test } from '@playwright/test';
 import { policyConsentVersion } from '../packages/contracts/policies.ts';
 
+test('billing documents are directly available and membership links stay hidden when payments are disabled',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',billing:{enabled:false,entitled:false,paidUntil:null,subscription:null}}}));
+  await page.goto('/');
+  await expect(page.locator('footer').getByRole('link',{name:'About us'})).toBeVisible();
+  await expect(page.locator('footer').getByRole('link',{name:'Membership',exact:true})).toHaveCount(0);
+  await expect(page.locator('footer').getByRole('link',{name:'Cancellation and refunds'})).toHaveCount(0);
+  for(const [path,heading] of [['/about-us','About RideNSync'],['/contact-us','Contact us'],['/pricing','Membership pricing'],['/cancellation-and-refund-policy','Cancellation and Refund Policy'],['/sample-invoice','Sample invoice']]){
+    await page.goto(path);await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+  }
+});
+
+test('verified owner administration displays payment availability control',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  let enabled=false;
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canOperate:true,canReview:true},actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic owner',owner:true,assurance:'aal2'},billing:{enabled,entitled:true,paidUntil:null,subscription:null,admin:{configured:true,canManage:true,pendingCancellations:0}}}}));
+  await page.route('**/api/v1/auth/mfa',route=>route.fulfill({json:{verified:true,assurance:'aal2'}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/billing/availability',route=>{enabled=Boolean(route.request().postDataJSON().enabled);return route.fulfill({json:{enabled}});});
+  await page.goto('/admin');
+  await page.getByRole('button',{name:'Enable payments',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Disable payments',exact:true})).toBeVisible();
+  await expect(page.locator('footer').getByRole('link',{name:'Membership',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Disable payments',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Enable payments',exact:true})).toBeVisible();
+});
+
+test('membership checkout requires consent and waits for backend-confirmed access',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  let entitled=false;
+  const billing=()=>({enabled:true,entitled,paidUntil:entitled?new Date(Date.now()+30*86400000).toISOString():null,subscription:entitled?{state:'active',cancellationRequested:false}:null});
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true},actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic member'},billing:billing()}}));
+  await page.route('**/api/v1/billing/status',route=>route.fulfill({json:billing()}));
+  await page.route('**/api/v1/billing/receipts',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('https://checkout.razorpay.com/v1/checkout.js',route=>route.fulfill({contentType:'application/javascript',body:'window.Razorpay=class {constructor(options){this.options=options} on(){} open(){this.options.handler({razorpay_payment_id:"pay_example",razorpay_subscription_id:this.options.subscription_id,razorpay_signature:"synthetic"})}}'}));
+  await page.route('**/api/v1/billing/checkout',route=>{expect(route.request().postDataJSON()).toEqual({accepted:true});return route.fulfill({json:{keyId:'rzp_test_fixture',subscriptionId:'sub_example'}});});
+  await page.route('**/api/v1/billing/refresh',route=>{expect(route.request().postDataJSON().razorpay_subscription_id).toBe('sub_example');entitled=true;return route.fulfill({json:billing()});});
+  await page.goto('/subscription');
+  const pay=page.getByRole('button',{name:'Continue to secure payment'});
+  await expect(pay).toBeDisabled();
+  await page.getByRole('checkbox',{name:/I authorise ₹30 monthly renewals/}).check();
+  await pay.click();
+  await expect(page.getByText(/Active until/)).toBeVisible();
+  await expect(page.getByText('Your membership is active.')).toBeVisible();
+});
+
 test('Google sign-in requires explicit consent and preserves the return path',async({page})=>{
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',actor:null}}));

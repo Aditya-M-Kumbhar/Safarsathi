@@ -29,14 +29,14 @@ paths:
               required: [profile, consent]
               properties:
                 profile: { enum: [driver, passenger] }
-                consent: { type: string, const: v1, description: Current terms and privacy notice acknowledgement }
+                consent: { type: string, const: v2, description: Current terms and privacy notice acknowledgement }
       responses:
         '200': { description: Fixture actor and signed session cookie }
   /auth/google/start:
     get:
       parameters:
         - { name: next, in: query, schema: { type: string }, description: Same-site return path }
-        - { name: consent, in: query, required: true, schema: { type: string, const: v1 }, description: Current policy acknowledgement }
+        - { name: consent, in: query, required: true, schema: { type: string, const: v2 }, description: Current policy acknowledgement }
       responses:
         '303': { description: Google sign-in through Supabase with a browser-bound PKCE attempt }
   /auth/callback:
@@ -45,6 +45,60 @@ paths:
         - { name: code, in: query, schema: { type: string }, description: Supabase authorization code }
       responses:
         '303': { description: Application return path or sign-in retry }
+  /billing/status:
+    get:
+      responses:
+        '200': { description: Global payment availability and signed-in account membership status }
+  /billing/checkout:
+    post:
+      security: [{ managedCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepted]
+              properties:
+                accepted: { const: true }
+      responses:
+        '200': { description: Public Razorpay key ID and account-bound subscription ID }
+  /billing/refresh:
+    post:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: Membership status reconciled with the payment provider }
+  /billing/cancel:
+    post:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: Renewal cancellation requested, with paid access retained }
+  /billing/receipts:
+    get:
+      security: [{ managedCookie: [] }]
+      responses:
+        '200': { description: Verified payment history for the current account }
+  /billing/availability:
+    post:
+      security: [{ managedCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200': { description: Owner-only MFA-protected global billing availability }
+  /billing/webhook:
+    post:
+      parameters:
+        - { name: X-Razorpay-Signature, in: header, required: true, schema: { type: string } }
+        - { name: X-Razorpay-Event-Id, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Authenticated provider event durably recorded or already received }
   /auth/mfa:
     get:
       security: [{ managedCookie: [] }]

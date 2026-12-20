@@ -156,6 +156,16 @@ a.ride-row:hover{background:var(--color-canvas)}
 .policy-document{max-width:880px}
 .policy-document section{display:grid;gap:var(--space-12)}
 .policy-document h2{font-size:var(--type-20);margin-bottom:0}
+.membership-card{gap:var(--space-16);width:min(100%,520px)}
+.membership-price{display:flex;align-items:baseline;gap:var(--space-8)}
+.membership-price strong{font-size:var(--type-40);letter-spacing:var(--heading-tracking);color:var(--color-accent)}
+.membership-price span{font-size:var(--type-14);color:var(--color-muted)}
+.policy-links{display:flex;flex-wrap:wrap;gap:var(--space-12)}
+.membership-active{display:flex;gap:var(--space-8);align-items:center;color:var(--color-success);font-weight:700}
+.form-panel .membership-consent{display:flex;align-items:flex-start;gap:var(--space-8);font-weight:500;line-height:1.5}
+.membership-consent input{flex:none;width:20px;height:20px;accent-color:var(--color-accent)}
+.invoice-document .invoice-line{display:flex;justify-content:space-between;gap:var(--space-12);border-top:1px solid var(--color-line);padding-top:var(--space-12)}
+@media print{html:has(.invoice-document),body:has(.invoice-document){background:#fff}body:has(.invoice-document) .site-header,body:has(.invoice-document) .site-footer,.invoice-document button,.invoice-document a{display:none}.main:has(.invoice-document){min-height:0;padding:0;width:100%}.invoice-document{border:0;max-width:none}}
 @media (min-width:1150px){.hero-heading h1{font-size:var(--type-40)}.journey-grid{grid-template-columns:minmax(380px,.79fr) minmax(0,1.51fr)}.search-panel{padding:22px}.map-panel{min-height:370px}}
 @media (max-width:960px){.wrap{width:calc(100% - 44px)}.site-header nav a{padding-inline:8px;font-size:var(--type-12);gap:var(--space-4)}.site-header nav a svg{width:16px}.header-inner{gap:var(--space-8)}.safety-link span{display:none}.brand{font-size:var(--type-20)}.community-card{gap:var(--space-8)}}
 @media (max-width:730px){.wrap{width:calc(100% - 32px)}.header-inner{height:62px;display:flex;justify-content:space-between}.header-inner nav{position:fixed;z-index:6;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;background:var(--color-surface);border-top:1px solid var(--line);padding:5px 4px calc(5px + env(safe-area-inset-bottom))}.site-header nav a{min-height:51px;flex-direction:column;font-size:var(--type-12);gap:var(--space-4);padding:2px}.site-header nav a svg{width:18px}.main{padding-top:22px;min-height:calc(100vh - 210px)}.hero-heading{padding-bottom:20px}.hero-heading h1{font-size:var(--type-40);margin:14px 0 10px}.hero-heading p{font-size:var(--type-16)}.journey-grid{grid-template-columns:minmax(0,1fr);gap:var(--space-12)}.map-panel{min-height:285px}.site-footer{margin-bottom:calc(62px + env(safe-area-inset-bottom))}.community-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-below,.section-space{margin-top:23px}.section-heading,.page-title{align-items:flex-start}.page-title{flex-wrap:wrap}.search-panel{padding:13px}.map-heading{top:10px;left:10px}.map-controls{right:9px;bottom:53px}}

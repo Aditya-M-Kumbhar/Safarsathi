@@ -35,9 +35,9 @@ export async function cancelManagedTrip(tx: DatabaseQuery, trip: string, notifyD
 export class DriverOperations {
   constructor(private readonly db: Database) {}
   async authorized(actor: Actor | null, role: Role, db: DatabaseQuery = this.db) {
-    return Boolean(actor?.assurance === 'aal2' && (await db.query(
+    return Boolean(actor?.assurance === 'aal2' && (actor.owner || (await db.query(
       `SELECT 1 FROM platform_roles JOIN managed_accounts a ON a.id=account_id
-       WHERE account_id=$1 AND role=$2 AND a.state='active'`, [actor.id, role])).rows.length);
+       WHERE account_id=$1 AND role=$2 AND a.state='active'`, [actor.id, role])).rows.length));
   }
   private async requireRole(tx: DatabaseQuery, actor: Actor, role: Role) {
     if (!await this.authorized(actor, role, tx)) throw forbidden();

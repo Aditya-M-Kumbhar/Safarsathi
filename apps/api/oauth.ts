@@ -3,18 +3,21 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
 import { policyConsentVersion } from '../../packages/contracts/policies.ts';
+import { ownerEmail, verifiedGoogleOwner } from './owners.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
 const tokenPair = z.object({ access_token: z.string().max(18000), refresh_token: z.string().min(1).max(2000) });
-const user = z.object({ id: z.uuid(), user_metadata: z.object({ full_name: z.string().optional(), name: z.string().optional() }).optional(),
+const user = z.object({ id: z.uuid(), email: z.string().nullable().optional(), email_confirmed_at: z.string().nullable().optional(),
+  identities: z.array(z.object({ provider: z.string(), identity_data: z.object({ email: z.unknown().optional(), email_verified: z.unknown().optional() }).nullable().optional() })).nullable().optional(),
+  user_metadata: z.object({ full_name: z.string().optional(), name: z.string().optional() }).optional(),
   factors: z.array(z.object({ id: z.uuid(), status: z.string(), factor_type: z.string() })).optional() });
 const idShape = /^[A-Za-z0-9_-]{43}$/;
 const randomId = () => randomBytes(32).toString('base64url');
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 type Settings = { url: string; publishableKey: string; encryptionKey: string; csrfKey: string };
-type Proof = { subject: string; expires: number; session: string; assurance: 'aal1' | 'aal2' };
+type Proof = { subject: string; expires: number; session: string; assurance: 'aal1' | 'aal2'; email?: string };
 type Session = Record<string, unknown> & { account_id: string; tokens: string; access_expires: Date };
 
 export function returnPath(raw: unknown) {
@@ -43,7 +46,7 @@ export class ManagedIdentity {
       });
       if (!z.uuid().safeParse(payload.sub).success || !z.uuid().safeParse(payload.session_id).success || payload.role !== 'authenticated')
         throw authFailure();
-      return { subject: payload.sub!, expires: payload.exp!, session: String(payload.session_id),
+      return { subject: payload.sub!, expires: payload.exp!, session: String(payload.session_id), email: typeof payload.email === 'string' ? payload.email.toLowerCase() : undefined,
         assurance: payload.aal === 'aal2' ? 'aal2' : 'aal1' };
     };
   }
@@ -138,6 +141,7 @@ export class ManagedIdentity {
     const claims = await this.proof(tokens.access_token);
     const record = user.parse(await this.upstream('/user', 'GET', undefined, tokens.access_token));
     if (claims.subject !== record.id) throw authFailure();
+    const verifiedOwner=verifiedGoogleOwner(record,claims.email);
     const name = (record.user_metadata?.full_name || record.user_metadata?.name || '').trim().slice(0, 70) || 'RideNSync member';
     const session = randomId();
     const sessionId = digest(session);
@@ -146,6 +150,7 @@ export class ManagedIdentity {
       await tx.query('INSERT INTO managed_accounts(id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [record.id]);
       const account = (await tx.query('SELECT state FROM managed_accounts WHERE id=$1', [record.id])).rows[0];
       if (account.state !== 'active') throw authFailure();
+      await tx.query('UPDATE managed_accounts SET owner_email=$2 WHERE id=$1', [record.id, verifiedOwner]);
       await tx.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES ($1,$2,$3,$2,$4)',
         [randomUUID(), record.id, 'policy_consent', policyConsentVersion]);
       await tx.query('INSERT INTO web_sessions(id,account_id,tokens,access_expires) VALUES ($1,$2,$3,$4)',
@@ -182,10 +187,11 @@ export class ManagedIdentity {
       }
       const claims = await this.proof(this.tokens(row, id).access_token);
       if (claims.subject !== row.account_id) return null;
-      const actor = (await this.db.query<Actor & Record<string, unknown>>(`SELECT p.id,p.name,p.verified FROM people p
+      const actor = (await this.db.query<Actor & { owner_email: string | null } & Record<string, unknown>>(`SELECT p.id,p.name,p.verified,a.owner_email FROM people p
         JOIN managed_accounts a ON a.id=p.id JOIN web_sessions s ON s.account_id=a.id
         WHERE p.id=$1 AND s.id=$2 AND s.expires>clock_timestamp() AND a.state='active'`, [row.account_id, id])).rows[0];
-      return actor ? { ...actor, assurance: claims.assurance } : null;
+      return actor ? { id:actor.id, name:actor.name, verified:actor.verified, assurance: claims.assurance,
+        owner: Boolean(actor.owner_email && ownerEmail(claims.email) === actor.owner_email) } : null;
     } catch (error) {
       if (!(error instanceof DomainError) || error.status !== 401) throw error;
       return null;
