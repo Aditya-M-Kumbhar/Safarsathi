@@ -75,9 +75,8 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     }, 14000);
     void import('maplibre-gl').then(({ default: lib }) => {
       if (disposed || !container.current) return;
-      const style=styleUrl==='https://tiles.openfreemap.org/styles/liberty'?'https://tiles.openfreemap.org/styles/positron':styleUrl;
       const mobile=matchMedia('(max-width: 960px)').matches;
-      map = new lib.Map({ container: container.current, style, center:initialCentre, zoom: initialZoom,
+      map = new lib.Map({ container: container.current, style:styleUrl, center:initialCentre, zoom: initialZoom,
         renderWorldCopies:!region || Boolean(region.bounds && (region.bounds[0]<-180 || region.bounds[2]>180)),
         maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true,
         ...(mobile?{pixelRatio:Math.min(window.devicePixelRatio||1,1.5),fadeDuration:0}:{}) });

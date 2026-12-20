@@ -93,7 +93,7 @@ test('mobile layout fits a 320px viewport and the finder works by keyboard', asy
 
 test('a map pin can set a pickup without an address provider', async ({ page }) => {
   await page.setViewportSize({width:390,height:844});
-  await page.route('https://tiles.openfreemap.org/styles/positron', route => route.fulfill({ json: {
+  await page.route('https://tiles.openfreemap.org/styles/liberty', route => route.fulfill({ json: {
     version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf1ea' } }],
   }, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await page.goto('/');
@@ -124,7 +124,7 @@ test('refining either search result updates its coordinates and the road routing
     'Kasba Peth': { id: 'loc-123', label: 'Kasba Peth, Pune', point: [73.85712, 18.52471] },
     'Yerawada': { id: 'loc-456', label: 'Yerawada, Pune', point: [73.895, 18.548] },
   };
-  await page.route('https://tiles.openfreemap.org/styles/positron', route => route.fulfill({ json: {
+  await page.route('https://tiles.openfreemap.org/styles/liberty', route => route.fulfill({ json: {
     version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf1ea' } }],
   }, headers: { 'Access-Control-Allow-Origin': '*' } }));
   await page.route('**/api/v1/bootstrap', async route => {
