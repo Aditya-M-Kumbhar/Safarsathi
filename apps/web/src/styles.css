@@ -306,9 +306,7 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 .results-summary{font-weight:600;overflow-wrap:anywhere}
 .empty-results{display:flex;align-items:center;gap:var(--space-12);padding:var(--space-12);border:1px solid var(--line);border-radius:var(--radius-panel)}
 .map-heading,.map-controls button{border-radius:var(--radius-control);box-shadow:var(--shadow-popover)}
-.map-placeholder .loading-map{display:grid;gap:var(--space-12)}
-.loading-map span,.suggestion-skeleton{display:block;background:var(--color-line);border-radius:var(--radius-control);height:var(--space-16);width:100%;animation:skeleton-pulse 1.3s ease-in-out infinite alternate}
-.loading-map span{height:var(--space-40);width:160px}
+.suggestion-skeleton{display:block;background:var(--color-line);border-radius:var(--radius-control);height:var(--space-16);width:100%;animation:skeleton-pulse 1.3s ease-in-out infinite alternate}
 .loading-spinner{animation:spinner .7s linear infinite}
 @keyframes skeleton-pulse{from{opacity:.45}to{opacity:1}}
 @keyframes spinner{to{transform:rotate(360deg)}}
@@ -339,7 +337,7 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
   .site-footer{margin-bottom:calc(var(--space-56) + env(safe-area-inset-bottom))}
 }
 @media(min-width:961px){.site-header nav a{font-size:var(--type-16);padding-inline:var(--space-12)}}
-@media(prefers-reduced-motion:reduce){.loading-spinner,.loading-map span,.suggestion-skeleton{animation:none}}
+@media(prefers-reduced-motion:reduce){.loading-spinner,.suggestion-skeleton{animation:none}}
 .traffic-legend{display:flex;flex-wrap:wrap;gap:var(--space-8);align-items:center;padding:var(--space-12);border:1px solid var(--line);border-radius:var(--radius-panel)}
 .traffic-legend p,.traffic-legend small{flex-basis:100%}.traffic-legend span{display:flex;align-items:center;gap:var(--space-4);font-size:var(--type-12)}
 .traffic-legend span::before{content:'';display:inline-block;width:var(--space-16);height:var(--space-4);background:currentColor;border-radius:var(--radius-control)}

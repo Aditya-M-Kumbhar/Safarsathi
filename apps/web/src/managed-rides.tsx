@@ -21,6 +21,7 @@ import { CountrySelect, initialCountry } from './country.tsx';
 import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
 import { currencyDigits, formatContribution, maxMinor, toMinor } from '../../../packages/pricing/contributions.ts';
 import { BrowserAlertControl } from './ride-notifications.tsx';
+import { BrandLoading } from './loading.tsx';
 
 function SignIn() {
   const page = useLocation();
@@ -265,7 +266,7 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
   if (!data.actor) return <SignIn/>;
   return <><PageTitle title="My rides" description="Manage trips and seat requests." action={<Link className="primary" to="/offer/new">Offer a ride</Link>}/>
     <Failure value={trips.error?.message}/>
-    {trips.isPending && <p role="status">Loading rides…</p>}
+    {trips.isPending && <BrandLoading label="Loading rides…"/>}
     {trips.data?.length === 0 && <p>Your published rides and seat requests will appear here.</p>}
     <div className="list-stack">{trips.data?.map(trip => {
       const status=rideListStatus(trip);
@@ -431,7 +432,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       </section>
     </>;
   }
-  if (!trip) return ride.isPending ? <p role="status">Loading ride…</p> : <section className="panel list-stack">
+  if (!trip) return ride.isPending ? <BrandLoading label="Loading ride…"/> : <section className="panel list-stack">
     <Failure value={ride.error?.message}/>
     <div className="row-actions"><button className="primary" onClick={()=>void ride.refetch()}>Try again</button>
       <Link className="secondary" to="/find">Find another ride</Link></div>

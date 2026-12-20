@@ -14,6 +14,7 @@ import { DriverVerification, ManagedOperations } from './driver.tsx';
 import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
+import { BrandLoading } from './loading.tsx';
 import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import '@fontsource-variable/manrope';
@@ -126,6 +127,7 @@ function App() {
   const bootstrap = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('bootstrap') });
   const data = bootstrap.data;
   const terms = useMatch('/terms');
+  if (!terms && !data && bootstrap.isPending) return <BrandLoading label="Loading RideNSync…" variant="splash"/>;
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
@@ -159,7 +161,7 @@ function App() {
         <Route path="/admin/safety" element={<SafetyAdmin data={data}/>}/>
         <Route path="/privacy" element={<Privacy/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
-      </Routes> : bootstrap.isPending ? <p role="status">Loading RideNSync…</p> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
+      </Routes> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
     </main>
     <footer className="wrap site-footer"><span>RideNSync</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}

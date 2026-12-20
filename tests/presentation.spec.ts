@@ -1,5 +1,34 @@
 import { expect,test } from '@playwright/test';
 
+test('branded startup loader remains responsive and clears on retry',async({page})=>{
+  const html=await (await page.request.get('/')).text();
+  expect(html).toContain('class="brand-loading brand-loading--splash"');
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  let attempts=0;
+  await page.route('**/api/v1/bootstrap',async route=>{
+    if (++attempts===1) {
+      await pending;
+      await route.fulfill({status:503,json:{message:'Temporarily unavailable'}});
+    } else await route.fulfill({json:fixture});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/');
+  const splash=page.locator('.brand-loading--splash');
+  try {
+    await expect(splash).toBeVisible();
+    await expect(splash.getByText('Loading RideNSync…')).toBeVisible();
+    await expect.poll(()=>splash.locator('img').evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  } finally { release(); }
+  await expect(splash).toHaveCount(0);
+  await page.getByRole('button',{name:'Try again'}).click();
+  await expect(page.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
+  await expect(splash).toHaveCount(0);
+});
+
 test('RideNSync map-first layout fits desktop, tablet and mobile screens',async({page},testInfo)=>{
   const bootstrap=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...bootstrap,roadPreview:true,

@@ -1,0 +1,21 @@
+.brand-loading {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-12, 12px);
+  min-height: 200px;
+  text-align: center;
+  color: var(--color-muted, #555965);
+  font-family: var(--font, "Manrope Variable", sans-serif);
+  font-size: var(--type-14, 14px);
+  line-height: 1.5;
+}
+.brand-loading img { display: block; width: 96px; height: auto; }
+.brand-loading--splash {
+  position: fixed;
+  inset: 0;
+  background: var(--color-surface, #fff);
+}
+.brand-loading--splash img { width: 144px; }
+.brand-loading--compact { min-height: 0; gap: var(--space-8, 8px); }
+.brand-loading--compact img { width: 64px; }

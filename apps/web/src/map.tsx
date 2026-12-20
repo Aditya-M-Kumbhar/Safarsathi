@@ -8,6 +8,7 @@ import { routeSegments, wrapLongitude } from '../../../packages/geo/geometry.ts'
 import { countryMap } from '../../../packages/geo/countries.ts';
 import type { Map as MapInstance, GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { BrandLoading } from './loading.tsx';
 
 const puneCentre: Point = [73.8567, 18.5204];
 const defaultZoom = 12.35;
@@ -256,8 +257,8 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     onKeyDown={event => { if (event.key === 'Escape') selection?.onCancel(); }}>
     <div className={`live-map ${mode === 'live' ? 'shown' : ''}`} ref={container} aria-hidden={mode !== 'live'}/>
     <div className="map-heading"><MapPin size={17}/><span><strong>{region?.name ?? heading}</strong>{caption && <small>{caption}</small>}</span></div>
-    {mode !== 'live' && <div className="map-placeholder" role="status">
-      {mode === 'loading' ? <div className="loading-map"><span aria-hidden="true"/><p>Loading street map…</p></div> : <div><p>The street map is unavailable.</p>
+    {mode !== 'live' && <div className="map-placeholder" role={mode === 'failed' ? 'status' : undefined}>
+      {mode === 'loading' ? <BrandLoading label="Loading street map…" variant="compact"/> : <div><p>The street map is unavailable.</p>
         <button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Retry map</button>
         <a className="text-link" href="https://www.openstreetmap.org/" target="_blank" rel="noreferrer">Open OpenStreetMap</a>
       </div>}

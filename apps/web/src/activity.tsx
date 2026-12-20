@@ -7,6 +7,7 @@ import { api, type Bootstrap, type MyRides } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Empty, Failure, formatDate, name, PageTitle, useCommand } from './ui.tsx';
 import { BrowserAlertControl,notificationText,useRideNotifications } from './ride-notifications.tsx';
+import { BrandLoading } from './loading.tsx';
 function Updates({ actor }: { actor: string }) {
   const client = useQueryClient();
   const [failure, setFailure] = useState('');
@@ -33,7 +34,7 @@ export function Activity({ data, inbox = false }: { data: Bootstrap; inbox?: boo
   return <><PageTitle title={inbox ? 'Inbox' : 'My rides'} description={inbox ? 'Manage requests and see their latest status.' : 'Your offered journeys and confirmed bookings.'}
     action={!inbox && <Link className="primary" to={data.bookingsOpen ? '/demo/offer' : '/offer/new'}><CarFront size={18}/>{data.bookingsOpen ? 'Offer a demo ride' : 'Offer a ride'}</Link>}/>
     {location.state?.requested && <p className="notice success" role="status">Request sent. Your seat is confirmed once the driver accepts.</p>}
-    {rides.isPending && <p role="status">Loading your rides…</p>}<Failure value={rides.error?.message || cmd.failure}/>
+    {rides.isPending && <BrandLoading label="Loading your rides…"/>}<Failure value={rides.error?.message || cmd.failure}/>
     {inbox ? rides.data && (rides.data.offers.length ? <div className="list-stack">{rides.data.offers.map(offer => <article className="ride-row" key={offer.id}>
       <span className="tile-icon"><Inbox size={20}/></span><div><h3>{name(data, offer.origin)} <ArrowRight size={15}/> {name(data, offer.destination)}</h3>
         <p>{offer.actor_id === data.actor?.id ? offer.driver + ' driving' : offer.passenger + ' riding'} · {formatDate(offer.pickup_at)} · ₹0</p>
@@ -64,7 +65,7 @@ export function BookingDetail({ data }: { data: Bootstrap }) {
     queryFn: () => api<Booking & { seats: number }>('bookings/' + id) });
   const cmd = useCommand();
   if (!data.actor) return <Navigate to={'/auth?next=' + encodeURIComponent('/bookings/' + id)} replace/>;
-  if (!booking.data) return <><Failure value={booking.error?.message}/>{booking.isPending && <p role="status">Loading booking…</p>}</>;
+  if (!booking.data) return <><Failure value={booking.error?.message}/>{booking.isPending && <BrandLoading label="Loading booking…"/>}</>;
   const item = booking.data;
   return <><Link className="text-link" to="/my-rides"><ArrowLeft size={17}/> My rides</Link>
     <PageTitle title={name(data, item.origin) + ' to ' + name(data, item.destination)} description="Shared journey booking"/>
@@ -87,7 +88,7 @@ export function RideDetail({ data }: { data: Bootstrap }) {
   const query = useQuery({ queryKey: ['ride', data.actor?.id, id], enabled: !!data.actor, queryFn: () => api<Ride>('rides/' + id) });
   const cmd = useCommand();
   if (!data.actor) return <Navigate to={'/auth?next=' + encodeURIComponent('/rides/' + id)} replace/>;
-  if (!query.data) return <><Failure value={query.error?.message}/>{query.isPending && <p role="status">Loading ride…</p>}</>;
+  if (!query.data) return <><Failure value={query.error?.message}/>{query.isPending && <BrandLoading label="Loading ride…"/>}</>;
   const ride = query.data;
   return <><Link className="text-link" to="/my-rides"><ArrowLeft size={17}/> My rides</Link>
     <PageTitle title={name(data, ride.origin) + ' to ' + name(data, ride.destination)} description={ride.driver + ' · ' + formatDate(ride.departure)}/>
