@@ -35,7 +35,7 @@ export function LegalPage({path}:{path:string}) {
   const policy=policies[path];
   return <><PageTitle title={policy?.title??'Legal and privacy'} description="RideNSync · Policy information"/>
     <article className="panel list-stack policy-document"><p>Last updated 21 December 2026</p>
-      {policy?<><nav className="legal-links" aria-label="Contents">{policy.sections.map(([heading],index)=><a key={heading} href={'#section-'+index}>{heading}</a>)}</nav>
+      {policy?<>
         {policy.sections.map(([heading,content],index)=><section id={'section-'+index} key={heading}><h2>{heading}</h2><p>{content}</p></section>)}
         {path==='/grievance'&&<a className="text-link" href="mailto:ridensyncofficial@gmail.com">Email support</a>}
         <Link className="text-link" to="/legal">All legal documents</Link></>:<><p>Read our policies for account use, privacy, community participation, safer journeys and complaints.</p><LegalLinks/></>}
