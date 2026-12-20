@@ -79,6 +79,7 @@ function Auth({ managed }: { managed: boolean }) {
       <button className="secondary wide" onClick={() => void login('driver')} disabled={busy || !accepted}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
       <Failure value={failure}/>
     </>}
+    <div className="auth-legal"><ShieldCheck size={20} aria-hidden="true"/><Link className="text-link" to="/legal" target="_blank" rel="noopener noreferrer">Legal and privacy centre</Link></div>
   </section>;
 }
 function Profile({ data }: { data: Bootstrap }) {
@@ -87,15 +88,16 @@ function Profile({ data }: { data: Bootstrap }) {
   const [failure, setFailure] = useState('');
   if (!data.actor) return <Navigate to="/auth?next=%2Fprofile" replace/>;
   const actorId=data.actor.id;
-  return <><PageTitle title="Profile" description="Manage your RideNSync account."/><section className="panel form-panel">
-    {data.managed?<ProfilePhoto key={actorId} initial={data.actor.name[0]}/>:<span className="avatar large">{data.actor.name[0]}</span>}<h2>{data.actor.name}</h2>
-    <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p>
+  return <><PageTitle title="Profile" description="Manage your RideNSync account."/><section className="panel form-panel profile-summary">
+    <div className="profile-identity">{data.managed?<ProfilePhoto key={actorId} initial={data.actor.name[0]}/>:<span className="avatar large">{data.actor.name[0]}</span>}<div><h2>{data.actor.name}</h2>
+    <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p></div></div>
+    <div className="profile-options">
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
-    {data.managed && <><Link className="secondary" to="/driver">Driver and vehicle verification</Link><Link className="text-link" to="/driver">Upload or manage driver profile photo</Link></>}
+    {data.managed && <><Link className="secondary" to="/driver">Driver and vehicle verification</Link><Link className="secondary" to="/driver">Manage driver profile photo</Link></>}
     {data.actor.owner&&<Link className="primary" to="/admin">Administration</Link>}
     {(data.billing?.enabled||data.billing?.subscription)&&<Link className="secondary" to="/subscription">Manage membership</Link>}
     {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
-    <button className="secondary" onClick={async () => {
+    </div><button className="secondary profile-signout" onClick={async () => {
       try { await api('auth/logout', {}); resetBrowserAlertPrompt(actorId); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>

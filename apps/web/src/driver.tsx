@@ -11,14 +11,15 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
   if (!data.actor) return <Navigate to="/auth?next=%2Fdriver" replace/>;
-  return <><PageTitle title="Driver and vehicle details" description="Submit your vehicle details before offering rides. The operator can review your documents separately."/>
-    <section className="panel form-panel">
+  return <div className="driver-verification-page"><PageTitle title="Driver and vehicle details" description="Manage your vehicle and documents for review."/>
+    <section className="panel form-panel vehicle-summary">
+      <h2>Vehicle details</h2>
       {vehicle.isPending && <p role="status">Loading verification…</p>}
-      {vehicle.data && <p>{vehicle.data.vehicle} · {vehicle.data.plate} {vehicle.data.registration_region} · <strong>{vehicle.data.state}</strong>
-        {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p>}
+      {vehicle.data && <div className="vehicle-summary-info"><div><h3>{vehicle.data.vehicle}</h3><p>{vehicle.data.plate} {vehicle.data.registration_region}
+        {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p></div><span className={'vehicle-review-status '+(vehicle.data.state==='approved'?'document-status-ready':'')}>{vehicle.data.state==='pending'?'Review pending':vehicle.data.state}</span></div>}
       <Failure value={vehicle.error?.message || command.failure}/>
       {vehicle.data?.state === 'pending' ? <p>Your vehicle details are saved. You can offer rides while your review is pending.</p> :
-        !vehicle.isPending && !vehicle.error && <form className="form-panel" onSubmit={async event => {
+        !vehicle.isPending && !vehicle.error && <form className="form-panel vehicle-details-form" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
           await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),vehicleType:fields.get('vehicleType'),
@@ -33,12 +34,12 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
           <button className="primary" disabled={command.busy}>Save vehicle details</button>
         </form>}
       <div className="row-actions">
+        {(vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="primary" to="/offer/new">Offer a ride</Link>}
         <Link className="secondary" to="/journey/offer">Plan a ride and save a draft</Link>
-        {(vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
       </div>
     </section>
     {vehicle.data && <DriverDocumentPanel actor={data.actor.id} canUpload={['pending','approved'].includes(vehicle.data.state)}/>}
-  </>;
+  </div>;
 }
 
 export function ManagedOperations({ data }: { data: Bootstrap }) {
@@ -108,10 +109,10 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
     {canReview && <section className="list-stack section-space"><h2>Driver and vehicle queue</h2>
       {queue.isPending && <p role="status">Loading review queue…</p>}
       {queue.data?.length === 0 && <p>No review records.</p>}
-      {queue.data?.map(vehicle => <section className="panel form-panel" key={vehicle.actor_id + vehicle.revision}>
-        <h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} {vehicle.registration_region} · {vehicle.seat_limit} seats · {vehicle.state}</p>
+      {queue.data?.map(vehicle => <section className="panel form-panel review-vehicle-card" key={vehicle.actor_id + vehicle.revision}>
+        <div className="vehicle-summary-info"><div><h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} {vehicle.registration_region} · {vehicle.seat_limit} seats</p></div><span className={'vehicle-review-status '+(vehicle.state==='approved'?'document-status-ready':'')}>{vehicle.state==='pending'?'Review pending':vehicle.state}</span></div>
         {vehicle.state==='approved'&&<ReviewerDocuments actor={vehicle.actor_id} revision={vehicle.documents_version} reviewing={false}/>}
-        {vehicle.state === 'pending' && <form className="form-panel" onSubmit={async event => {
+        {vehicle.state === 'pending' && <form className="form-panel review-approval-form" onSubmit={async event => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           await command.run('managed/review-vehicle',{ decision:'approved',id:vehicle.actor_id,revision:vehicle.revision,
@@ -121,12 +122,12 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
           <ReviewerDocuments actor={vehicle.actor_id} revision={vehicle.documents_version}/>
           <p>Compare original documents and vehicle details using the approved review procedure.</p>
           <label>Private review case reference<input name="evidence" minLength={4} maxLength={100} required/></label>
-          <label>Licence expiry<input type="date" name="licence" required/></label>
+          <div className="review-expiry-fields"><label>Licence expiry<input type="date" name="licence" required/></label>
           <label>Registration expiry<input type="date" name="registration" required/></label>
-          <label>Insurance expiry<input type="date" name="insurance" required/></label>
+          <label>Insurance expiry<input type="date" name="insurance" required/></label></div>
           <button className="primary" disabled={command.busy}>Approve verification</button>
         </form>}
-        <form className="form-panel" onSubmit={async event => {
+        <form className="form-panel review-rejection-form" onSubmit={async event => {
           event.preventDefault();
           const reason = new FormData(event.currentTarget).get('reason');
           if (vehicle.state !== 'approved' || window.confirm('Revoke this vehicle and cancel its open rides?')) {

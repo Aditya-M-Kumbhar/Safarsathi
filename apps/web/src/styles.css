@@ -386,3 +386,72 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 @media(min-width:961px) and (max-width:1200px){.header-inner{gap:var(--space-8)}.header-inner .brand-mark{width:35px}.header-inner .brand-wordmark{width:112px}.site-header nav a{padding-inline:var(--space-8);font-size:var(--type-14);gap:var(--space-4)}.safety-link span{display:none}}
 @media(max-width:960px){.header-actions .contact-link{min-width:var(--space-44)}.header-actions .safety-link{padding:0 var(--space-4);min-width:var(--space-36)}}
 @media(max-width:360px){.header-actions{gap:0}.header-inner .brand-mark{width:27px}.header-inner .brand-wordmark{width:88px}.session-link:has(.avatar)>span:last-child{max-width:26px}.session-link:has(.avatar){padding:0 var(--space-4)}.session-link{padding-inline:var(--space-8)}}
+
+/* Driver verification and document review */
+.driver-verification-page{width:min(100%,1000px);margin-inline:auto;min-width:0}
+.driver-verification-page .panel.vehicle-summary{max-width:none;justify-items:stretch;padding:var(--space-24);gap:var(--space-16)}
+.vehicle-summary h2,.verification-heading h2{font-size:var(--type-20);margin:0}
+.vehicle-summary-info{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-12);min-width:0;width:100%;flex-wrap:wrap}
+.vehicle-summary-info>div{min-width:0;overflow-wrap:anywhere}
+.vehicle-summary-info h3{font-size:var(--type-16);margin-bottom:var(--space-4)}
+.vehicle-review-status{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:var(--space-4) var(--space-8);border:1px solid var(--color-line);border-radius:var(--radius-control);color:var(--muted);background:var(--color-subtle);font-size:var(--type-12);font-weight:700;text-transform:capitalize}
+.vehicle-review-status.document-status-ready{color:var(--color-success);background:var(--color-success-bg);border-color:var(--color-success-border)}
+.vehicle-details-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-16)}
+.vehicle-details-form>button{grid-column:1/-1;justify-self:start}
+.verification-heading{display:grid;gap:var(--space-8);margin-bottom:var(--space-16)}
+.verification-heading>p{max-width:74ch}
+.verification-heading .document-formats,.document-hint{font-size:var(--type-14);line-height:1.55}
+.document-link{color:var(--primary);font-weight:700;text-decoration:underline;text-underline-offset:var(--space-2)}
+.document-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-16);align-items:stretch}
+.document-card{display:flex;flex-direction:column;min-width:0;gap:var(--space-12);padding:var(--space-20)}
+.document-card>h3{font-size:var(--type-20);margin:0;line-height:1.3}
+.document-card>p{margin:0}
+.document-card .document-upload-form{display:flex;flex-direction:column;flex:1;min-width:0;gap:var(--space-12)}
+.document-upload-form>label:not(.check-row){font-size:var(--type-14);font-weight:600;gap:var(--space-8)}
+.document-upload-form input[type=file]{min-width:0;width:100%;max-width:100%;padding:var(--space-8);font-size:var(--type-14);line-height:1.45;overflow:hidden;text-overflow:ellipsis}
+.document-upload-form input[type=file]::file-selector-button{font:600 var(--type-14) var(--font);margin-right:var(--space-8);padding:var(--space-8) var(--space-12);min-height:var(--space-32);border:0;border-radius:var(--radius-control);background:var(--color-subtle);color:var(--primary);cursor:pointer}
+.document-upload-form input[type=file]::file-selector-button:hover{background:var(--color-accent-light)}
+.form-panel label.check-row{display:grid;grid-template-columns:var(--space-20) minmax(0,1fr);align-items:start;gap:var(--space-8);width:100%;min-width:0;font-size:var(--type-14);font-weight:500;line-height:1.5;cursor:pointer;padding-block:var(--space-4)}
+.form-panel label.check-row input{width:var(--space-20);height:var(--space-20);min-width:var(--space-20);margin:var(--space-2) 0 0;accent-color:var(--primary);cursor:pointer}
+.form-panel label.check-row span{min-width:0;overflow-wrap:anywhere}
+.document-submit{align-self:flex-start;margin-top:auto;min-width:min(100%,160px)}
+.document-status{font-size:var(--type-14);font-weight:600;color:var(--muted);line-height:1.5}
+.document-status-ready{color:var(--color-success)}
+.document-card-actions{margin-top:auto}
+.panel.review-vehicle-card{max-width:1000px;justify-items:stretch;gap:var(--space-20);min-width:0}
+.reviewer-documents{padding:var(--space-16);background:var(--color-canvas);border:1px solid var(--line);border-radius:var(--radius-control);min-width:0}
+.reviewer-documents h4{margin:0;font-size:var(--type-16)}
+.reviewer-document-row{display:flex;justify-content:space-between;align-items:center;gap:var(--space-12);padding:var(--space-12) 0;border-bottom:1px solid var(--line);min-width:0;flex-wrap:wrap}
+.reviewer-document-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+.reviewer-document-row strong{font-size:var(--type-14)}
+.reviewer-document-row .secondary{min-height:var(--space-40)}
+.review-expiry-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-12)}
+.review-approval-form>button,.review-rejection-form>button{justify-self:start}
+.review-rejection-form{padding-top:var(--space-16);border-top:1px solid var(--line)}
+.profile-summary .profile-identity,.ride-driver-summary{display:flex;align-items:center;gap:var(--space-12);min-width:0}
+.profile-identity h2{margin:0 0 var(--space-4);font-size:var(--type-20);overflow-wrap:anywhere}
+.profile-identity .avatar.large{width:var(--space-64);height:var(--space-64);font-size:var(--type-28)}
+.profile-identity .driver-profile-photo,.ride-driver-summary .driver-profile-photo{flex:none}
+.panel.form-panel.profile-summary{justify-items:stretch;gap:var(--space-16)}
+.profile-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-8)}
+.profile-options>a{min-width:0;text-align:center}
+.profile-signout{justify-self:start}
+.ride-driver-summary p{overflow-wrap:anywhere}
+.ride-driver-summary p:first-child{font-weight:600;color:var(--ink)}
+.auth-legal{display:flex;align-items:center;gap:var(--space-8);margin-top:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-8);color:var(--muted)}
+.auth-legal .text-link{justify-content:flex-start;text-align:left;font-size:var(--type-14)}
+.main:has(>.policy-document)>.page-title,.main>.policy-document{width:min(100%,880px);margin-inline:auto}
+.main>.policy-document{padding:clamp(var(--space-16),3vw,var(--space-36));gap:var(--space-24)}
+.main>.policy-document section p{line-height:1.75;font-size:var(--type-16)}
+.main>.policy-document section h2{line-height:1.35}
+.policy-document .legal-links{gap:0;border-top:1px solid var(--line)}
+.policy-document .legal-links a{width:100%;min-width:0;justify-content:space-between;padding:var(--space-12) 0;border-bottom:1px solid var(--line);text-align:left;white-space:normal}
+@media(max-width:730px){
+  .document-grid,.vehicle-details-form,.review-expiry-fields{grid-template-columns:minmax(0,1fr)}
+  .driver-verification-page .panel.vehicle-summary,.document-card{padding:var(--space-16)}
+  .document-submit,.vehicle-details-form>button{width:100%;justify-self:stretch}
+  .reviewer-documents{padding:var(--space-12)}
+  .document-card-actions,.reviewer-document-row .row-actions{width:100%}
+  .reviewer-document-row .row-actions>*{flex:1;min-width:0}
+}
+@media(max-width:460px){.profile-options{grid-template-columns:minmax(0,1fr)}.document-card>h3{font-size:var(--type-16)}}

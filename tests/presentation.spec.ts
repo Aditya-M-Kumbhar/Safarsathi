@@ -65,6 +65,7 @@ test('Google sign-in requires explicit consent and preserves the return path',as
   await expect(checkbox).not.toBeChecked();
   await expect(page.locator('.auth-consent').getByRole('link',{name:'Terms of Service'})).toHaveAttribute('href','/terms');
   await expect(page.locator('.auth-consent').getByRole('link',{name:'Privacy Policy'})).toHaveAttribute('href','/privacy');
+  await expect(page.getByRole('main').getByRole('link',{name:'Legal and privacy centre'})).toHaveAttribute('href','/legal');
   await checkbox.check();
   await expect(button).toBeEnabled();
   await checkbox.uncheck();

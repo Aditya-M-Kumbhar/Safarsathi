@@ -412,7 +412,7 @@ test('driver navigation preserves all mobile stop sections and resumes from the 
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });
 
-test('driver can upload licence and registration without Aadhaar or waiting for approval',async({page})=>{
+test('driver can upload licence and registration without Aadhaar or waiting for approval',async({page},testInfo)=>{
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic driver',verified:false}}}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
@@ -426,6 +426,21 @@ test('driver can upload licence and registration without Aadhaar or waiting for 
     const id=crypto.randomUUID();documents.push({id,kind:query.get('kind')!,state:'ready'});return route.fulfill({json:{id}});
   });
   await page.setViewportSize({width:390,height:844});await page.goto('/driver');
+  const grid=page.locator('.document-grid');
+  await expect(grid).toBeVisible();
+  const checkbox=page.getByRole('heading',{name:'Driving licence',exact:true}).locator('..').getByRole('checkbox');
+  for(const width of [1440,768,320,390]){
+    await page.setViewportSize({width,height:900});
+    const columns=await grid.evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length);
+    expect(columns).toBe(width>730?2:1);
+    const aligned=await checkbox.evaluate(element=>{
+      const input=element.getBoundingClientRect(),text=element.nextElementSibling!.getBoundingClientRect();
+      return input.left<text.left&&Math.abs(input.top-text.top)<8;
+    });
+    expect(aligned).toBe(true);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    if(width===1440||width===390)await page.screenshot({path:testInfo.outputPath('driver-documents-'+width+'.png'),fullPage:true});
+  }
   for(const title of ['Driving licence','Vehicle registration (RC)']){
     const section=page.getByRole('heading',{name:title,exact:true}).locator('..');
     await section.locator('input[type=file]').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic fixture\n%%EOF')});
@@ -438,4 +453,22 @@ test('driver can upload licence and registration without Aadhaar or waiting for 
   await page.getByRole('main').getByRole('link',{name:'Safety and driver verification'}).click();
   await expect(page.getByRole('heading',{name:'Safety and driver verification'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('document review controls stay aligned on desktop and mobile',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:true,canOperate:false},actor:{id:'synthetic-reviewer',name:'Synthetic reviewer',verified:false,owner:true}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/verification-queue',route=>route.fulfill({json:[{actor_id:driverId,name:'Synthetic driver',vehicle:'Synthetic car',plate:'TEST01',seat_limit:2,state:'pending',revision:1,documents_version:2,valid_until:null}]}));
+  await page.route('**/api/v1/managed/documents/review/'+driverId,route=>route.fulfill({json:[{id:'fixture-licence',kind:'licence',state:'ready'},{id:'fixture-aadhaar',kind:'aadhaar',state:'ready'}]}));
+  await page.goto('/admin/trips');
+  await expect(page.getByRole('heading',{name:'Private submitted files'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Download for review'})).toHaveCount(2);
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:900});
+    for(const checkbox of await page.locator('.reviewer-documents input[type=checkbox]').all()){
+      expect(await checkbox.evaluate(element=>{const input=element.getBoundingClientRect(),text=element.nextElementSibling!.getBoundingClientRect();return input.left<text.left&&Math.abs(input.top-text.top)<8;})).toBe(true);
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+  }
 });
