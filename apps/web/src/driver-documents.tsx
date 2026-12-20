@@ -1,0 +1,54 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { api,uploadDriverDocument } from './api.ts';
+import { Failure } from './ui.tsx';
+const labels={licence:'Driving licence',registration:'Vehicle registration (RC)',aadhaar:'Masked Aadhaar (optional)',photo:'Driver profile photo'};
+type Kind=keyof typeof labels;
+type Document={id:string;kind:Kind;state:string;created_at:string};
+async function cleanPhoto(file:File):Promise<Blob> {
+  const image=await createImageBitmap(file);
+  try {
+    const scale=Math.min(1,1000/Math.max(image.width,image.height));
+    const canvas=window.document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    const context=canvas.getContext('2d');if(!context) throw new Error('This photo could not be processed.');
+    context.drawImage(image,0,0,canvas.width,canvas.height);
+    return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Choose another photo.')),'image/jpeg',0.88));
+  } finally {image.close();}
+}
+export function DriverDocumentPanel({actor,canUpload}:{actor:string;canUpload:boolean}) {
+  const query=useQuery({queryKey:['driver-documents',actor],queryFn:()=>api<Document[]>('managed/documents')});
+  const client=useQueryClient();const [busy,setBusy]=useState<Kind|null>(null);const [error,setError]=useState('');const [status,setStatus]=useState('');
+  async function refresh(){await client.invalidateQueries({queryKey:['driver-documents',actor]});await client.invalidateQueries({queryKey:['managed-vehicle',actor]});}
+  return <section className="panel form-panel section-space"><h2>Verification documents</h2>
+    <p>Upload your driving licence and RC for review. Add a clear photo of yourself so confirmed passengers can recognise you. Aadhaar is optional. You can offer rides while review is pending.</p>
+    <p>PDF, JPEG or PNG, up to 5 MB. <Link to="/privacy">Privacy Policy</Link></p><Failure value={error||query.error?.message}/>{status&&<p role="status">{status}</p>}
+    {query.isPending&&<p role="status">Loading documents…</p>}
+    {query.data&&Object.entries(labels).map(([key,label])=>{
+      const kind=key as Kind;const existing=query.data.find(item=>item.kind===kind);
+      return <section className="form-panel" key={kind}><h3>{label}</h3>
+        {kind==='aadhaar'&&<p>Only upload masked Aadhaar with the first eight digits hidden. <a href="https://myaadhaar.uidai.gov.in/" target="_blank" rel="noreferrer">Get masked Aadhaar from UIDAI</a>. You may skip this document.</p>}
+        {existing?<><p>{existing.state==='ready'?'Uploaded for review':existing.state==='removing'?'Removal pending':'Upload in progress'}</p>
+          <div className="row-actions">{existing.state==='ready'&&<a className="secondary" href={'/api/v1/managed/documents/file/'+existing.id}>Download</a>}
+            <button type="button" className="secondary" disabled={busy!==null} onClick={async()=>{setBusy(kind);setError('');setStatus('');try{await api('managed/documents/remove/'+existing.id,{});setStatus('File removed.');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>{existing.state==='removing'?'Retry removal':'Remove file'}</button></div></>:
+          canUpload?<form className="form-panel" onSubmit={async event=>{event.preventDefault();const fields=new FormData(event.currentTarget);const file=fields.get('file');if(!(file instanceof File)||!file.size)return;setBusy(kind);setError('');setStatus('');try{await uploadDriverDocument(kind,kind==='photo'?await cleanPhoto(file):file);setStatus(label+' uploaded.');await refresh();}catch(e){setError((e as Error).message);await refresh();}finally{setBusy(null);}}}>
+            <label>{kind==='photo'?'Choose a clear face photo':'Choose file'}<input type="file" name="file" required accept={kind==='photo'?'image/*':'application/pdf,image/jpeg,image/png'}/></label>
+            {kind==='photo'&&<label>Take a selfie (on supported devices)<input type="file" accept="image/*" capture="user" onChange={event=>{const field=event.currentTarget.form?.elements.namedItem('file') as HTMLInputElement|null;if(field&&event.currentTarget.files?.length)field.files=event.currentTarget.files;}}/></label>}
+            <label className="check-row"><input type="checkbox" required/> {kind==='aadhaar'?'I confirm the first eight digits are masked and consent to offline verification of this optional document.':kind==='photo'?'I consent to review and sharing this photo with confirmed passengers on upcoming or active rides.':'I consent to use of this document for driver and vehicle review.'}</label>
+            <button className="secondary" disabled={busy!==null}>{busy===kind?'Uploading…':'Upload '+(kind==='photo'?'photo':'document')}</button>
+          </form>:<p>Save updated vehicle details to upload a file.</p>}
+      </section>;
+    })}
+  </section>;
+}
+export function ReviewerDocuments({actor,revision,reviewing=true}:{actor:string;revision:number|undefined;reviewing?:boolean}) {
+  const query=useQuery({queryKey:['driver-document-review',actor,revision],queryFn:()=>api<Document[]>('managed/documents/review/'+actor)});
+  const client=useQueryClient();const [error,setError]=useState('');const [busy,setBusy]=useState(false);
+  return <div className="form-panel"><h4>Private submitted files</h4><Failure value={error||query.error?.message}/>
+    {query.isPending&&<p>Loading documents…</p>}{query.data?.length===0&&<p>No online files. Use the existing offline review procedure.</p>}
+    {query.data?.map(doc=><div key={doc.id} className="row-actions"><span>{labels[doc.kind]} · {doc.state}</span>{doc.state==='ready'&&<a className="text-link" href={'/api/v1/managed/documents/file/'+doc.id}>Download for review</a>}
+      <button type="button" className="secondary" disabled={busy} onClick={async()=>{setBusy(true);setError('');try{await api('managed/documents/remove/'+doc.id,{});await client.invalidateQueries({queryKey:['managed-verification-queue']});await query.refetch();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}}>Remove file</button></div>)}
+    {reviewing&&!!query.data?.some(doc=>doc.state==='ready')&&<label className="check-row"><input type="checkbox" name="documentsReviewed" required/> I inspected the submitted files and verified the required original documents.</label>}
+    {reviewing&&!!query.data?.some(doc=>doc.kind==='aadhaar'&&doc.state==='ready')&&<label className="check-row"><input type="checkbox" name="aadhaarVerified" required/> I confirmed the Aadhaar is masked and checked its UIDAI secure QR or digital signature.</label>}
+  </div>;
+}

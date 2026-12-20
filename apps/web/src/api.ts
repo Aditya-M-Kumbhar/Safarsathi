@@ -34,3 +34,12 @@ export async function api<T>(path: string, payload?: unknown, key?: string, sign
     csrfToken = typeof data.csrfToken === 'string' ? data.csrfToken : undefined;
   return data as T;
 }
+
+export async function uploadDriverDocument(kind:string,file:Blob) {
+  const response=await fetch('/api/v1/managed/documents/upload?'+new URLSearchParams({kind,consent:'true'}),{
+    method:'POST',headers:{'Content-Type':'application/octet-stream',...(csrfToken?{'X-CSRF-Token':csrfToken}:{})},body:file,
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok) throw new ApiError(data.message||'The document could not be uploaded.',response.status);
+  return data as {id:string};
+}

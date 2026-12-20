@@ -468,6 +468,9 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
     <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
       <p>Driver {trip.driver} · {seatPrice(listed,currency)}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}
+      {!trip.is_driver && ownBooking?.state==='confirmed' && ['published','active'].includes(trip.state) && <img
+        className="driver-profile-photo" src={'/api/v1/managed/trips/'+trip.id+'/driver-photo'} alt="Driver’s submitted profile photo"
+        width={96} height={96} loading="lazy" onError={event=>{event.currentTarget.hidden=true;}}/>}
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
       <Failure value={command.failure}/>
       {trip.is_driver ? <>

@@ -51,3 +51,5 @@ GitHub Actions is configured to repeat integration tests with a PostGIS service.
 3. Rehearse the [managed pilot workflows](docs/runbooks/managed-rides.md) with vetted participants. Validate headed mobile devices, live routing, safety staffing, and manual verification before expanding the service.
 
 Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/runbooks/pilot.md) before enabling real services.
+
+- Migration 019 adds private encrypted driver document uploads, optional masked Aadhaar and a driver photo. Admin review compares the file revision against the review queue, and the driver remains eligible to publish while pending. See [driver document storage](docs/runbooks/driver-documents.md). Tests use synthetic files and provider responses. Production bucket provisioning and real account end-to-end verification are separate evidence.

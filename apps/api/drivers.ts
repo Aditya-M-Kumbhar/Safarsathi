@@ -49,12 +49,12 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until,vehicle_type
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until,vehicle_type,documents_version
       FROM managed_driver_vehicles WHERE actor_id=$1`, [actor])).rows[0] || null;
   }
   async queue(actor: Actor) {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');
-    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,p.name
+    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.documents_version,p.name
       FROM managed_driver_vehicles v JOIN people p ON p.id=v.actor_id
       WHERE v.state IN ('pending','approved') ORDER BY (v.state='pending') DESC,v.review_after LIMIT 100`)).rows;
   }
@@ -79,10 +79,15 @@ export class DriverOperations {
     await this.requireRole(tx, actor, 'vehicle_reviewer');
     const value = verificationDecision.parse(payload);
     if (value.id === actor.id) throw forbidden();
-    const target = (await tx.query<{ state: string; revision: number; plate: string; registration_region:string }>(
-      'SELECT state,revision,plate,registration_region FROM managed_driver_vehicles WHERE actor_id=$1', [value.id])).rows[0];
+    const target = (await tx.query<{ state: string; revision: number; plate: string; registration_region:string; documents_version:number }>(
+      'SELECT state,revision,plate,registration_region,documents_version FROM managed_driver_vehicles WHERE actor_id=$1 FOR UPDATE', [value.id])).rows[0];
     if (!target || target.revision !== value.revision || target.state !== (value.decision === 'revoked' ? 'approved' : 'pending'))
       throw blocked('Refresh the verification queue. The submission has changed.');
+    const uploaded=(await tx.query("SELECT kind,state FROM driver_documents WHERE actor_id=$1 AND state IN ('ready','uploading')",[value.id])).rows;
+    if (uploaded.some(row=>row.state==='uploading') || (target.documents_version>0 && value.documentsVersion!==target.documents_version))
+      throw blocked('Refresh the document list before reviewing this submission.');
+    if (value.decision==='approved' && uploaded.length && (!value.documentsReviewed || (uploaded.some(row=>row.kind==='aadhaar') && !value.aadhaarVerified)))
+      throw blocked('Confirm review of the supplied documents, including official Aadhaar validation if supplied.');
     if (value.decision === 'approved') {
       const limit = new Date([value.licence,value.registration,value.insurance].sort()[0] + 'T23:59:59+05:30');
       if (limit <= await databaseTime(tx)) throw blocked('All three documents must still be valid.');

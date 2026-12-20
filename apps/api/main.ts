@@ -13,6 +13,7 @@ import { ManagedIdentity, returnPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
 import { DriverOperations } from './drivers.ts';
+import { DriverDocuments } from './driver-documents.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
 import { Billing, Razorpay } from './billing.ts';
@@ -39,6 +40,7 @@ async function localKey() {
 const key = config.identity ? config.identity.csrfKey : await localKey();
 const market = new Market(db, config.identity?.inviteKey || key);
 const drivers = new DriverOperations(db);
+const documents = config.identity ? new DriverDocuments(db,drivers,config.identity) : null;
 const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
 const billing = new Billing(db,config.payments?new Razorpay(config.payments):null,config.paymentsEnabled);
 if(identity)await billing.initialize();
@@ -79,6 +81,16 @@ function requireFixtureTrips() {
 function requireManaged() {
   if (!identity) throw new DomainError(404, 'NOT_FOUND', 'Managed ride operations require a configured pilot or production database.');
 }
+async function documentSession(req:Request) {
+  requireManaged();
+  return identity!.documentSession(cookieValue(req,webCookie));
+}
+function sendDocument(res:Response,file: {bytes:Buffer;type:string;kind:string},inline=false) {
+  res.set('Content-Security-Policy',"default-src 'none'; sandbox");
+  const extension=file.type==='application/pdf'?'pdf':file.type==='image/png'?'png':'jpg';
+  res.set('Content-Disposition',`${inline?'inline':'attachment'}; filename="${file.kind}.${extension}"`);
+  res.type(file.type).send(file.bytes);
+}
 function roadProvider() {
   if (!roads) throw new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is unavailable in this environment.');
   return roads;
@@ -86,7 +98,7 @@ function roadProvider() {
 async function handle(res: Response, run: () => Promise<unknown> | unknown) {
   const correlationId = randomUUID();
   res.set('Cache-Control', 'no-store').set('X-Request-Id', correlationId);
-  try { res.json(await run()); }
+  try { const result = await run(); if (!res.headersSent) res.json(result); }
   catch (error) {
     if (error instanceof DomainError) {
       res.status(error.status).json({ code: error.code, message: error.message, correlationId, retryable: error.status >= 500 });
@@ -225,6 +237,24 @@ class Api {
   }
   @Get('managed/vehicle') managedVehicle(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.vehicle((await actor(req)).id); });
+  }
+  @Get('managed/documents') documentList(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{const session=await documentSession(req);return documents!.list(session,session.account.id);});
+  }
+  @Get('managed/documents/review/:id') documentReview(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{const session=await documentSession(req);return documents!.list(session,z.uuid().parse(req.params.id));});
+  }
+  @Get('managed/documents/file/:id') documentFile(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{sendDocument(res,await documents!.file(await documentSession(req),z.uuid().parse(req.params.id)));});
+  }
+  @Get('managed/documents/profile-photo') ownPhoto(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{const session=await documentSession(req);sendDocument(res,await documents!.profilePhoto(session),true);});
+  }
+  @Post('managed/documents/remove/:id') documentRemove(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{const session=await documentSession(req);return documents!.remove(session,z.uuid().parse(req.params.id));});
+  }
+  @Get('managed/trips/:id/driver-photo') driverPhoto(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{const session=await documentSession(req);sendDocument(res,await documents!.riderPhoto(session,z.uuid().parse(req.params.id)),true);});
   }
   @Get('managed/contact') managedContact(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.contact(await actor(req)); });
@@ -411,7 +441,7 @@ server.use((req, res, next) => {
       res.status(403).json({ code: 'CSRF_REJECTED', message: 'Refresh this page or sign in again to continue.' });
       return;
     }
-    if (!req.is('application/json')) {
+    if (!req.is(req.path==='/api/v1/managed/documents/upload'?'application/octet-stream':'application/json')) {
       res.status(415).json({ code: 'UNSUPPORTED_CONTENT_TYPE', message: 'Send this request as JSON.' });
       return;
     }
@@ -420,6 +450,9 @@ server.use((req, res, next) => {
 });
 server.post('/api/v1/billing/webhook',express.raw({type:'application/json',limit:'128kb'}),(req,res)=>{
   void handle(res,async()=>{requireManaged();return billing.webhook(req.body,req.get('X-Razorpay-Signature'),req.get('X-Razorpay-Event-Id'));});
+});
+server.post('/api/v1/managed/documents/upload',express.raw({type:'application/octet-stream',limit:'5mb'}),(req,res)=>{
+  void handle(res,async()=>{const session=await documentSession(req);return documents!.upload(session,req.query.kind,req.query.consent,req.body);});
 });
 server.use(express.json({ limit: '24kb' }));
 server.use((error: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {

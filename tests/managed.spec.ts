@@ -411,3 +411,31 @@ test('driver navigation preserves all mobile stop sections and resumes from the 
   expect(next.searchParams.get('waypoints')).toBeNull();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });
+
+test('driver can upload licence and registration without Aadhaar or waiting for approval',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic driver',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/vehicle',route=>route.fulfill({json:{actor_id:driverId,vehicle:'Synthetic car',plate:'TEST01',seat_limit:2,state:'pending',revision:1,valid_until:null}}));
+  const documents:Array<{id:string;kind:string;state:string}>=[];
+  await page.route('**/api/v1/managed/documents',route=>route.fulfill({json:documents}));
+  await page.route('**/api/v1/managed/documents/upload?*',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    expect(query.get('consent')).toBe('true');
+    expect(route.request().headers()['content-type']).toBe('application/octet-stream');
+    const id=crypto.randomUUID();documents.push({id,kind:query.get('kind')!,state:'ready'});return route.fulfill({json:{id}});
+  });
+  await page.setViewportSize({width:390,height:844});await page.goto('/driver');
+  for(const title of ['Driving licence','Vehicle registration (RC)']){
+    const section=page.getByRole('heading',{name:title,exact:true}).locator('..');
+    await section.locator('input[type=file]').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic fixture\n%%EOF')});
+    await section.getByRole('checkbox').check();await section.getByRole('button',{name:'Upload document'}).click();
+    await expect(section.getByText('Uploaded for review')).toBeVisible();
+  }
+  await expect(page.getByRole('heading',{name:'Masked Aadhaar (optional)'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'Offer a ride',exact:true})).toHaveAttribute('href','/offer/new');
+  await page.goto('/legal');await expect(page.getByRole('heading',{name:'Legal and privacy'})).toBeVisible();
+  await page.getByRole('main').getByRole('link',{name:'Safety and driver verification'}).click();
+  await expect(page.getByRole('heading',{name:'Safety and driver verification'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});

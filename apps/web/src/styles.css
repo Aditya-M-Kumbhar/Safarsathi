@@ -156,6 +156,12 @@ a.ride-row:hover{background:var(--color-canvas)}
 .policy-document{max-width:880px}
 .policy-document section{display:grid;gap:var(--space-12)}
 .policy-document h2{font-size:var(--type-20);margin-bottom:0}
+.driver-profile-photo{object-fit:cover;border-radius:var(--radius-panel);border:1px solid var(--line)}
+.check-row{display:flex;align-items:flex-start;gap:var(--space-8);font-weight:400}
+.check-row input{flex:none;margin-top:var(--space-4)}
+.policy-document{overflow-wrap:anywhere}
+.policy-document .legal-links{display:grid;gap:var(--space-12)}
+.policy-document section[id]{scroll-margin-top:var(--space-24)}
 .membership-card{gap:var(--space-16);width:min(100%,520px)}
 .membership-price{display:flex;align-items:baseline;gap:var(--space-8)}
 .membership-price strong{font-size:var(--type-40);letter-spacing:var(--heading-tracking);color:var(--color-accent)}

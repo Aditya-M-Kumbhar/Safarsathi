@@ -14,9 +14,9 @@ export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80)
   seats: z.number().int().min(1).max(6),vehicleType:z.enum(['car','motorcycle']).optional() }).strict();
 export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('approved'), id: z.uuid(), revision: z.number().int().positive(),
-    evidence: z.string().trim().min(4).max(100), licence: z.iso.date(), registration: z.iso.date(), insurance: z.iso.date() }).strict(),
+    documentsVersion:z.number().int().nonnegative().optional(), documentsReviewed:z.boolean().optional(), aadhaarVerified:z.boolean().optional(), evidence: z.string().trim().min(4).max(100), licence: z.iso.date(), registration: z.iso.date(), insurance: z.iso.date() }).strict(),
   z.object({ decision: z.enum(['rejected','revoked']), id: z.uuid(), revision: z.number().int().positive(),
-    reason: z.string().trim().min(8).max(200) }).strict(),
+    documentsVersion:z.number().int().nonnegative().optional(), reason: z.string().trim().min(8).max(200) }).strict(),
 ]);
 const chosenPoint = z.object({ label: z.string().trim().min(1).max(300), point: wgs84 }).strict();
 const endpoint = z.union([z.uuid(), chosenPoint]);
@@ -51,7 +51,7 @@ export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accura
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
-  valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
+  documents_version?:number; valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
 }
 export interface ItineraryAction { bookingId:string; name:string; seats:number; kind:'pickup'|'dropoff'; completed:boolean }
 export interface ItineraryStop { id:string; point:Point; label:string; progress:number; kind:'start'|'meeting'|'destination';

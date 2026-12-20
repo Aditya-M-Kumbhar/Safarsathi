@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ManagedVehicle, MeetingPlace } from '../../../packages/contracts/managed.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Failure, formatDate, PageTitle, useCommand } from './ui.tsx';
+import { DriverDocumentPanel, ReviewerDocuments } from './driver-documents.tsx';
 
 export function DriverVerification({ data }: { data: Bootstrap }) {
   const command = useCommand();
@@ -36,6 +37,7 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
         {(vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="text-link" to="/offer/new">Offer a ride</Link>}
       </div>
     </section>
+    {vehicle.data && <DriverDocumentPanel actor={data.actor.id} canUpload={['pending','approved'].includes(vehicle.data.state)}/>}
   </>;
 }
 
@@ -108,12 +110,15 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
       {queue.data?.length === 0 && <p>No review records.</p>}
       {queue.data?.map(vehicle => <section className="panel form-panel" key={vehicle.actor_id + vehicle.revision}>
         <h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} {vehicle.registration_region} · {vehicle.seat_limit} seats · {vehicle.state}</p>
+        {vehicle.state==='approved'&&<ReviewerDocuments actor={vehicle.actor_id} revision={vehicle.documents_version} reviewing={false}/>}
         {vehicle.state === 'pending' && <form className="form-panel" onSubmit={async event => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           await command.run('managed/review-vehicle',{ decision:'approved',id:vehicle.actor_id,revision:vehicle.revision,
+            documentsVersion:vehicle.documents_version,documentsReviewed:form.has('documentsReviewed'),aadhaarVerified:form.has('aadhaarVerified'),
             evidence:form.get('evidence'),licence:form.get('licence'),registration:form.get('registration'),insurance:form.get('insurance') });
         }}>
+          <ReviewerDocuments actor={vehicle.actor_id} revision={vehicle.documents_version}/>
           <p>Compare original documents and vehicle details using the approved review procedure.</p>
           <label>Private review case reference<input name="evidence" minLength={4} maxLength={100} required/></label>
           <label>Licence expiry<input type="date" name="licence" required/></label>
@@ -126,7 +131,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
           const reason = new FormData(event.currentTarget).get('reason');
           if (vehicle.state !== 'approved' || window.confirm('Revoke this vehicle and cancel its open rides?')) {
             await command.run('managed/review-vehicle',{ decision:vehicle.state === 'pending' ? 'rejected' : 'revoked',
-              id:vehicle.actor_id,revision:vehicle.revision,reason });
+              id:vehicle.actor_id,revision:vehicle.revision,documentsVersion:vehicle.documents_version,reason });
           }
         }}>
           <label>Reason for rejection or revocation<input name="reason" required minLength={8} maxLength={200}/></label>

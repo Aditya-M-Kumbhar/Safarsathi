@@ -259,6 +259,8 @@ export class ManagedIdentity {
     return { session, maxAge: replaced.max_age };
   }
 
+  async documentSession(cookie?: string) { return this.mfaSession(cookie); }
+
   private async mfaSession(cookie?: string) {
     const account = await this.actor(cookie);
     if (!account || !cookie) throw authFailure();
