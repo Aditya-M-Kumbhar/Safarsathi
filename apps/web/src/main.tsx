@@ -4,6 +4,7 @@ import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, use
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconContext, EnvelopeSimple, ArrowRight, Car as CarFront, Compass, House as Home, Tray as Inbox, ShieldCheck, User as UserRound, Users as UsersRound } from '@phosphor-icons/react';
 import type { Actor } from '../../../packages/contracts/index.ts';
+import { policyConsentVersion } from '../../../packages/contracts/policies.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Finder, OfferRide } from './finder.tsx';
 import { CommunityDetail, CommunityDirectory, NewCommunity } from './groups.tsx';
@@ -42,30 +43,38 @@ function Auth({ managed }: { managed: boolean }) {
   const navigate = useNavigate();
   const query = new URLSearchParams(useLocation().search);
   const next = query.get('next');
+  const [accepted, setAccepted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   async function login(profile: 'passenger' | 'driver') {
+    if (!accepted) return;
     setBusy(true);
     setFailure('');
     try {
-      await api('auth/local', { profile });
+      await api('auth/local', { profile, consent: policyConsentVersion });
       await client.invalidateQueries();
       navigate(next && /^\/(?![/\\])/.test(next) ? next : '/my-rides', { replace: true });
     } catch (error) { setFailure((error as Error).message); }
     finally { setBusy(false); }
   }
+  const consent = <div className="auth-consent">
+    <input id="policy-consent" type="checkbox" name="consent" value={policyConsentVersion} required checked={accepted} onChange={event => setAccepted(event.target.checked)}/>
+    <label htmlFor="policy-consent">I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</Link> and acknowledge the <Link to="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.</label>
+  </div>;
   return <section className="panel auth-panel"><BrandMark/><h1>{managed ? 'Sign in' : 'Welcome to RideNSync'}</h1>
     {managed ? <>
       <p>Use your Google account to sign in to RideNSync.</p>
-      <a className="primary wide" href={'/api/v1/auth/google/start?' + new URLSearchParams(next ? { next } : {})}>
-        Continue with Google <ArrowRight size={17}/>
-      </a>
-      <Link className="text-link" to="/privacy">Privacy</Link>
-      <Failure value={query.has('error') ? 'Sign-in did not finish. Try again when you’re ready.' : undefined}/>
+      <form className="auth-form" action="/api/v1/auth/google/start" method="get">
+        {next && <input type="hidden" name="next" value={next}/>}
+        {consent}
+        <button type="submit" className="primary wide" disabled={!accepted}>Continue with Google <ArrowRight size={17}/></button>
+      </form>
+      <Failure value={query.get('error') === 'consent' ? 'Accept the terms and acknowledge the privacy policy to continue.' : query.has('error') ? 'Sign-in did not finish. Try again when you’re ready.' : undefined}/>
     </> : <>
       <p>Choose a demo account to try RideNSync locally.</p>
-      <button className="primary wide" onClick={() => void login('passenger')} disabled={busy}>Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
-      <button className="secondary wide" onClick={() => void login('driver')} disabled={busy}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
+      {consent}
+      <button className="primary wide" onClick={() => void login('passenger')} disabled={busy || !accepted}>Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
+      <button className="secondary wide" onClick={() => void login('driver')} disabled={busy || !accepted}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
       <Failure value={failure}/>
     </>}
   </section>;
@@ -91,15 +100,35 @@ function Profile({ data }: { data: Bootstrap }) {
     {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}<section className="panel form-panel section-space"><h2>Contact us</h2><a className="text-link" href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/>ridensyncofficial@gmail.com</a></section></>;
 }
 function Privacy() {
-  return <><PageTitle title="Privacy" description="How RideNSync uses information in this environment."/>
-    <div className="panel list-stack"><h2>Account and route information</h2><p>Google sign-in is handled through Supabase.
-      RideNSync keeps a session cookie and stores your account identifier and display name.</p>
-      <p>When you look up an address or preview a route, the places you enter are sent to Geoapify. Map tiles are served by the map provider.</p>
-      <p>Saving a journey draft stores the selected locations, departure and seats in your account. You can remove it from the journey planner.</p>
-      <p>If you choose to save a ride phone number, RideNSync shows it to the driver or confirmed passengers on your upcoming or active ride. You can update or remove it from your profile.</p>
-      <p>If you request a seat using a route match, the suggested pickup and drop-off pins are stored with your booking and shown to you and your driver.</p>
-      <p>During active location sharing, recent driver GPS observations may produce aggregated road-speed estimates. The traffic system keeps rotating pseudonymous road-speed observations for up to 30 minutes and displays estimates only when at least three drivers have contributed.</p>
-      <p>You can end your session from your profile.</p></div></>;
+  return <><PageTitle title="Privacy Policy" description="How RideNSync collects, uses and protects your information."/>
+    <article className="panel list-stack policy-document">
+      <section><h2>Information we use</h2>
+        <p>When you sign in with Google through Supabase, RideNSync stores your account identifier, display name and sign-in records, including your acceptance of the current terms and privacy notice. Google handles your Google account credentials.</p>
+        <p>We store the journey locations, dates, seat requests, fares, booking status and community memberships needed to connect drivers and passengers. Saved journey drafts belong to your account and can be deleted in the journey planner.</p>
+        <p>Drivers submit vehicle details such as make, model, registration number and seat capacity. RideNSync retains those details and any review references and status used to manage driver verification. You may choose to save a phone number for coordinating rides.</p>
+      </section>
+      <section><h2>Who can see your information</h2>
+        <p>Public ride listings display relevant trip details and the driver's display name. Community-only rides are limited to eligible members. Booking details, private price negotiations and proposed meeting pins are restricted to the people involved in the booking, with limited administrative access for authorised operations and safety staff.</p>
+        <p>A saved ride phone number is shared with the driver or confirmed passengers on an upcoming or active ride. You can remove it in Profile to stop future sharing. A person who has already received your number may retain it.</p>
+        <p>Safety reports are handled by authorised reviewers. They contain the information you choose to submit and associated booking details where provided.</p>
+      </section>
+      <section><h2>Location and traffic</h2>
+        <p>Device location is used when you request your current position or share live location during a ride. Your browser controls permission. Drivers can stop live sharing at any time. Only the driver and eligible confirmed passengers can see the current shared position.</p>
+        <p>Live positions stop being displayed when they are older than 30 seconds. The service removes stale positions and clears the current position when sharing stops or the ride ends. During active sharing, rotating pseudonymous road-speed observations can contribute to traffic estimates. Those observations expire after 30 minutes, and estimates require at least three distinct drivers.</p>
+      </section>
+      <section><h2>Protecting your data</h2>
+        <p>RideNSync uses HTTPS in its hosted service and verified TLS for database connections. Authentication tokens are encrypted on the server using AES-256-GCM. Secure HTTP-only session cookies, request protection and account-level access checks help prevent unauthorised access. Staff review tools require assigned permissions and multi-factor authentication.</p>
+        <p>Account sessions expire after eight hours and signing out revokes the current RideNSync session. Cookies and browser storage also remember your country preference, notification choices, navigation settings and temporary journey selections on your device.</p>
+      </section>
+      <section><h2>Services we use</h2>
+        <p>Google and Supabase help us authenticate accounts, Supabase hosts the database, and Render hosts our service. Geoapify receives address searches and route coordinates to return suggestions and directions. OpenFreeMap or the configured map provider delivers map tiles to your device. When enabled, the Valhalla map-matching service receives road and GPS coordinates to identify travelled road segments. If you open Google Maps for navigation, Google receives the selected start, destination and any waypoints. These providers process information under their own service terms and privacy notices.</p>
+        <p>RideNSync records agreed fares and booking status to help drivers and passengers coordinate their rides. Payments are arranged directly between drivers and passengers.</p>
+      </section>
+      <section><h2>Retention and your choices</h2>
+        <p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
+        <p>For requests to access, correct or delete your personal information, withdraw permission, or raise a privacy concern, email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a>. Include enough information for us to identify your account without sending passwords, verification codes or sensitive documents.</p>
+      </section>
+    </article></>;
 }
 function Terms() {
   return <>
@@ -111,6 +140,7 @@ function Terms() {
       </section>
       <section><h2>Accounts and conduct</h2>
         <p>Use your own account and provide accurate information. Keep access to your account secure. Respect other users, their privacy and their safety. Do not harass, impersonate or mislead people, or use the site for unlawful activity.</p>
+        <p>Sign-in requires acceptance of these terms and acknowledgement of the <Link className="text-link" to="/privacy">Privacy Policy</Link>. Location sharing and browser notifications have their own permission controls.</p>
       </section>
       <section><h2>Driver and passenger responsibilities</h2>
         <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the vehicle and public meeting points listed for the ride. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
@@ -127,12 +157,13 @@ function App() {
   const bootstrap = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('bootstrap') });
   const data = bootstrap.data;
   const terms = useMatch('/terms');
-  if (!terms && !data && bootstrap.isPending) return <BrandLoading label="Loading RideNSync…" variant="splash"/>;
+  const privacy = useMatch('/privacy');
+  if (!terms && !privacy && !data && bootstrap.isPending) return <BrandLoading label="Loading RideNSync…" variant="splash"/>;
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
     <main className="wrap main" id="main-content">
-      {terms ? <Terms/> : data ? <Routes>
+      {terms ? <Terms/> : privacy ? <Privacy/> : data ? <Routes>
         <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>
         <Route path="/journey" element={<RoadFinder data={data}/>}/>
@@ -159,7 +190,6 @@ function App() {
         <Route path="/auth" element={<Auth managed={data.mode !== 'development'}/>}/>
         <Route path="/safety" element={<Safety data={data}/>}/>
         <Route path="/admin/safety" element={<SafetyAdmin data={data}/>}/>
-        <Route path="/privacy" element={<Privacy/>}/>
         <Route path="*" element={<Empty title="Page not found" icon={<Compass/>}><Link to="/">Return home</Link></Empty>}/>
       </Routes> : <div className="panel"><Failure value={bootstrap.error?.message}/><button className="secondary" onClick={() => void bootstrap.refetch()}>Try again</button></div>}
     </main>

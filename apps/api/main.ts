@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { configuration, legacySiteRedirect } from './config.ts';
 import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
-import { ManagedIdentity } from './oauth.ts';
+import { ManagedIdentity, returnPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
 import { DriverOperations } from './drivers.ts';
@@ -17,6 +17,7 @@ import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
+import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 import { isCountryCode } from '../../packages/geo/countries.ts';
 import { matchRoadJourney } from '../../packages/matching/road.ts';
 import { driver, passenger, places } from '../../packages/test-fixtures/index.ts';
@@ -122,10 +123,13 @@ class Api {
     res.set('Cache-Control', 'no-store');
     if (!identity || req.get('Sec-Fetch-Site') === 'cross-site') return res.redirect(303, '/auth');
     try {
-      const started = await identity.start(req.query.next);
+      const started = await identity.start(req.query.next, req.query.consent);
       res.cookie(oauthCookie, started.cookie, { ...secureCookies, maxAge: 600000 });
       return res.redirect(303, started.url);
-    } catch { return res.redirect(303, '/auth?error=unavailable'); }
+    } catch (error) {
+      const reason = error instanceof DomainError && error.code === 'CONSENT_REQUIRED' ? 'consent' : 'unavailable';
+      return res.redirect(303, '/auth?' + new URLSearchParams({ error: reason, next: returnPath(req.query.next) }));
+    }
   }
   @Get('auth/callback') async callback(@Req() req: Request, @Res() res: Response) {
     res.set('Cache-Control', 'no-store');
@@ -152,7 +156,7 @@ class Api {
   @Post('auth/local') login(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
       if (identity) throw new DomainError(404, 'NOT_FOUND', 'This action is unavailable.');
-      const { profile } = z.object({ profile: z.enum(['passenger', 'driver']) }).strict().parse(req.body);
+      const { profile } = z.object({ profile: z.enum(['passenger', 'driver']), consent: z.literal(policyConsentVersion) }).strict().parse(req.body);
       const user = await market.actor(profile === 'driver' ? driver : passenger);
       const maxAge = 8 * 3600000;
       const contents = user.id + '.' + (Date.now() + maxAge);

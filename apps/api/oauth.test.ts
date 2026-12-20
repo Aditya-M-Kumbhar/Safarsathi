@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { migrate, openDatabase, type Database } from './db.ts';
 import { ManagedIdentity, returnPath } from './oauth.ts';
 import { configuration, legacySiteRedirect } from './config.ts';
+import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 
 let db: Database;
 before(async () => { db = await openDatabase(); await migrate(db); });
@@ -74,8 +75,11 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   };
   const auth = new ManagedIdentity(db, { url: host, publishableKey: 'test-publishable-key',
     encryptionKey: randomBytes(32).toString('hex'), csrfKey: randomBytes(32).toString('hex') }, 'https://app.example', provider);
+  await assert.rejects(auth.start('/find'), { code: 'CONSENT_REQUIRED' });
+  await assert.rejects(auth.start('/find', 'old-version'), { code: 'CONSENT_REQUIRED' });
+  assert.equal((await db.query('SELECT id FROM login_attempts')).rows.length, 0);
   async function begin() {
-    const attempt = await auth.start('/find?from=home');
+    const attempt = await auth.start('/find?from=home', policyConsentVersion);
     const url = new URL(attempt.url);
     challenge = url.searchParams.get('code_challenge')!;
     assert.equal(url.searchParams.get('code_challenge_method'), 's256');
@@ -92,6 +96,8 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   await assert.rejects(auth.finish('test-code-value', pending), { status: 401 });
   assert.equal(exchanges, 1);
   assert.equal((await auth.actor(result.session))?.id, identityId);
+  const acceptance = (await db.query("SELECT actor_id,reason FROM operational_audit WHERE action='policy_consent' AND actor_id=$1", [identityId])).rows;
+  assert.deepEqual(acceptance, [{ actor_id: identityId, reason: policyConsentVersion }]);
   const stored = (await db.query('SELECT id,tokens FROM web_sessions')).rows[0];
   assert.notEqual(stored.id, result.session);
   assert.doesNotMatch(String(stored.tokens), /test-refresh-first/);
@@ -114,4 +120,5 @@ test('PKCE is bound to one browser and one attempt; sessions rotate, enforce acc
   const other = await begin();
   await assert.rejects(auth.finish('test-code-value', other), { status: 401 });
   assert.equal((await db.query('SELECT * FROM web_sessions')).rows.length, 0);
+  assert.equal((await db.query("SELECT id FROM operational_audit WHERE action='policy_consent' AND actor_id=$1", [identityId])).rows.length, 1);
 });

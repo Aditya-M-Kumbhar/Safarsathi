@@ -26,15 +26,17 @@ paths:
           application/json:
             schema:
               type: object
-              required: [profile]
+              required: [profile, consent]
               properties:
                 profile: { enum: [driver, passenger] }
+                consent: { type: string, const: v1, description: Current terms and privacy notice acknowledgement }
       responses:
         '200': { description: Fixture actor and signed session cookie }
   /auth/google/start:
     get:
       parameters:
         - { name: next, in: query, schema: { type: string }, description: Same-site return path }
+        - { name: consent, in: query, required: true, schema: { type: string, const: v1 }, description: Current policy acknowledgement }
       responses:
         '303': { description: Google sign-in through Supabase with a browser-bound PKCE attempt }
   /auth/callback:

@@ -16,6 +16,6 @@
   inset: 0;
   background: var(--color-surface, #fff);
 }
-.brand-loading--splash img { width: 144px; }
+.brand-loading--splash img { width: clamp(144px, 24vw, 216px); }
 .brand-loading--compact { min-height: 0; gap: var(--space-8, 8px); }
 .brand-loading--compact img { width: 64px; }

@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
+import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
@@ -48,7 +49,7 @@ export class ManagedIdentity {
   }
 
   private signAttempt(attempt: string) {
-    return createHmac('sha256', Buffer.from(this.settings.csrfKey, 'hex')).update('oauth-state:' + attempt).digest('hex');
+    return createHmac('sha256', Buffer.from(this.settings.csrfKey, 'hex')).update('oauth-state:' + policyConsentVersion + ':' + attempt).digest('hex');
   }
 
   csrf(session?: string) {
@@ -79,7 +80,8 @@ export class ManagedIdentity {
     return Buffer.concat([cipher.update(Buffer.from(ciphertext, 'base64url')), cipher.final()]).toString('utf8');
   }
 
-  async start(destination: unknown) {
+  async start(destination: unknown, consent?: unknown) {
+    if (consent !== policyConsentVersion) throw new DomainError(400, 'CONSENT_REQUIRED', 'Accept the Terms of Service and read the Privacy Policy before signing in.');
     const attempt = randomId();
     const verifier = randomId();
     const id = digest(attempt);
@@ -144,6 +146,8 @@ export class ManagedIdentity {
       await tx.query('INSERT INTO managed_accounts(id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [record.id]);
       const account = (await tx.query('SELECT state FROM managed_accounts WHERE id=$1', [record.id])).rows[0];
       if (account.state !== 'active') throw authFailure();
+      await tx.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES ($1,$2,$3,$2,$4)',
+        [randomUUID(), record.id, 'policy_consent', policyConsentVersion]);
       await tx.query('INSERT INTO web_sessions(id,account_id,tokens,access_expires) VALUES ($1,$2,$3,$4)',
         [sessionId, record.id, this.seal(JSON.stringify(tokens), 'session:' + sessionId), new Date(claims.expires * 1000)]);
     });

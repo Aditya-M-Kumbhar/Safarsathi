@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 async function signIn(page: Page, profile: string) {
   await page.goto('/auth');
+  await page.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).check();
   await page.getByRole('button', { name: 'Continue as ' + profile }).click();
   await expect(page).toHaveURL(/\/my-rides$/);
 }
@@ -242,11 +243,16 @@ test('the terms page is public and linked from the footer', async ({ page }) => 
   await page.reload();
   await expect(page.getByRole('heading', { name:'Terms of Service', exact:true })).toBeVisible();
   await expect(page.getByRole('main').getByRole('link', { name:'Privacy page' })).toHaveAttribute('href','/privacy');
+  await page.getByRole('main').getByRole('link', { name:'Privacy page' }).click();
+  await expect(page.getByRole('heading', { name:'Privacy Policy', exact:true })).toBeVisible();
+  await expect(page.getByRole('heading', { name:'Protecting your data' })).toBeVisible();
 });
 
 test('the API rejects writes from another origin and preserves API 404s', async ({ request }) => {
   const rejected = await request.post('/api/v1/auth/local', { data: { profile: 'driver' }, headers: { Origin: 'https://unrelated.example' } });
   expect(rejected.status()).toBe(403);
+  const unaccepted = await request.post('/api/v1/auth/local', { data: { profile: 'driver' }, headers: { Origin: 'http://127.0.0.1:4320' } });
+  expect(unaccepted.status()).toBe(400);
   const missing = await request.get('/api/v1/unknown');
   expect(missing.status()).toBe(404);
   expect(missing.headers()['content-type']).toContain('application/json');

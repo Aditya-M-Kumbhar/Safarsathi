@@ -27,10 +27,10 @@ RideNSync is a carpool marketplace with worldwide address search and road routin
 | `/inbox` | See in-app updates, open related rides, and mark items as read. | Signed in |
 | `/communities`, `/communities/:id` | Browse communities, preview invite codes, and request or manage membership. | Public directory, signed-in membership actions |
 | `/community/create`, `/communities/:id/admin` | Create a community, manage its members, and issue or revoke invites. | Signed in, with community roles for admin actions |
-| `/auth`, `/profile` | Google sign-in, profile, ride phone settings, authenticator enrollment, and sign-out. | Public sign-in, account-only profile |
+| `/auth`, `/profile` | Google sign-in with required terms acceptance and privacy acknowledgement, profile, ride phone settings, authenticator enrollment, and sign-out. | Public sign-in, account-only profile |
 | `/driver`, `/admin/trips` | Submit vehicle details. Staff can review submissions, manage vetted stops, and open or close the marketplace. | Account-only submissions, assigned staff role and MFA for operations |
 | `/safety`, `/admin/safety` | Safety guidance, private reports when intake is open, and staff review and intake controls. | Public guidance, private reports, assigned staff role and MFA for operations |
-| `/privacy`, `/terms` | Public information on website use and handling of personal information. The Terms page can render even if account bootstrap fails. | Public |
+| `/privacy`, `/terms` | Public information on website use, data handling, retention, security, and privacy requests. Both pages can render even if account bootstrap fails. | Public |
 | `/demo/find`, `/demo/offer`, `/rides/:id`, `/bookings/:id` | Fictional accounts, sample routes, requests, bookings, and bounded recurring ride examples. | Development fixture workflows |
 
 ## Using the marketplace
