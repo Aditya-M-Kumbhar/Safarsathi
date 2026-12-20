@@ -15,7 +15,7 @@ import { JourneyMap,type JourneyMarker } from './map.tsx';
 import { DriverJourney } from './driver-journey.tsx';
 import { Address, useRoadRoute, type Field } from './road.tsx';
 import { browserDate, browserInput, browserInstant, browserZone, Failure, PageTitle, useCommand } from './ui.tsx';
-import { PlannerSheet } from './planner-sheet.tsx';
+import { PlannerSheet, revealJourneyMap } from './planner-sheet.tsx';
 import { CircleNotch, MagnifyingGlass } from '@phosphor-icons/react';
 import { CountrySelect, initialCountry } from './country.tsx';
 import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
@@ -191,7 +191,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
             disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></div>}
       <small>Local time · {browserZone.replaceAll('_',' ')}</small>
 
-      {route && <div className="route-summary"><span role="status"><strong>{(route.metres/1000).toLocaleString(undefined,{maximumFractionDigits:1})} km</strong><span>{Math.ceil(route.seconds/60).toLocaleString()} min driving</span></span><button type="button" className="location-action view-route" onClick={()=>document.querySelector('.journey-grid .map-panel')?.scrollIntoView({block:'nearest'})}>View map</button></div>}
+      {route && <div className="route-summary"><span role="status"><strong>{(route.metres/1000).toLocaleString(undefined,{maximumFractionDigits:1})} km</strong><span>{Math.ceil(route.seconds/60).toLocaleString()} min driving</span></span><button type="button" className="location-action view-route" onClick={revealJourneyMap}>View map</button></div>}
       {routeQuery.isFetching && <small role="status">Calculating road route…</small>}
       {routeQuery.isError && <div className="route-preview-error"><small>{routeQuery.error.message}</small><button type="button" className="location-action" onClick={()=>void routeQuery.refetch()}>Retry route</button></div>}
       <label>Seats<select value={seats} onChange={event => { setSeats(Number(event.target.value)); clearSearch(); }}>

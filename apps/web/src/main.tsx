@@ -32,7 +32,7 @@ function Header({ actor }: { actor: Actor | null }) {
     <Link className="brand" to="/"><BrandMark/><img className="brand-wordmark" src="/ridensync-wordmark.png" alt="RideNSync" width="621" height="134"/></Link>
     <nav aria-label="Main navigation">{nav.map(({ path, text, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'}>
       {({isActive})=><><Icon size={24} weight={isActive?"bold":"regular"} aria-hidden="true"/><span>{text}</span></>}</NavLink>)}</nav>
-    <div className="header-actions"><Link to="/safety" className="safety-link" aria-label="Safety centre"><ShieldCheck size={18}/><span>Safety</span></Link>
+    <div className="header-actions"><a className="contact-link" href="mailto:ridensyncofficial@gmail.com" aria-label="Contact us" title="Contact RideNSync — ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/><span>Contact us</span></a><Link to="/safety" className="safety-link" aria-label="Safety centre"><ShieldCheck size={18}/><span>Safety</span></Link>
       <Link className="session-link" to={actor ? '/profile' : '/auth'}>{actor ? <><span className="avatar">{actor.name[0]}</span><span>{actor.name.split(' ')[0]}</span></> : 'Sign in'}</Link></div>
   </div></header>;
 }
@@ -163,7 +163,7 @@ function App() {
     </main>
     <footer className="wrap site-footer"><span>RideNSync</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
-        <a href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us</a><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
+        <a href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us <span>ridensyncofficial@gmail.com</span></a><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><IconContext.Provider value={{size:20,weight:"regular","aria-hidden":true}}><App/></IconContext.Provider></BrowserRouter></QueryClientProvider>);

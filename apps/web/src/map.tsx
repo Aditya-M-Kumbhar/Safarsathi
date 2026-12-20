@@ -19,6 +19,17 @@ const emptyPath:string[]=[];
 const emptyPins:Point[]=[];
 const emptyMarkers:JourneyMarker[]=[];
 
+function updateMapPadding(map:MapInstance) {
+  const workspace=map.getContainer().closest('.planner-workspace');
+  const cover=workspace&&matchMedia('(max-width: 960px)').matches?parseFloat(getComputedStyle(workspace).getPropertyValue('--sheet-cover')):0;
+  const bottom=Math.round(map.getContainer().clientHeight*(Number.isFinite(cover)?cover/100:0));
+  if(map.getPadding().bottom!==bottom)map.setPadding({top:0,left:0,right:0,bottom});
+}
+
+function fitMargin(map:MapInstance,preferred:number) {
+  return Math.max(8,Math.min(preferred,Math.floor((map.getContainer().clientHeight-(map.getPadding().bottom??0))/4)));
+}
+
 export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading='Journey map',caption,realLines,pins=emptyPins,selection,country,markers=emptyMarkers,livePosition,traffic,routeSummary }: {
   places?: Place[]; path?: string[]; styleUrl: string; heading?: string; caption?: string; realLines?: Point[][];
   pins?: Point[]; selection?: Selection | null; country?:string; markers?:JourneyMarker[]; livePosition?:Point|null; traffic?:TrafficSnapshot|null;routeSummary?:string;
@@ -47,7 +58,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     if (bounds && !demo) {
       const [west,south,east,north]=bounds;
       if (east>west && north>south) {
-        map.fitBounds([[west,Math.max(-85,south)],[east,Math.min(85,north)]],{padding:18,maxZoom:13,duration:0});
+        map.fitBounds([[west,Math.max(-85,south)],[east,Math.min(85,north)]],{padding:fitMargin(map,18),maxZoom:13,duration:0});
         return;
       }
     }
@@ -65,9 +76,11 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     void import('maplibre-gl').then(({ default: lib }) => {
       if (disposed || !container.current) return;
       const style=styleUrl==='https://tiles.openfreemap.org/styles/liberty'?'https://tiles.openfreemap.org/styles/positron':styleUrl;
+      const mobile=matchMedia('(max-width: 960px)').matches;
       map = new lib.Map({ container: container.current, style, center:initialCentre, zoom: initialZoom,
         renderWorldCopies:!region || Boolean(region.bounds && (region.bounds[0]<-180 || region.bounds[2]>180)),
-        maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true });
+        maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true,
+        ...(mobile?{pixelRatio:Math.min(window.devicePixelRatio||1,1.5),fadeDuration:0}:{}) });
       map.once('load', () => {
         if (disposed || !map) return;
         engine.current = map;
@@ -99,6 +112,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
           if (west-lngPad>=-180 && east+lngPad<=180 && east-west<180)
             map.setMaxBounds([[west-lngPad,Math.max(-85,south-latPad)],[east+lngPad,Math.min(85,north+latPad)]]);
         }
+        updateMapPadding(map);
         focusMap(map);
         window.clearTimeout(deadline);
         setMode('live');
@@ -107,6 +121,19 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     return () => { disposed = true; window.clearTimeout(deadline); map?.remove(); engine.current = null; previousLive.current=null; drawnRoute.current=''; };
     // A route is either a road route or an explicitly labelled demo overlay for the lifetime of this map.
   }, [styleUrl, retry, demo, initialZoom,country]);
+
+  useEffect(()=>{
+    const map=engine.current,workspace=section.current?.closest('.planner-workspace');
+    if(!map||mode!=='live'||!workspace)return;
+    let timer=0;
+    const refresh=()=>updateMapPadding(map);
+    const settle=()=>{window.clearTimeout(timer);timer=window.setTimeout(refresh,220);};
+    // Camera padding changes once the sheet settles. The WebGL canvas never resizes as it moves.
+    workspace.addEventListener('journey-sheet-settled',settle);
+    const resize=map.on('resize',settle);
+    refresh();
+    return()=>{window.clearTimeout(timer);workspace.removeEventListener('journey-sheet-settled',settle);resize.unsubscribe();};
+  },[mode,selecting]);
 
   useEffect(() => {
     const map = engine.current;
@@ -136,7 +163,11 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
     if(!demo && drawnRoute.current!==geometryKey && lines.length && !matchMedia('(prefers-reduced-motion: reduce)').matches){
       drawnRoute.current=geometryKey; const start=performance.now(); const colors=getComputedStyle(document.documentElement);
       const accent=colors.getPropertyValue('--color-accent').trim(),surface=colors.getPropertyValue('--color-surface').trim();
+      const mobile=matchMedia('(max-width: 960px)').matches;
+      let lastPaint=0;
       const draw=(now:number)=>{const progress=Math.min(1,(now-start)/400);const ease=1-Math.pow(1-progress,3);
+        if(mobile&&progress<1&&(now-lastPaint<40||section.current?.parentElement?.querySelector('[data-dragging]'))){frame=requestAnimationFrame(draw);return;}
+        lastPaint=now;
         for(const [id,color] of [['safar-route',accent],['safar-outline',surface]] as const)map.setPaintProperty(id,'line-gradient',['step',['line-progress'],color,Math.max(.001,ease),'rgba(0,0,0,0)']);
         if(progress<1)frame=requestAnimationFrame(draw);else for(const id of ['safar-route','safar-outline'])map.setPaintProperty(id,'line-gradient',null);
       };frame=requestAnimationFrame(draw);
@@ -150,7 +181,7 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
         west = Math.min(west, lon); east = Math.max(east, lon);
         south = Math.min(south, lat); north = Math.max(north, lat);
       }
-      map.fitBounds([[west, south], [east, north]], { padding: 65, maxZoom: 16.25, duration: 0 });
+      map.fitBounds([[west, south], [east, north]], { padding: fitMargin(map,65), maxZoom: 16.25, duration: 0 });
     } else if (extent[0]) map.jumpTo({ center: extent[0], zoom: Math.max(map.getZoom(), 15.5) });
     return ()=>{cancelAnimationFrame(frame);if(frame&&engine.current===map)for(const id of ['safar-route','safar-outline'])map.setPaintProperty(id,'line-gradient',null);};
   }, [geometryKey, pinsKey, markersKey, mode, selecting]);

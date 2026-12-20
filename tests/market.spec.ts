@@ -92,6 +92,7 @@ test('mobile layout fits a 320px viewport and the finder works by keyboard', asy
 });
 
 test('a map pin can set a pickup without an address provider', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844});
   await page.route('https://tiles.openfreemap.org/styles/positron', route => route.fulfill({ json: {
     version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#edf1ea' } }],
   }, headers: { 'Access-Control-Allow-Origin': '*' } }));
@@ -99,10 +100,15 @@ test('a map pin can set a pickup without an address provider', async ({ page }) 
   await page.getByLabel('Search country').selectOption('in');
   const map = page.getByRole('region', { name: 'Journey map' });
   await expect(map.getByRole('button', { name: 'Zoom in' })).toBeVisible({ timeout: 16000 });
+  const canvas=map.locator('canvas.maplibregl-canvas');
+  const canvasSize=()=>canvas.evaluate(element=>({width:(element as HTMLCanvasElement).width,height:(element as HTMLCanvasElement).height}));
+  const dimensions=await canvasSize();
   await page.getByLabel('Pickup', { exact: true }).fill('College main gate');
   await page.locator('.address-field').nth(0).getByText('Enter coordinates',{exact:true}).click();
   await page.getByRole('button', { name: 'Pick pickup on map' }).click();
+  expect(await canvasSize()).toEqual(dimensions);
   await map.getByRole('button', { name: 'Set pickup at map centre' }).click();
+  expect(await canvasSize()).toEqual(dimensions);
   await expect(page.getByLabel('Pickup', { exact: true })).toHaveValue('College main gate');
   await expect(page.getByText(/Pin set · Lat/)).toBeVisible();
   const latitude=Number(await page.getByLabel('Pickup latitude').inputValue());

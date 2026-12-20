@@ -9,7 +9,7 @@ import type { RoadMatch } from '../../../packages/matching/road.ts';
 import { api, type Bootstrap } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { browserDate, browserInput, browserInstant, Failure, useCommand } from './ui.tsx';
-import { PlannerSheet } from './planner-sheet.tsx';
+import { PlannerSheet, revealJourneyMap } from './planner-sheet.tsx';
 import { CountrySelect, initialCountry } from './country.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
@@ -214,7 +214,7 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
     event.preventDefault();
     if (!start || !end || !data.roadPreview || (comparing && (!canRoute || !riderOrigin || !riderDestination))) return;
     if (!comparing) {
-      if (route) document.querySelector('.journey-grid .map-panel')?.scrollIntoView({block:'nearest'});
+      if (route) revealJourneyMap();
       else if (!routeQuery.isFetching) await routeQuery.refetch();
       return;
     }

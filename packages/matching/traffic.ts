@@ -14,8 +14,9 @@ export function trafficTravelSeconds(baseSeconds:number,from:number,to:number,tr
 }
 
 export function trafficGeometry(lines:Point[][],traffic:TrafficSnapshot|null|undefined) {
+  if(!traffic?.sections.length)return [];
   const segments=routeSegments(lines),total=segments.at(-1)?segments.at(-1)!.start+segments.at(-1)!.length:0;
-  if(!traffic||!total)return [];
+  if(!total)return [];
   let index=0;
   return traffic.sections.flatMap(section=>{
     const start=section.from*total,end=section.to*total;
