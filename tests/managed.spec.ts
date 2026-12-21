@@ -554,3 +554,83 @@ test('ride chat and concern entry are usable on mobile',async({page})=>{
   await expect(page.getByLabel('Supporting evidence (optional)')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });
+
+test('passenger and driver can submit completed ride ratings',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  let isDriver=false;
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true},actor:{id:driverId,name:'Synthetic participant',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  const given:{driver?:number;passenger?:number}={};
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>route.fulfill({json:{
+    id:tripId,is_driver:isDriver,pickup:'Pune',dropoff:'Mumbai',driver:'Synthetic driver',driver_rating:4.8,driver_rating_count:6,
+    departure:new Date(Date.now()-3600000).toISOString(),state:'completed',seats:2,
+    bookings:[{id:sharingId,name:'Synthetic passenger',state:'completed',seats:1,picked_up_at:new Date(Date.now()-3600000).toISOString(),given_rating:isDriver?given.passenger:given.driver,passenger_rating:4.5,passenger_rating_count:2}]
+  }}));
+  await page.route('**/api/v1/managed/bookings/'+sharingId+'/rating',route=>{
+    const rating=route.request().postDataJSON().rating;
+    if(isDriver)given.passenger=rating;else given.driver=rating;
+    return route.fulfill({json:{rating}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/trip/'+tripId);
+  await expect(page.getByText('Rate your driver')).toBeVisible();
+  await expect(page.getByText('4.8',{exact:false}).first()).toBeVisible();
+  await page.getByRole('button',{name:'5 out of 5 stars'}).click();
+  await page.getByRole('button',{name:'Submit rating'}).click();
+  await expect(page.getByText('Your rating for this driver')).toBeVisible();
+  expect(given.driver).toBe(5);
+  isDriver=true;
+  await page.reload();
+  await expect(page.getByText('Rate your passenger')).toBeVisible();
+  await page.getByRole('button',{name:'4 out of 5 stars'}).click();
+  await page.getByRole('button',{name:'Submit rating'}).click();
+  await expect(page.getByText('Your rating for this passenger')).toBeVisible();
+  expect(given.passenger).toBe(4);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('concern submission with evidence and admin suspension/review operate through the interface',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  let owner=false,submitted=false,uploaded=false,suspended=false,reviewed=false,uploadAttempts=0;
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:owner,canOperate:owner},support:{open:true,canReview:owner,canConfigure:owner},actor:{id:driverId,name:'Synthetic account',verified:false,owner}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/my-trips',route=>route.fulfill({json:[{id:tripId,pickup:'Pune',dropoff:'Mumbai',departure:new Date().toISOString(),is_driver:false,state:'completed'}]}));
+  const report=()=>({id:sharingId,category:'other',summary:'Synthetic testing concern',reporter:'Synthetic passenger',driver_name:'Synthetic driver',driver_id:driverId,driver_suspended:suspended,created_at:new Date().toISOString(),closed_at:reviewed?new Date().toISOString():null,pickup:'Pune',dropoff:'Mumbai',evidence_id:uploaded?tripId:undefined,evidence_state:uploaded?'ready':undefined});
+  await page.route('**/api/v1/safety/reports/me',route=>route.fulfill({json:submitted?[report()]:[]}));
+  await page.route('**/api/v1/safety/reports',route=>{expect(route.request().postDataJSON()).toEqual({category:'other',summary:'Synthetic testing concern',managedTripId:tripId});submitted=true;return route.fulfill({json:{id:sharingId}});});
+  await page.route('**/api/v1/safety/reports/'+sharingId+'/evidence',route=>{expect(route.request().headers()['content-type']).toBe('application/octet-stream');if(++uploadAttempts===1)return route.fulfill({status:503,json:{message:'Temporary storage failure'}});uploaded=true;return route.fulfill({json:{id:tripId}});});
+  await page.goto('/safety?ride='+tripId);
+  await page.getByLabel('Type of concern').selectOption('other');
+  await page.getByLabel('What happened?').fill('Synthetic testing concern');
+  await page.getByLabel('Supporting evidence (optional)').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic proof\n%%EOF')});
+  await page.getByRole('button',{name:'Send report'}).click();
+  await expect(page.getByText('Your report has been saved. Temporary storage failure')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Upload evidence',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Finish without evidence'}).click();
+  await expect(page.getByLabel('What happened?')).toHaveValue('');
+  await page.getByLabel('Add evidence').setInputFiles({name:'fixture.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nSynthetic proof\n%%EOF')});
+  await page.getByRole('button',{name:'Upload evidence',exact:true}).click();
+  await expect(page.getByRole('link',{name:'Download evidence'})).toBeVisible();
+  expect(uploaded).toBe(true);
+  owner=true;
+  await page.route('**/api/v1/admin/safety/reports?**',route=>{const status=new URL(route.request().url()).searchParams.get('status');return route.fulfill({json:status==='all'||(reviewed?status==='reviewed':status==='open')?[report()]:[]});});
+  await page.route('**/api/v1/admin/safety/reports/'+sharingId+'/driver-access',route=>{suspended=route.request().postDataJSON().suspended;return route.fulfill({json:{suspended}});});
+  await page.route('**/api/v1/admin/safety/reports/'+sharingId+'/close',route=>{reviewed=true;return route.fulfill({json:{id:sharingId}});});
+  await page.goto('/admin');
+  await page.getByRole('link',{name:'Safety reports',exact:false}).click();
+  await expect(page.getByText('Synthetic testing concern')).toBeVisible();
+  await page.getByLabel('Reason for driver access change').fill('Synthetic investigation');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Suspend driver access'}).click();
+  await expect(page.getByRole('button',{name:'Restore driver access'})).toBeVisible();
+  await page.getByLabel('Reason for driver access change').fill('Synthetic resolution');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Restore driver access'}).click();
+  await expect(page.getByRole('button',{name:'Suspend driver access'})).toBeVisible();
+  await page.getByLabel('Resolution note').fill('Synthetic concern reviewed');
+  await page.getByRole('button',{name:'Mark reviewed'}).click();
+  await page.locator('.admin-queue-toolbar select').selectOption('reviewed');
+  await expect(page.getByRole('article').getByText('Reviewed',{exact:true})).toBeVisible();
+  expect(reviewed).toBe(true);
+  for(const width of [1440,768,390]){await page.setViewportSize({width,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);}
+});
