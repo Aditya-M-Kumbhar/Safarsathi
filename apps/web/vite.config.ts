@@ -6,14 +6,29 @@ import { StaticRouter } from 'react-router-dom';
 import { defineConfig, type Plugin } from 'vite';
 import { Privacy } from './src/privacy.tsx';
 
-function publicPrivacyPage():Plugin {
+function publicPages():Plugin {
   let outputDir:string;
   return {
-    name:'ridensync-public-privacy',
+    name:'ridensync-public-pages',
     apply:'build',
     configResolved(config){outputDir=resolve(config.root,config.build.outDir);},
     async closeBundle(){
       const index=await readFile(resolve(outputDir,'index.html'),'utf8');
+      const home=index
+        .replace('<title>RideNSync — Share your journey</title>','<title>RideNSync — Find and offer carpool rides</title>')
+        .replace(/<meta name="description" content="[^"]*"\s*\/?\s*>/,'<meta name="description" content="RideNSync connects drivers and passengers for shared carpool journeys. Search matching routes, offer spare seats and coordinate rides.">')
+        .replace('</head>',[
+          '<link rel="canonical" href="https://ridensync.in/">',
+          '<meta property="og:site_name" content="RideNSync">',
+          '<meta property="og:title" content="RideNSync — Find and offer carpool rides">',
+          '<meta property="og:description" content="Find matching carpool rides, offer spare seats and coordinate shared journeys.">',
+          '<meta property="og:url" content="https://ridensync.in/">',
+          '<meta property="og:image" content="https://ridensync.in/ridensync.png">',
+          '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"RideNSync","url":"https://ridensync.in/"}</script>',
+          '</head>'
+        ].join('\n'))
+        .replace('</body>','<noscript><main class="wrap main"><h1>RideNSync</h1><p>Find matching carpool rides, offer spare seats and coordinate shared journeys. Enable JavaScript to use the journey planner.</p><p><a href="/about-us">About RideNSync</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="/contact-us">Contact us</a></p></main></noscript></body>');
+      await writeFile(resolve(outputDir,'home.html'),home);
       const page=renderToStaticMarkup(createElement(StaticRouter,{location:'/privacy'},
         createElement('div',{id:'root'},
           createElement('header',{className:'site-header'},
@@ -26,6 +41,7 @@ function publicPrivacyPage():Plugin {
             createElement('a',{href:'/contact-us'},'Contact us')))));
       const html=index.replace('<title>RideNSync — Share your journey</title>','<title>Privacy Policy | RideNSync</title>')
         .replace(/<meta name="description" content="[^"]*"\s*\/?\s*>/,'<meta name="description" content="How RideNSync accesses, uses, stores and shares personal and Google account information.">')
+        .replace('</head>','<link rel="canonical" href="https://ridensync.in/privacy"></head>')
         .replace(/<body>[\s\S]*<\/body>/,'<body>'+page+'</body>');
       if(!html.includes('Google account data and sign-in'))throw new Error('The public privacy page could not be generated.');
       await writeFile(resolve(outputDir,'privacy.html'),html);
@@ -34,7 +50,7 @@ function publicPrivacyPage():Plugin {
 }
 
 export default defineConfig({
-  plugins:[publicPrivacyPage()],
+  plugins:[publicPages()],
   server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy: { '/api': 'http://127.0.0.1:4310' } },
   build: { target: 'es2022' }
 });

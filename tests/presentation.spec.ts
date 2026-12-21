@@ -228,3 +228,21 @@ test('privacy policy is readable as public HTML without JavaScript',async({brows
     await expect(page.getByText('RideNSync does not sell Google user data',{exact:false})).toBeVisible();
   }finally{await context.close();}
 });
+
+test('search engines can discover the public website and sitemap',async({request})=>{
+  const home=await request.get('/');
+  expect(home.ok()).toBe(true);
+  const html=await home.text();
+  expect(html).toContain('<link rel="canonical" href="https://ridensync.in/">');
+  expect(html).toContain('"@type":"WebSite","name":"RideNSync","url":"https://ridensync.in/"');
+  expect(html).toContain('Find matching carpool rides');
+  const robots=await request.get('/robots.txt');
+  expect(await robots.text()).toContain('Sitemap: https://ridensync.in/sitemap.xml');
+  const sitemap=await request.get('/sitemap.xml');
+  expect(sitemap.ok()).toBe(true);
+  const xml=await sitemap.text();
+  expect(xml).toContain('<loc>https://ridensync.in/</loc>');
+  expect(xml).toContain('<loc>https://ridensync.in/privacy</loc>');
+  expect(xml).not.toContain('/admin');
+  expect(xml).not.toContain('/my-rides');
+});
