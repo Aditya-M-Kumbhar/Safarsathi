@@ -338,8 +338,9 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
   .wrap{width:calc(100% - var(--space-32))}
   .header-inner{height:var(--space-64);display:flex;justify-content:space-between}
   .header-inner nav{position:fixed;z-index:6;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;background:var(--white);border-top:1px solid var(--line);padding:0 0 env(safe-area-inset-bottom)}
-  .site-header nav a{min-height:var(--space-56);flex-direction:column;gap:var(--space-4);font-size:var(--type-12);padding:var(--space-4)}
-  .site-header nav a svg{width:var(--space-24);height:var(--space-24)}
+  .site-header nav a{min-width:0;width:100%;min-height:var(--space-56);align-self:stretch;flex-direction:column;gap:var(--space-4);font-size:var(--type-12);padding:var(--space-4) var(--space-2);white-space:normal;text-align:center}
+  .site-header nav a svg{width:var(--space-24);height:var(--space-24);flex:none}
+  .site-header nav a span{max-width:100%;overflow-wrap:anywhere;line-height:1.2}
   .planner-workspace{display:block;position:relative;height:calc(100svh - var(--space-64) - var(--space-56) - env(safe-area-inset-bottom));min-height:360px;overflow:hidden;--sheet-cover:63%;--sheet-offset:23.1707%}
   .planner-workspace:has(.planner-sheet[data-level=peek]),.planner-workspace:has(.map-selecting){--sheet-cover:22%;--sheet-offset:73.1707%}
   .planner-workspace:has(.planner-sheet[data-level=full]):not(:has(.map-selecting)){--sheet-cover:82%;--sheet-offset:0%}
@@ -359,6 +360,9 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
   .planner-title{font-size:var(--type-20);margin-bottom:var(--space-12)}
   .planner-sheet .search-panel,.planner-sheet .panel.ride-form{padding:0 var(--space-16) var(--space-16)}
   .site-footer{margin-bottom:calc(var(--space-56) + env(safe-area-inset-bottom))}
+}
+@media(max-width:420px){
+  .header-inner nav{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.35fr) repeat(2,minmax(0,1fr))}
 }
 @media(min-width:961px){.site-header nav a{font-size:var(--type-16);padding-inline:var(--space-12)}}
 @media(prefers-reduced-motion:reduce){.loading-spinner,.suggestion-skeleton{animation:none}}

@@ -175,3 +175,37 @@ test('driver licensing and expense rules are public and policy headings are not 
   await page.goto('/travel-expense-policy');await expect(page.getByText('Shared journeys',{exact:true})).toHaveCount(1);
   await page.goto('/legal');await expect(page.getByRole('main').getByRole('link',{name:'Driver rules, licensing and fares'})).toHaveAttribute('href','/driver-rules');
 });
+
+test('mobile navigation labels stay inside their own tabs on narrow phones',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic member',verified:false},managed:{open:true}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.goto('/about-us');
+  const nav=page.getByRole('navigation',{name:'Main navigation'});
+  await expect(nav).toBeVisible();
+  await page.evaluate(()=>document.fonts.ready);
+  for(const width of [320,360,375,390,412,430,768]){
+    await page.setViewportSize({width,height:844});
+    for(const path of ['/communities','/inbox']){
+      await page.goto(path);
+      await expect(nav.getByRole('link',{name:path==='/communities'?'Communities':'Inbox'})).toHaveAttribute('aria-current','page');
+      await page.evaluate(()=>document.fonts.ready);
+      const tabs=await nav.locator('a').evaluateAll(links=>links.map(link=>{
+        const box=link.getBoundingClientRect(),label=link.querySelector('span')!;
+        const range=document.createRange();range.selectNodeContents(label);
+        const text=range.getBoundingClientRect();
+        return {left:box.left,right:box.right,top:box.top,bottom:box.bottom,textLeft:text.left,textRight:text.right,textTop:text.top,textBottom:text.bottom,width:box.width,height:box.height};
+      }));
+      expect(tabs).toHaveLength(5);
+      for(const [index,tab] of tabs.entries()){
+        expect(tab.width).toBeGreaterThanOrEqual(44);
+        expect(tab.height).toBeGreaterThanOrEqual(44);
+        expect(tab.textLeft).toBeGreaterThanOrEqual(tab.left-0.5);
+        expect(tab.textRight).toBeLessThanOrEqual(tab.right+0.5);
+        expect(tab.textTop).toBeGreaterThanOrEqual(tab.top);
+        expect(tab.textBottom).toBeLessThanOrEqual(tab.bottom);
+        if(index>0)expect(tab.left).toBeGreaterThanOrEqual(tabs[index-1].right-0.5);
+      }
+    }
+  }
+});
