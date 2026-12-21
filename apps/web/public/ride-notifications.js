@@ -1,5 +1,16 @@
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+self.addEventListener('push', event => {
+  let message;
+  try { message=event.data?.json(); } catch { return; }
+  if (!message || typeof message.body!=='string' || typeof message.tag!=='string') return;
+  const target=message.target;
+  if (typeof target!=='string'||!/^\/trip\/[0-9a-f-]{36}(?:\/chat)?$/i.test(target)) return;
+  event.waitUntil(self.registration.getNotifications({tag:message.tag}).then(existing=>{
+    if(existing.length)return;
+    return self.registration.showNotification('RideNSync',{body:message.body,tag:message.tag,icon:'/ridensync.png',data:{target}});
+  }));
+});
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const path = event.notification.data?.target;

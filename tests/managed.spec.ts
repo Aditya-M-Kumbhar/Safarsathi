@@ -579,6 +579,33 @@ test('document review controls stay aligned on desktop and mobile',async({page})
   }
 });
 
+test('administrators can send a branded email and see the shared allowance from a narrow screen',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  const actor={id:driverId,name:'Synthetic admin',verified:false,owner:true};
+  let remaining=2;
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:true,canOperate:true},actor}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/admin/email',async route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().postDataJSON()).toEqual({recipient:'test@example.com',subject:'Ride update',body:'Your ride is ready.'});
+      expect(route.request().headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+      remaining--;
+      await route.fulfill({json:{status:'accepted'}});
+    }else await route.fulfill({json:{configured:true,limit:299,used:299-remaining,today:299-remaining,remaining,pending:0,awaiting_address:0,accepted:3,uncertain:0}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/admin');
+  const centre=page.getByRole('region',{name:'Email centre'});
+  await expect(centre.getByText('emails available now')).toBeVisible();
+  await centre.getByLabel('Recipient email').fill('test@example.com');
+  await centre.getByLabel('Subject').fill('Ride update');
+  await centre.getByLabel('Message').fill('Your ride is ready.');
+  await centre.getByRole('button',{name:'Send email'}).click();
+  await expect(centre.getByText('Email accepted by Brevo for delivery.')).toBeVisible();
+  await expect(centre.locator('.email-quota strong').first()).toHaveText('1');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+
 test('empty route search saves an alert and expired alert can refill a fresh search',async({page})=>{
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic rider',verified:false}}}));

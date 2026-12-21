@@ -5,6 +5,7 @@ import { ArrowRight, CheckCircle, CreditCard, Receipt, Seal, SealCheck, ShieldCh
 import type { BillingCheckout, BillingReceipt, BillingStatus } from '../../../packages/contracts/billing.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Failure, PageTitle } from './ui.tsx';
+import { AdminEmail } from './admin-email.tsx';
 
 const money=(minor:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(minor/100);
 const date=(value:string)=>new Date(value).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
@@ -143,5 +144,6 @@ export function OwnerAdmin({data}:{data:Bootstrap}){
       {!!billing?.admin?.pendingCancellations&&<p role="status">Renewal cancellations pending: {billing.admin.pendingCancellations}</p>}
       <button className="primary" disabled={busy||!billing?.admin?.canManage||(!billing.enabled&&!billing.admin.configured)} onClick={()=>void toggle()}>{billing?.enabled?'Disable payments':'Enable payments'}</button><Failure value={error}/>
     </section>
+    <AdminEmail actor={data.actor.id}/>
     </>;
 }

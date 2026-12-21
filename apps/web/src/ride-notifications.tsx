@@ -47,6 +47,7 @@ export function useRideNotifications(actor:string) {
 
 const preferenceEvent='safar-browser-alert-preference';
 const disabledAccounts=new Set<string>();
+const backgroundAccounts=new Set<string>();
 function alertsEnabled(actor:string) {
   try { const value=localStorage.getItem('safar-browser-alerts:'+actor); if (value!==null) return value!=='disabled'; }
   catch { /* Storage is optional. */ }
@@ -67,10 +68,48 @@ async function requestBrowserAlerts(actor:string) {
     const permission=Notification.permission==='default' ? await Notification.requestPermission() : Notification.permission;
     if (permission==='granted') {
       setAlertsEnabled(actor,true);
-      if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/ride-notifications.js');
+      await syncBackgroundAlerts(actor);
     }
   } catch { /* Browser settings may prevent an alert request. */ }
   finally { window.dispatchEvent(new Event(preferenceEvent)); }
+}
+async function syncBackgroundAlerts(actor:string) {
+  if(permissionState()!=='granted'||!alertsEnabled(actor)||!('serviceWorker' in navigator)||!('PushManager' in window))return;
+  try{
+    await navigator.serviceWorker.register('/ride-notifications.js');
+    const worker=await navigator.serviceWorker.ready;
+    const {publicKey}=await api<{publicKey:string}>('me/push/key');
+    const applicationServerKey=Uint8Array.from(atob(publicKey.replace(/-/g,'+').replace(/_/g,'/')),char=>char.charCodeAt(0));
+    let subscription=await worker.pushManager.getSubscription();
+    if(subscription&&subscription.options.applicationServerKey&&
+      (subscription.options.applicationServerKey.byteLength!==applicationServerKey.length||
+      !new Uint8Array(subscription.options.applicationServerKey).every((byte,index)=>byte===applicationServerKey[index]))){
+      await subscription.unsubscribe();subscription=null;
+    }
+    subscription??=await worker.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
+    const data=subscription.toJSON();
+    if(!data.endpoint||!data.keys)throw new Error('Incomplete push subscription');
+    await api('me/push/subscribe',{endpoint:data.endpoint,keys:data.keys});
+    if(!alertsEnabled(actor)){
+      await api('me/push/unsubscribe',{endpoint:data.endpoint});await subscription.unsubscribe();return;
+    }
+    backgroundAccounts.add(actor);
+  }catch{backgroundAccounts.delete(actor);}
+  finally{window.dispatchEvent(new Event(preferenceEvent));}
+}
+async function disableBackgroundAlerts(actor:string){
+  setAlertsEnabled(actor,false);
+  backgroundAccounts.delete(actor);
+  try{
+    if(!('serviceWorker' in navigator))return;
+    const worker=await navigator.serviceWorker.getRegistration('/ride-notifications.js');
+    const subscription=await worker?.pushManager?.getSubscription();
+    if(subscription){
+      try{await api('me/push/unsubscribe',{endpoint:subscription.endpoint});}
+      finally{await subscription.unsubscribe();}
+    }
+  }catch{/* Local notifications remain disabled even when the browser is offline. */}
+  finally{window.dispatchEvent(new Event(preferenceEvent));}
 }
 async function showBrowserAlert(item:RideNotification,actor:string) {
   if (permissionState()!=='granted' || !alertsEnabled(actor)) return;
@@ -81,7 +120,8 @@ async function showBrowserAlert(item:RideNotification,actor:string) {
     if ('serviceWorker' in navigator) {
       await navigator.serviceWorker.register('/ride-notifications.js');
       const worker=await navigator.serviceWorker.ready;
-      if (alertsEnabled(actor) && permissionState()==='granted') await worker.showNotification('RideNSync',options);
+      const present=await worker.getNotifications({tag:options.tag});
+      if (!present.length&&alertsEnabled(actor) && permissionState()==='granted') await worker.showNotification('RideNSync',options);
     } else {
       const notification=new Notification('RideNSync',options);
       notification.onclick=()=>{ window.focus(); window.location.assign(target); };
@@ -92,8 +132,9 @@ async function showBrowserAlert(item:RideNotification,actor:string) {
 export function BrowserAlertControl({actor}:{actor:string}) {
   const [permission,setPermission]=useState(permissionState);
   const [enabled,setEnabled]=useState(()=>alertsEnabled(actor));
+  const [background,setBackground]=useState(()=>backgroundAccounts.has(actor));
   useEffect(()=>{
-    const refresh=()=>{setPermission(permissionState());setEnabled(alertsEnabled(actor));};
+    const refresh=()=>{setPermission(permissionState());setEnabled(alertsEnabled(actor));setBackground(backgroundAccounts.has(actor));};
     refresh();
     window.addEventListener(preferenceEvent,refresh);
     window.addEventListener('focus',refresh);
@@ -102,10 +143,11 @@ export function BrowserAlertControl({actor}:{actor:string}) {
   },[actor]);
   return <div className="row-actions">
     {(permission==='default' || (permission==='granted' && !enabled)) && <button type="button" className="secondary" onClick={()=>void requestBrowserAlerts(actor)}>Enable browser alerts</button>}
-    {permission==='granted' && enabled && <button type="button" className="secondary" onClick={()=>setAlertsEnabled(actor,false)}>Disable browser alerts</button>}
-    <small>{permission==='granted'?(enabled?'Browser alerts enabled while RideNSync is open.':'Browser alerts disabled for your account on this device.'):
+    {permission==='granted' && enabled && !background && <button type="button" className="secondary" onClick={()=>void syncBackgroundAlerts(actor)}>Enable background alerts</button>}
+    {permission==='granted' && enabled && <button type="button" className="secondary" onClick={()=>void disableBackgroundAlerts(actor)}>Disable browser alerts</button>}
+    <small>{permission==='granted'?(enabled?(background?'Background ride alerts enabled on this device.':'Browser alerts enabled while RideNSync is open. Enable background alerts for updates while using other apps.'):'Browser alerts disabled for your account on this device.'):
       permission==='denied'?'Browser alerts are blocked. You can allow site notifications in browser settings.':
-      permission==='unsupported'?'Ride updates are available in your inbox.':'Enable alerts for seat requests and price offers while the site is open.'}</small>
+      permission==='unsupported'?'Ride updates are available in your inbox.':'Enable alerts for seat requests and ride updates, including while using other apps on supported devices.'}</small>
   </div>;
 }
 
@@ -115,10 +157,16 @@ export function RideAlerts({ actor }: { actor:string }) {
   const notifications=useRideNotifications(actor);
   const seen=useRef<Set<string>|null>(null);
   useEffect(()=>{
+    const sync=()=>{if(permissionState()==='granted'){if(alertsEnabled(actor))void syncBackgroundAlerts(actor);else void disableBackgroundAlerts(actor);}};
+    sync();
+    window.addEventListener('online',sync);
+    return ()=>{window.removeEventListener('online',sync);backgroundAccounts.delete(actor);};
+  },[actor]);
+  useEffect(()=>{
     if (permissionState()!=='default' || !alertsEnabled(actor)) return;
     const key='safar-browser-alert-prompt:'+actor;
     try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'shown'); } catch { /* Storage is optional. */ }
-    const id=toast('Stay updated on your rides',{description:'Enable browser alerts for seat requests and price offers.',duration:15000,
+    const id=toast('Stay updated on your rides',{description:'Enable alerts for seat requests even while using Google Maps.',duration:15000,
       action:{label:'Enable',onClick:()=>void requestBrowserAlerts(actor)},cancel:{label:'Later',onClick:()=>{}}});
     return ()=>{toast.dismiss(id);};
   },[actor]);

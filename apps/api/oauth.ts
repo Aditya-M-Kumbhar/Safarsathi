@@ -6,6 +6,7 @@ import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 import { ownerEmail, verifiedGoogleOwner } from './owners.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
+import { confirmedEmail, recordEmailContact } from './email-contacts.ts';
 
 const tokenPair = z.object({ access_token: z.string().max(18000), refresh_token: z.string().min(1).max(2000) });
 const user = z.object({ id: z.uuid(), email: z.string().nullable().optional(), email_confirmed_at: z.string().nullable().optional(),
@@ -151,6 +152,8 @@ export class ManagedIdentity {
       const account = (await tx.query('SELECT state FROM managed_accounts WHERE id=$1', [record.id])).rows[0];
       if (account.state !== 'active') throw authFailure();
       await tx.query('UPDATE managed_accounts SET owner_email=$2 WHERE id=$1', [record.id, verifiedOwner]);
+      const email=claims.email && confirmedEmail(record,claims.email);
+      if(email)await recordEmailContact(tx,record.id,email);
       await tx.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES ($1,$2,$3,$2,$4)',
         [randomUUID(), record.id, 'policy_consent', policyConsentVersion]);
       await tx.query('INSERT INTO web_sessions(id,account_id,tokens,access_expires) VALUES ($1,$2,$3,$4)',
@@ -201,7 +204,11 @@ export class ManagedIdentity {
   async logout(cookie?: string) {
     if (!cookie || !idShape.test(cookie)) return;
     const id = digest(cookie);
-    const row = (await this.db.query<Session>('DELETE FROM web_sessions WHERE id=$1 RETURNING *', [id])).rows[0];
+    const row = await this.db.transaction(async tx=>{
+      const removed=(await tx.query<Session>('DELETE FROM web_sessions WHERE id=$1 RETURNING *',[id])).rows[0];
+      await tx.query('DELETE FROM browser_push_subscriptions WHERE session_id=$1',[id]);
+      return removed;
+    });
     if (row) {
       try { await this.upstream('/logout?scope=local', 'POST', undefined, this.tokens(row, id).access_token); }
       catch { /* The browser session has already been revoked. */ }
@@ -251,10 +258,14 @@ export class ManagedIdentity {
     if (claims.assurance !== 'aal2' || claims.subject !== current.account.id || claims.session !== previous.session) throw authFailure();
     const session = randomId();
     const next = digest(session);
-    const replaced = (await this.db.query<{ max_age: number }>(`UPDATE web_sessions SET id=$2,tokens=$3,access_expires=$4
+    const replaced = await this.db.transaction(async tx=>{
+      const changed=(await tx.query<{ max_age: number }>(`UPDATE web_sessions SET id=$2,tokens=$3,access_expires=$4
       WHERE id=$1 AND tokens=$5 AND expires>clock_timestamp()
       RETURNING GREATEST(0, floor(extract(epoch FROM expires-clock_timestamp())*1000))::int AS max_age`,
-    [id, next, this.seal(JSON.stringify(tokens), 'session:' + next), new Date(claims.expires * 1000), current.encrypted])).rows[0];
+      [id, next, this.seal(JSON.stringify(tokens), 'session:' + next), new Date(claims.expires * 1000), current.encrypted])).rows[0];
+      if(changed)await tx.query('UPDATE browser_push_subscriptions SET session_id=$2 WHERE session_id=$1',[id,next]);
+      return changed;
+    });
     if (!replaced) throw authFailure();
     return { session, maxAge: replaced.max_age };
   }

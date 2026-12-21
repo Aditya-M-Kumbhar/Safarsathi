@@ -5,6 +5,7 @@ import type { ManagedVehicle, MeetingPlace } from '../../../packages/contracts/m
 import { api, type Bootstrap } from './api.ts';
 import { Failure, formatDate, PageTitle, useCommand } from './ui.tsx';
 import { DriverDocumentPanel, ReviewerDocuments } from './driver-documents.tsx';
+import { AdminEmail } from './admin-email.tsx';
 
 export function DriverVerification({ data }: { data: Bootstrap }) {
   const command = useCommand();
@@ -127,7 +128,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
           <label>Insurance expiry<input type="date" name="insurance" required/></label></div>
           <button className="primary" disabled={command.busy}>Approve verification</button>
         </form>}
-        <form className="form-panel review-rejection-form" onSubmit={async event => {
+        {(vehicle.state==='pending'||vehicle.state==='approved')&&<form className="form-panel review-rejection-form" onSubmit={async event => {
           event.preventDefault();
           const reason = new FormData(event.currentTarget).get('reason');
           if (vehicle.state !== 'approved' || window.confirm('Revoke this vehicle and cancel its open rides?')) {
@@ -137,7 +138,8 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
         }}>
           <label>Reason for rejection or revocation<input name="reason" required minLength={8} maxLength={200}/></label>
           <button className="secondary" disabled={command.busy}>{vehicle.state === 'pending' ? 'Reject verification' : 'Revoke verification'}</button>
-        </form>
+        </form>}
+        {data.actor?.owner&&<AdminEmail actor={data.actor.id} driverId={vehicle.actor_id}/>}
       </section>)}
     </section>}
   </>;

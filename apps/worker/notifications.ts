@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Database, DatabaseQuery } from '../api/db.ts';
 import { scanRideAlerts } from '../api/ride-alerts.ts';
+import { pushMessages } from '../api/browser-push.ts';
 
 type Event = { id: string; type: string; payload: unknown; created_at: Date; attempts: number; schema_version: number };
 type Audience = { sql: string; reference: string; explicitActors?: string[] };
@@ -74,6 +75,9 @@ async function notify(tx: DatabaseQuery, event: Event) {
   await tx.query(`INSERT INTO notifications(event_id,actor_id,kind,target_id,created_at)
     SELECT $2,actors.actor_id,$3,$1,$4 FROM (${selected.sql}) actors ON CONFLICT DO NOTHING`,
   [selected.reference, event.id, event.type, event.created_at, ...(selected.explicitActors ? [selected.explicitActors] : [])]);
+  if(pushMessages[event.type])await tx.query(`INSERT INTO browser_push_jobs(event_id,account_id,endpoint)
+    SELECT n.event_id,n.actor_id,s.endpoint FROM notifications n JOIN browser_push_subscriptions s ON s.account_id=n.actor_id
+    WHERE n.event_id=$1 AND n.read_at IS NULL AND n.created_at>clock_timestamp()-interval '20 minutes' ON CONFLICT DO NOTHING`,[event.id]);
 }
 
 export async function dispatchNotifications(db: Database, max = 10) {

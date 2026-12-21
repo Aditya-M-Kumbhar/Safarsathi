@@ -563,3 +563,14 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 .admin-report-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:var(--space-16);border-top:1px solid var(--line);padding-top:var(--space-12)}
 .admin-report-actions form{max-width:none}
 @media(max-width:600px){.chat-composer button span{display:none}.chat-messages{min-height:180px;max-height:45dvh}.admin-queue-toolbar label{width:100%}.ride-chat{padding:var(--space-12)}}
+.admin-email{max-width:1100px;display:grid;gap:var(--space-16)}
+.email-admin-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12)}
+.email-admin-heading h2{display:flex;align-items:center;gap:var(--space-8);margin:0;font-size:var(--type-20)}
+.email-quota{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-8)}
+.email-quota>div{display:grid;gap:var(--space-4);padding:var(--space-12);border-radius:var(--radius-control);background:var(--color-accent-light)}
+.email-quota strong{font-size:var(--type-28);color:var(--color-accent)}
+.email-quota span,.email-queue-summary{font-size:var(--type-12);color:var(--color-muted)}
+.email-quota-progress{width:100%;height:8px;accent-color:var(--color-accent)}
+.email-driver-compose{display:grid;gap:var(--space-12);padding-top:var(--space-16);border-top:1px solid var(--line)}
+.admin-email textarea,.email-driver-compose textarea{resize:vertical;min-height:100px}
+@media(max-width:480px){.email-quota>div{padding:var(--space-8)}.email-quota strong{font-size:var(--type-20)}}

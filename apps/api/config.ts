@@ -51,6 +51,8 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const payments = !fixture && paymentKeys.keyId && paymentKeys.keySecret && paymentKeys.webhookSecret
     ? { keyId:paymentKeys.keyId, keySecret:paymentKeys.keySecret, webhookSecret:paymentKeys.webhookSecret } : null;
   const paymentsEnabled = env.PAYMENTS_ENABLED === 'true';
+  const email = !fixture && env.BREVO_API_KEY && env.EMAIL_FROM
+    ? {apiKey:env.BREVO_API_KEY,from:env.EMAIL_FROM,name:env.EMAIL_FROM_NAME||'RideNSync'} : null;
   if (paymentsEnabled && (!payments || !payments.keyId.startsWith('rzp_live_'))) throw new Error('Enabling payments requires live Razorpay keys and a webhook secret.');
   const origin = new URL(env.PUBLIC_APP_URL || `http://localhost:${port}`);
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
@@ -70,7 +72,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph,payments,paymentsEnabled };
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph,payments,paymentsEnabled,email };
   if (fixture) return { ...base, identity: null };
 
   function required(key: string) {
@@ -90,7 +92,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   }
   return { ...base, geoKey: required('GEOAPIFY_API_KEY'), identity: {
     url: supabase.origin, publishableKey, encryptionKey: keys[0], inviteKey: keys[1], csrfKey: keys[2],
-  } };
+  }, emailBackfill:env.SUPABASE_SECRET_KEY?.startsWith('sb_secret_')?{url:supabase.origin,secret:env.SUPABASE_SECRET_KEY}:undefined };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

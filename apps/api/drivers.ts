@@ -56,7 +56,7 @@ export class DriverOperations {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');
     return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.documents_version,p.name
       FROM managed_driver_vehicles v JOIN people p ON p.id=v.actor_id
-      WHERE v.state IN ('pending','approved') ORDER BY (v.state='pending') DESC,v.review_after LIMIT 100`)).rows;
+      ORDER BY (v.state='pending') DESC,(v.state='approved') DESC,v.review_after LIMIT 100`)).rows;
   }
   async submit(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     const value = vehicleInput.parse(payload);

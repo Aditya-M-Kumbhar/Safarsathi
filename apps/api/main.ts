@@ -19,6 +19,8 @@ import { DriverDocuments } from './driver-documents.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
 import { Billing, Razorpay } from './billing.ts';
+import { EmailDelivery } from './email.ts';
+import { BrowserPush } from './browser-push.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { listRideAlerts, cancelRideAlert, expireRideAlerts } from './ride-alerts.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
@@ -48,6 +50,9 @@ const drivers = new DriverOperations(db);
 const documents = config.identity ? new DriverDocuments(db,drivers,config.identity) : null;
 const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
 const billing = new Billing(db,config.payments?new Razorpay(config.payments):null,config.paymentsEnabled);
+const email = new EmailDelivery(db,config.email,config.origin,'emailBackfill' in config?config.emailBackfill:undefined);
+const browserPush = new BrowserPush(db);
+if(identity)await browserPush.initialize();
 if(identity)await billing.initialize();
 const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
   (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
@@ -310,6 +315,27 @@ class Api {
   @Get('me/notifications') inbox(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => notifications(db, (await actor(req)).id));
   }
+  @Get('me/push/key') pushKey(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{requireManaged();await actor(req);return browserPush.publicKey();});
+  }
+  @Post('me/push/subscribe') pushSubscribe(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{requireManaged();return browserPush.subscribe((await actor(req)).id,cookieValue(req,webCookie)!,req.body);});
+  }
+  @Post('me/push/unsubscribe') pushUnsubscribe(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{requireManaged();return browserPush.unsubscribe((await actor(req)).id,req.body);});
+  }
+  @Get('admin/email') emailStatus(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return email.status(await actor(req));});
+  }
+  @Post('admin/email') sendEmail(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return email.send(await actor(req),z.uuid().parse(req.get('Idempotency-Key')),req.body);});
+  }
+  @Get('admin/email/driver/:id') driverEmail(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return email.driverContact(await actor(req),z.uuid().parse(req.params.id));});
+  }
+  @Post('admin/email/driver/:id') sendDriverEmail(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return email.send(await actor(req),z.uuid().parse(req.get('Idempotency-Key')),req.body,z.uuid().parse(req.params.id));});
+  }
   @Post('notifications/:id/read') read(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
       if (!await markNotificationRead(db, (await actor(req)).id, z.uuid().parse(req.params.id)))
@@ -518,6 +544,23 @@ const dispatcher = setInterval(flushOutbox, 5000);
 dispatcher.unref();
 const billingDispatcher=setInterval(()=>void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'}))),5000);
 billingDispatcher.unref();
+let emailDispatch:Promise<void>|undefined;
+function flushEmail(){
+  if(!config.email||emailDispatch)return;
+  emailDispatch=(async()=>{
+    await email.recoverExistingAddress().catch(()=>console.error(JSON.stringify({operation:'email_contact_recovery'})));
+    await email.processWelcome();
+  })().catch(()=>console.error(JSON.stringify({operation:'welcome_email'}))).finally(()=>{emailDispatch=undefined;});
+}
+const emailDispatcher=setInterval(flushEmail,5000);
+emailDispatcher.unref();
+let pushDispatch:Promise<void>|undefined;
+function flushPush(){
+  if(!identity||pushDispatch)return;
+  pushDispatch=browserPush.process().catch(()=>console.error(JSON.stringify({operation:'browser_push'}))).finally(()=>{pushDispatch=undefined;});
+}
+const pushDispatcher=setInterval(flushPush,3000);
+pushDispatcher.unref();
 const cleanup = setInterval(() => {
   if(identity)void expireRideAlerts(db).catch(()=>console.error(JSON.stringify({operation:'expire_ride_alerts'})));
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
@@ -527,14 +570,20 @@ const cleanup = setInterval(() => {
 }, 60000);
 cleanup.unref();
 flushOutbox();
+flushEmail();
+flushPush();
 let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
   clearInterval(dispatcher);
+  clearInterval(emailDispatcher);
+  clearInterval(pushDispatcher);
   clearInterval(cleanup);
   await app.close();
   await dispatch;
+  await emailDispatch;
+  await pushDispatch;
   await db.close();
   if (process.connected) process.disconnect();
 }
