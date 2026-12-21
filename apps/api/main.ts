@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { configuration, legacySiteRedirect } from './config.ts';
 import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
-import { ManagedIdentity, returnPath } from './oauth.ts';
+import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
 import { RideInteractions } from './ride-interactions.ts';
@@ -174,7 +174,7 @@ class Api {
           // A temporary ride lookup failure must not undo successful sign-in.
         }
       }
-      return res.redirect(303, destination);
+      return res.redirect(303, rideAlertOnboardingPath(destination));
     } catch (error) {
       return res.redirect(303, '/auth?error=' + (error instanceof DomainError && error.status === 503 ? 'unavailable' : 'retry'));
     }

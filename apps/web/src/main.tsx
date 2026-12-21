@@ -19,7 +19,7 @@ import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrandLoading } from './loading.tsx';
 import { AboutUs, ContactUs, IdentityBadges, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, SubscriptionPage, ReceiptPage } from './billing.tsx';
 import type { ManagedVehicle } from '../../../packages/contracts/managed.ts';
-import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
+import { BrowserAlertControl, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import { LegalPage, isLegalPage } from './legal.tsx';
 import { Privacy } from './privacy.tsx';
@@ -106,7 +106,7 @@ function Profile({ data }: { data: Bootstrap }) {
     {(data.billing?.enabled||data.billing?.subscription)&&<Link className="secondary" to="/subscription">Manage membership</Link>}
     {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
     </div><button className="secondary profile-signout" onClick={async () => {
-      try { await api('auth/logout', {}); resetBrowserAlertPrompt(actorId); await client.invalidateQueries(); navigate('/'); }
+      try { await api('auth/logout', {}); await client.invalidateQueries(); navigate('/'); }
       catch (error) { setFailure((error as Error).message); }
     }}>Sign out</button><Failure value={failure}/>
   </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl actor={actorId}/></section>}

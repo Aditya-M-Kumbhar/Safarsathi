@@ -30,6 +30,12 @@ export function returnPath(raw: unknown) {
   return target.pathname + target.search + target.hash;
 }
 
+export function rideAlertOnboardingPath(destination:string) {
+  const target=new URL(returnPath(destination),'https://app.invalid');
+  target.searchParams.set('rideAlerts','setup');
+  return target.pathname+target.search+target.hash;
+}
+
 function authFailure() { return new DomainError(401, 'SIGN_IN_REQUIRED', 'Sign in again to continue.'); }
 function unavailable() { return new DomainError(503, 'IDENTITY_UNAVAILABLE', 'Sign-in is temporarily unavailable.'); }
 

@@ -315,17 +315,40 @@ test('a shared route shows alternate meeting pins and requests seats for that se
 test('a signed-in user is offered browser alerts and can manage them from Profile', async ({page})=>{
   await page.addInitScript(()=>{
     let permission:NotificationPermission='default';
-    let requests=0;
+    let requests=Number(sessionStorage.getItem('fixture-notification-requests')||0);
     Object.defineProperty(Notification,'permission',{get:()=>permission,configurable:true});
-    Notification.requestPermission=async()=>{ requests++; permission=requests===1?'default':'granted'; return permission; };
+    Notification.requestPermission=async()=>{ requests++;sessionStorage.setItem('fixture-notification-requests',String(requests));permission=requests===1?'default':'granted'; return permission; };
   });
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},
     actor:{id:driverId,name:'Synthetic passenger',verified:false}}}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.goto('/');
-  await expect(page.getByText('Stay updated on your rides')).toBeVisible();
-  await page.getByRole('button',{name:'Enable',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Never miss a ride request'})).toHaveCount(0);
+  await page.goto('/?rideAlerts=setup');
+  const prompt=page.getByRole('dialog',{name:'Never miss a ride request'});
+  await expect(prompt).toBeVisible();
+  await expect(prompt.getByText('Even while using Google Maps')).toBeVisible();
+  expect(await page.evaluate(()=>sessionStorage.getItem('fixture-notification-requests'))).toBeNull();
+  await expect.poll(()=>new URL(page.url()).searchParams.has('rideAlerts')).toBe(false);
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:800});
+    await expect(prompt.getByRole('button',{name:'Enable notifications'})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+  }
+  await prompt.getByRole('button',{name:'Maybe later'}).click();
+  await expect(prompt).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem('fixture-notification-requests'))).toBeNull();
+  await page.reload();
+  await expect(prompt).toHaveCount(0);
+  await page.goto('/?rideAlerts=setup');
+  await expect(prompt).toBeVisible();
+  await prompt.getByRole('button',{name:'Enable notifications'}).click();
+  await expect(prompt).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem('fixture-notification-requests'))).toBe('1');
+  await page.reload();
+  await expect(page.getByRole('dialog',{name:'Never miss a ride request'})).toHaveCount(0);
+  await page.setViewportSize({width:1440,height:800});
   await page.getByRole('link',{name:'Profile',exact:true}).click();
   await page.getByRole('button',{name:'Enable browser alerts'}).click();
   await expect(page.getByRole('button',{name:'Disable browser alerts'})).toBeVisible();

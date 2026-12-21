@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { migrate, openDatabase, type Database } from './db.ts';
-import { ManagedIdentity, returnPath } from './oauth.ts';
+import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts';
 import { configuration, legacySiteRedirect } from './config.ts';
 import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 
@@ -16,6 +16,8 @@ test('rejects production fixture profiles, bad database TLS and off-domain redir
   assert.throws(() => configuration({ APP_ENV: 'pilot', PUBLIC_APP_URL: 'https://pilot.example', DATABASE_URL: 'postgres://db/test?sslmode=require' }), /verified TLS/);
   assert.equal(returnPath('/my-rides?state=upcoming'), '/my-rides?state=upcoming');
   assert.equal(returnPath(undefined), '/');
+  assert.equal(rideAlertOnboardingPath('/my-rides?state=upcoming#trip'),'/my-rides?state=upcoming&rideAlerts=setup#trip');
+  assert.equal(rideAlertOnboardingPath('//other.example/'),'/profile?rideAlerts=setup');
   for (const value of ['//other.example/', '/\\other.example/', '/api/v1/auth/logout', 'https://other.example']) assert.equal(returnPath(value), '/profile');
 });
 

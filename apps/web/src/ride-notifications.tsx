@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BellRinging, ArrowRight } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { api } from './api.ts';
 
@@ -59,9 +60,6 @@ function setAlertsEnabled(actor:string,enabled:boolean) {
   window.dispatchEvent(new Event(preferenceEvent));
 }
 function permissionState() { return 'Notification' in window ? Notification.permission : 'unsupported'; }
-export function resetBrowserAlertPrompt(actor:string) {
-  try { sessionStorage.removeItem('safar-browser-alert-prompt:'+actor); } catch { /* Storage is optional. */ }
-}
 async function requestBrowserAlerts(actor:string) {
   if (!('Notification' in window)) return;
   try {
@@ -151,9 +149,38 @@ export function BrowserAlertControl({actor}:{actor:string}) {
   </div>;
 }
 
+function RideAlertPrompt({actor,onClose}:{actor:string;onClose:()=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const element=dialog.current;
+    if(element&&!element.open)element.showModal();
+  },[]);
+  return <dialog ref={dialog} className="ride-alert-dialog" aria-labelledby="ride-alert-dialog-title"
+    aria-describedby="ride-alert-dialog-description" onClose={onClose}
+    onClick={event=>{if(event.currentTarget===event.target)dialog.current?.close();}}>
+    <div className="ride-alert-dialog-content">
+      <div className="ride-alert-dialog-icon"><BellRinging size={32} weight="duotone" aria-hidden="true"/></div>
+      <h2 id="ride-alert-dialog-title">Never miss a ride request</h2>
+      <p id="ride-alert-dialog-description">Stay informed when someone wants to join your journey, your booking is updated, or your driver is on the way.</p>
+      <div className="ride-alert-dialog-highlight">
+        <strong>Even while using Google Maps</strong>
+        <span>RideNSync can send important ride alerts while you use other apps on supported devices.</span>
+      </div>
+      <button className="primary ride-alert-dialog-cta" type="button" autoFocus onClick={()=>{
+        void requestBrowserAlerts(actor);
+        dialog.current?.close();
+      }}>Enable notifications <ArrowRight size={18}/></button>
+      <button className="ride-alert-dialog-later" type="button" onClick={()=>dialog.current?.close()}>Maybe later</button>
+      <small>You can change this anytime in your profile.</small>
+    </div>
+  </dialog>;
+}
+
 export function RideAlerts({ actor }: { actor:string }) {
   const client=useQueryClient();
   const navigate=useNavigate();
+  const location=useLocation();
+  const [promptOpen,setPromptOpen]=useState(false);
   const notifications=useRideNotifications(actor);
   const seen=useRef<Set<string>|null>(null);
   useEffect(()=>{
@@ -163,13 +190,12 @@ export function RideAlerts({ actor }: { actor:string }) {
     return ()=>{window.removeEventListener('online',sync);backgroundAccounts.delete(actor);};
   },[actor]);
   useEffect(()=>{
-    if (permissionState()!=='default' || !alertsEnabled(actor)) return;
-    const key='safar-browser-alert-prompt:'+actor;
-    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'shown'); } catch { /* Storage is optional. */ }
-    const id=toast('Stay updated on your rides',{description:'Enable alerts for seat requests even while using Google Maps.',duration:15000,
-      action:{label:'Enable',onClick:()=>void requestBrowserAlerts(actor)},cancel:{label:'Later',onClick:()=>{}}});
-    return ()=>{toast.dismiss(id);};
-  },[actor]);
+    const params=new URLSearchParams(location.search);
+    if(params.get('rideAlerts')!=='setup')return;
+    if(permissionState()==='default'&&alertsEnabled(actor))setPromptOpen(true);
+    params.delete('rideAlerts');
+    navigate({pathname:location.pathname,search:params.toString(),hash:location.hash},{replace:true,state:location.state});
+  },[actor,location.pathname,location.search,location.hash,location.state,navigate]);
   useEffect(()=>()=>{toast.dismiss();},[actor]);
   useEffect(()=>{
     if (!notifications.data) return;
@@ -197,5 +223,5 @@ export function RideAlerts({ actor }: { actor:string }) {
       }
     }
   },[notifications.data,actor,client,navigate]);
-  return null;
+  return promptOpen?<RideAlertPrompt actor={actor} onClose={()=>setPromptOpen(false)}/>:null;
 }
