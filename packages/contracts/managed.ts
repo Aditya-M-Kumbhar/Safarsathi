@@ -73,10 +73,12 @@ export interface ManagedTrip {
   bookings?: ManagedBooking[];
   booking_state?: string; booking_id?: string;
   driver_rating?:number|null; driver_rating_count?:number;
+  driver_member?:boolean; driver_verified?:boolean;
 }
 export interface ManagedBooking {
   id:string; name:string; seats:number; state:string; picked_up_at:string|null;
   passenger_rating?:number|null; passenger_rating_count?:number; given_rating?:number|null;
+  passenger_member?:boolean;
   dropped_off_at?:string|null; meeting_segment?:RideMatch|null; passenger_phone?:string|null;
   fare_minor?:number; fare_ceiling_minor?:number; fare_revision?:number; fare_proposer?:'driver'|'passenger';
   segment_start_mm?:number|string|null; segment_end_mm?:number|string|null;

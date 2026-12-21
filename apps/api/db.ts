@@ -39,7 +39,7 @@ export async function openDatabase(url?: string, directory = 'memory://'): Promi
 
 const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql', '005_schedules_and_roles.sql', '006_road_drafts.sql',
   '007_managed_trips.sql', '008_ride_selected_points.sql', '009_ride_contacts_and_segments.sql', '010_segment_capacity.sql',
-  '011_worldwide_routes.sql', '012_contributions.sql','013_ride_country.sql','014_driver_pricing.sql','015_negotiated_fares.sql','016_vehicle_navigation_type.sql','017_traffic_observations.sql','018_subscriptions.sql','019_driver_documents.sql','020_ride_alerts.sql','021_ride_communication_and_safety.sql'];
+  '011_worldwide_routes.sql', '012_contributions.sql','013_ride_country.sql','014_driver_pricing.sql','015_negotiated_fares.sql','016_vehicle_navigation_type.sql','017_traffic_observations.sql','018_subscriptions.sql','019_driver_documents.sql','020_ride_alerts.sql','021_ride_communication_and_safety.sql','022_active_ride_booking.sql'];
 
 export async function migrate(db: Database) {
   await db.transaction(async tx => {

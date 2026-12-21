@@ -7,6 +7,90 @@ const tripId = '41000000-0000-4000-8000-000000000001';
 const sharingId = '41000000-0000-4000-8000-000000000002';
 const driverId = '10000000-0000-4000-8000-000000000002';
 
+test('unpaid riders see a membership dialog at ride selection and can dismiss it on mobile and desktop',async({page},testInfo)=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  const billing={enabled:true,entitled:false,paidUntil:null,subscription:null};
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,billing,managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic rider',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/billing/status',route=>route.fulfill({json:billing}));
+  await page.route('**/api/v1/billing/receipts',route=>route.fulfill({json:[]}));
+  const ride={id:tripId,driver_id:sharingId,driver:'Synthetic driver',driver_member:true,driver_verified:true,pickup:'Pune',dropoff:'Pandharpur',available:2,seats:2,state:'active',departure:new Date(Date.now()-3600000).toISOString(),arrival:new Date(Date.now()+14400000).toISOString(),match:{pickup:[74,18.53],dropoff:[75,18.53],pickupDistance:0,dropoffDistance:0,sharedMetres:100000,estimatedPickup:new Date(Date.now()+3600000).toISOString()}};
+  await page.route('**/api/v1/managed/search',route=>route.fulfill({json:{rides:[ride],more:false,partial:false}}));
+  await page.goto('/find');
+  await expect(page.getByText('Membership · ₹30/month')).toHaveCount(0);
+  await page.getByRole('button',{name:'Search rides'}).click();
+  await expect(page.getByText('Journey in progress',{exact:true})).toBeVisible();
+  await expect(page.getByRole('img',{name:'Active RideNSync member'})).toBeVisible();
+  await expect(page.getByRole('img',{name:'Verified driver'})).toBeVisible();
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:844});
+    await page.getByRole('link',{name:'See ride'}).click();
+    const dialog=page.getByRole('dialog',{name:'Help us keep RideNSync running'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('About ₹1 a day.')).toBeVisible();
+    await expect(dialog.getByRole('link',{name:'Start subscription'})).toBeVisible();
+    expect(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+    expect((await dialog.boundingBox())!.width).toBeLessThanOrEqual(Math.min(465,width-24));
+    if(width===1440||width===390)await page.screenshot({path:testInfo.outputPath('membership-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/find$/);
+  }
+  await page.getByRole('link',{name:'See ride'}).click();
+  await page.getByRole('link',{name:'Start subscription'}).click();
+  await expect(page).toHaveURL(/\/subscription$/);
+  await expect(page.getByRole('heading',{name:'Your membership'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Continue to secure payment'})).toBeDisabled();
+});
+
+test('an unpaid driver can prepare a ride before the membership prompt',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  const billing={enabled:true,entitled:false,paidUntil:null,subscription:null};
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,billing,managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic rider',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/vehicle',route=>route.fulfill({json:null}));
+  await page.route('**/api/v1/road/preview',route=>route.fulfill({json:{metres:3200,seconds:720,lines:[[[73.83,18.53],[73.85,18.54]]],legs:[]}}));
+  let published=false;await page.route('**/api/v1/commands/managed/publish',route=>{published=true;return route.fulfill({json:{id:tripId}});});
+  await page.goto('/offer/new');await page.getByLabel('Search country').selectOption('in');
+  for(const [label,lat,lon] of [['Pickup','18.53','73.83'],['Drop-off','18.54','73.85']]){
+    await page.locator('.address-field').filter({has:page.getByRole('combobox',{name:label,exact:true})}).getByText('Enter coordinates',{exact:true}).click();
+    await page.getByLabel(label+' latitude').fill(lat);await page.getByLabel(label+' longitude').fill(lon);
+    await page.getByRole('button',{name:'Set '+label.toLowerCase(),exact:true}).click();
+  }
+  await page.getByRole('button',{name:'Offer ride',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Help us keep RideNSync running'})).toBeVisible();
+  expect(published).toBe(false);
+  await page.getByRole('button',{name:'Maybe later'}).click();
+  await expect(page.getByRole('combobox',{name:'Pickup',exact:true})).toHaveValue('Pickup pin');
+  await expect(page.getByRole('combobox',{name:'Drop-off',exact:true})).toHaveValue('Drop-off pin');
+});
+
+test('the driver receives an updated navigation dialog when an active ride gains a passenger',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic driver',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/trips/'+tripId+'/location',route=>route.fulfill({json:{position:null}}));
+  const points:Point[]=[[73.80,18.53],[73.83,18.53],[73.85,18.53]];
+  const road={metres:5300,seconds:600,lines:[points],legs:[]};
+  let confirmed=false;
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>{
+    const bookings:ManagedBooking[]=[{id:sharingId,name:'New passenger',seats:1,state:confirmed?'confirmed':'pending',picked_up_at:null,passenger_member:true,
+      meeting_segment:{pickup:points[1],dropoff:points[2],pickupDistance:0,dropoffDistance:0,sharedMetres:2000}}];
+    const itinerary=buildDriverItinerary({pickup:points[0],dropoff:points[2],pickupLabel:'Original start',dropoffLabel:'Original destination',state:'active',route:road,bookings});
+    return route.fulfill({json:{id:tripId,driver_id:driverId,is_driver:true,state:'active',pickup:'Original start',dropoff:'Original destination',pickup_point:points[0],dropoff_point:points[2],departure:new Date(Date.now()-20000).toISOString(),arrival:new Date(Date.now()+600000).toISOString(),seats:2,lines:road.lines,bookings,itinerary:{...itinerary,version:String(confirmed)}}});
+  });
+  await page.route('**/api/v1/commands/managed/accept',route=>{confirmed=true;return route.fulfill({json:{id:sharingId}});});
+  await page.goto('/trip/'+tripId);
+  await expect(page.getByRole('heading',{name:'Requests to join this journey'})).toBeVisible();
+  await page.getByRole('button',{name:'Accept',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Your journey plan has been updated'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Your original RideNSync route is preserved.')).toBeVisible();
+  const url=new URL((await dialog.getByRole('link',{name:'Open Google Maps'}).getAttribute('href'))!);
+  expect(url.searchParams.get('destination')).toBe('18.53,73.85');
+  expect(url.searchParams.get('waypoints')).toBe('18.53,73.83');
+});
+
 test('My rides shows clear status and driver labels on mobile',async ({page})=>{
   const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},
@@ -126,7 +210,7 @@ test('a pending driver can use GPS, preview the road automatically and publish t
   await expect(page.getByText('3.2 km',{exact:true})).toBeVisible();
   await expect(page.getByText('12 min driving',{exact:true})).toBeVisible();
   await page.getByLabel('Price per seat').fill('900');
-  await page.getByRole('button',{ name:'Publish ride',exact:true }).click();
+  await page.getByRole('button',{ name:'Offer ride',exact:true }).click();
   await expect(page.getByText('Driver and vehicle review pending',{ exact:true })).toBeVisible();
 });
 
@@ -207,9 +291,13 @@ test('a shared route shows alternate meeting pins and requests seats for that se
   await page.getByLabel('Your offer per seat (USD)').fill('50');
   const sent = page.waitForRequest('**/api/v1/commands/managed/request');
   await page.getByRole('button',{ name:'Request seats' }).click();
-  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,meetingPlan:'signed-meeting-plan',fareMinor:5000 });
+  expect((await sent).postDataJSON()).toEqual({ id:tripId,seats:1,meetingPlan:'signed-meeting-plan',fareMinor:5000,journeyDate:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   await expect(page.getByText('Booking pending')).toBeVisible();
   await expect(page.getByRole('button',{name:'Navigate to pickup'})).toHaveCount(0);
+  await page.getByRole('link',{name:'Find more matching rides'}).click();
+  await expect(page.getByRole('combobox',{name:'Pickup',exact:true})).toHaveValue(places.Eureka.label);
+  await expect(page.getByRole('combobox',{name:'Drop-off',exact:true})).toHaveValue(places.Chicago.label);
+  await page.goBack();
   bookingState='confirmed';
   await page.reload();
   await page.getByRole('button',{name:'Navigate to pickup'}).click();

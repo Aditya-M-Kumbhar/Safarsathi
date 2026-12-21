@@ -25,7 +25,7 @@ export function Empty({ icon, title, children }: { icon: ReactNode; title: strin
 export function PageTitle({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return <div className="page-title"><div><h1>{title}</h1><p>{description}</p></div>{action}</div>;
 }
-export function useCommand() {
+export function useCommand(onMembershipRequired?:()=>void) {
   const client = useQueryClient();
   const key = useRef({ signature: '', value: '' });
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,10 @@ export function useCommand() {
       key.current = { signature: '', value: '' };
       await client.invalidateQueries();
       return result;
-    } catch (error) { setFailure((error as Error).message); if(error instanceof ApiError&&error.status===402)void client.invalidateQueries({queryKey:['bootstrap']}); }
+    } catch (error) {
+      if(error instanceof ApiError&&error.status===402){void client.invalidateQueries({queryKey:['bootstrap']});if(onMembershipRequired){onMembershipRequired();return;}}
+      setFailure((error as Error).message);
+    }
     finally { setBusy(false); }
   }
   return { run, busy, failure };

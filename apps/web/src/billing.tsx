@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, Navigate, useParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle, CreditCard, Receipt } from '@phosphor-icons/react';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { ArrowRight, CheckCircle, CreditCard, Receipt, Seal, SealCheck, ShieldCheck, Star, X } from '@phosphor-icons/react';
 import type { BillingCheckout, BillingReceipt, BillingStatus } from '../../../packages/contracts/billing.ts';
 import { api, type Bootstrap } from './api.ts';
 import { Failure, PageTitle } from './ui.tsx';
@@ -18,9 +18,10 @@ export function AboutUs(){return <><PageTitle title="About RideNSync" descriptio
 export function ContactUs(){return <><PageTitle title="Contact us" description="Get help with your RideNSync account or journey."/>
   <section className="panel form-panel"><h2>RideNSync support</h2><p>For account questions, payment enquiries, feedback or partnership requests, email our team with the relevant details.</p><a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a><Link className="text-link" to="/safety">Safety centre</Link></section></>;}
 
-function MembershipDescription(){return <><h2>RideNSync membership</h2><div className="membership-price"><strong>₹30</strong><span>per month</span></div>
-  <p>About ₹1 a day helps keep RideNSync running. Your membership supports the maps, reliable route matching, booking infrastructure and ongoing improvements that make shared travel simpler for everyone.</p>
-  <p>Search available rides, publish your own journey and request seats with one renewable membership. Ride fares are agreed separately with your driver.</p>
+function MembershipDescription(){return <><div className="membership-intro"><img src="/ridensync-icon.png" alt="" width="48" height="48"/><h2>RideNSync membership</h2></div><div className="membership-price"><strong>₹30</strong><span>per month<br/><b>About ₹1 a day</b></span></div>
+  <p>We want shared journeys to be affordable for everyone. Your small monthly contribution helps pay for maps, route matching and the technology that keeps RideNSync running. Thank you for helping us make everyday travel a little easier.</p>
+  <ul className="membership-benefits"><li><CheckCircle/>Request seats on matching rides</li><li><CheckCircle/>Publish your own rides</li><li><CheckCircle/>Cancel future renewals anytime</li></ul>
+  <small>Search rides for free. Ride fares are agreed separately with your driver.</small>
   <div className="policy-links"><Link className="text-link" to="/cancellation-and-refund-policy">Cancellation and refunds</Link><Link className="text-link" to="/privacy">Privacy Policy</Link><Link className="text-link" to="/terms">Terms of Service</Link></div></>;}
 
 export function Pricing({enabled=false}:{enabled?:boolean}){return <><PageTitle title="Membership pricing" description="Simple monthly access to RideNSync."/>
@@ -55,16 +56,35 @@ function loadCheckout(){
   return checkoutScript;
 }
 
-export function MembershipLink({data}:{data:Bootstrap}){
-  return data.billing?.enabled&&!data.billing.entitled?<Link className="text-link" to="/subscription">Membership · ₹30/month <ArrowRight size={16}/></Link>:null;
+export type MembershipReturn={returnTo:string;returnState?:unknown};
+export function MembershipPrompt({next,onClose}:{next:MembershipReturn|null;onClose:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const element=dialog.current;if(next&&element&&!element.open)element.showModal();else if(!next&&element?.open)element.close();},[next]);
+  return <dialog ref={dialog} className="membership-dialog" aria-labelledby="membership-dialog-title" onClose={onClose} onClick={event=>{if(event.target===event.currentTarget)dialog.current?.close();}}>
+    <div className="membership-dialog-body"><button className="membership-close" type="button" aria-label="Close membership offer" onClick={()=>dialog.current?.close()}><X size={22}/></button>
+      <div className="membership-dialog-hero"><img src="/ridensync-icon.png" width="58" height="58" alt=""/><span>RideNSync membership</span>
+        <h2 id="membership-dialog-title">Help us keep RideNSync running</h2><div className="membership-dialog-price"><strong>₹30</strong><span>/ month</span></div><p>About ₹1 a day.</p></div>
+      <div className="membership-dialog-content"><p>We built RideNSync to make shared travel easier and more affordable. That small contribution helps us pay for the maps and infrastructure behind every journey, and keeps us improving the service for you.</p>
+        <ul className="membership-benefits"><li><CheckCircle/>Request seats and join matching rides</li><li><CheckCircle/>Offer your own journeys</li><li><CheckCircle/>Cancel future renewals anytime</li></ul>
+        <p className="membership-dialog-note"><ShieldCheck size={18}/> ₹30 billed monthly through Razorpay. Ride fares are separate.</p>
+        <Link className="primary wide membership-cta" to="/subscription" state={next}>Start subscription <ArrowRight size={19}/></Link>
+        <button type="button" className="membership-later" onClick={()=>dialog.current?.close()}>Maybe later</button>
+      </div></div>
+  </dialog>;
+}
+
+export function IdentityBadges({member,verified}:{member?:boolean;verified?:boolean}){
+  return <span className="identity-badges">{member&&<span className="identity-badge member-badge" role="img" title="Active RideNSync member" aria-label="Active RideNSync member"><Seal aria-hidden="true" size={22} weight="fill"/><Star aria-hidden="true" className="membership-star" size={13} weight="fill"/></span>}{verified&&<span className="identity-badge verified-badge" role="img" title="Verified driver" aria-label="Verified driver"><SealCheck aria-hidden="true" size={21} weight="fill"/></span>}</span>;
 }
 
 export function SubscriptionPage({data}:{data:Bootstrap}){
   const user=data.actor;
+  const resume=useLocation().state as MembershipReturn|null;
   const client=useQueryClient();
   const status=useQuery({queryKey:['billing-status',user?.id],queryFn:()=>api<BillingStatus>('billing/status'),enabled:!!user&&!!data.managed,initialData:data.billing??undefined,refetchInterval:query=>query.state.data?.subscription&&!['cancelled','completed','expired'].includes(query.state.data.subscription.state)&&!query.state.data.entitled?5000:false});
   const receipts=useQuery({queryKey:['billing-receipts',user?.id],queryFn:()=>api<BillingReceipt[]>('billing/receipts'),enabled:!!user&&!!data.managed});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[accepted,setAccepted]=useState(false);
+  useEffect(()=>{if(status.data?.entitled&&!data.billing?.entitled)void client.invalidateQueries({queryKey:['bootstrap']});},[status.data?.entitled,data.billing?.entitled,client]);
   if(!user)return <Navigate to="/auth?next=%2Fsubscription" replace/>;
   if(!data.managed)return <Pricing/>;
   const billing=status.data;
@@ -94,7 +114,7 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
     {canStart&&<><label className="membership-consent"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> I authorise ₹30 monthly renewals and agree to the membership cancellation and refund terms.</label><button className="primary wide" disabled={busy||!accepted} onClick={()=>void start()}><CreditCard size={20}/> {busy?'Opening checkout…':'Continue to secure payment'}</button></>}
     {billing?.subscription&&<div className="row-actions"><button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>
       {!billing.subscription.cancellationRequested&&!['cancelled','completed','expired'].includes(billing.subscription.state)&&<button className="secondary" disabled={busy} onClick={()=>{if(window.confirm('Cancel future membership renewals?'))void update('cancel');}}>Cancel renewal</button>}</div>}
-    {note&&<p role="status">{note}</p>}<Failure value={error||status.error?.message}/><Link className="text-link" to="/">Return to RideNSync</Link>
+    {note&&<p role="status">{note}</p>}<Failure value={error||status.error?.message}/>{resume&&billing?.entitled?<Link className="primary wide" to={resume.returnTo} state={resume.returnState}>Continue to your ride <ArrowRight size={18}/></Link>:<Link className="text-link" to="/">Return to RideNSync</Link>}
   </section>{!!receipts.data?.length&&<section className="panel list-stack section-space"><h2>Payment history</h2>{receipts.data.map(receipt=><Link key={receipt.paymentId} className="ride-row" to={'/subscription/receipt/'+receipt.paymentId}><Receipt size={24}/><div><strong>{money(receipt.amountMinor)}</strong><p>{date(receipt.paidAt)} · {receipt.refunded?'Refunded':'Paid'}</p></div><ArrowRight size={18}/></Link>)}</section>}</>;
 }
 

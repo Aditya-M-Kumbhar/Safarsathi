@@ -20,6 +20,9 @@ function audience(event: Event): Audience | null {
         WHERE p.id=ANY($5::uuid[]) AND t.state IN ('published','active') AND t.arrival>clock_timestamp()-interval '4 hours'
         AND (p.id=t.driver_id OR EXISTS (SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=p.id AND (b.state='confirmed' OR (b.state='completed' AND b.picked_up_at IS NOT NULL))))`,explicitActors:z.array(z.uuid()).parse(payload.recipients)};
     case 'ManagedSeatRequested':
+    case 'ManagedActiveSeatRequested':
+    case 'ManagedJourneyUpdated':
+    case 'ManagedAlternativeCancelled':
     case 'ManagedFareOffered':
     case 'ManagedBookingConfirmed':
     case 'ManagedBookingDeclined':
@@ -104,6 +107,7 @@ export async function dispatchNotifications(db: Database, max = 10) {
 
 export async function notifications(db: Database, actorId: string) {
   return (await db.query(`SELECT event_id,kind,target_id,created_at,read_at FROM notifications WHERE actor_id=$1
+    AND (kind<>'ManagedRideChatMessage' OR EXISTS(SELECT 1 FROM managed_trips t WHERE t.id=target_id AND t.state IN ('published','active') AND t.arrival>clock_timestamp()-interval '4 hours'))
     ORDER BY created_at DESC,event_id DESC LIMIT 40`, [actorId])).rows;
 }
 

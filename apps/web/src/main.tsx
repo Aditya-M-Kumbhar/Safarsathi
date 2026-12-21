@@ -17,7 +17,8 @@ import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact, Saved
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrandLoading } from './loading.tsx';
-import { AboutUs, ContactUs, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, SubscriptionPage, ReceiptPage } from './billing.tsx';
+import { AboutUs, ContactUs, IdentityBadges, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, SubscriptionPage, ReceiptPage } from './billing.tsx';
+import type { ManagedVehicle } from '../../../packages/contracts/managed.ts';
 import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import { LegalPage, isLegalPage } from './legal.tsx';
@@ -91,11 +92,13 @@ function Profile({ data }: { data: Bootstrap }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [failure, setFailure] = useState('');
+  const vehicle=useQuery({queryKey:['managed-vehicle',data.actor?.id],enabled:!!data.actor&&!!data.managed,queryFn:()=>api<ManagedVehicle|null>('managed/vehicle')});
   if (!data.actor) return <Navigate to="/auth?next=%2Fprofile" replace/>;
   const actorId=data.actor.id;
+  const verified=data.managed?vehicle.data?.state==='approved'&&!vehicle.data.driver_suspended&&!!vehicle.data.valid_until&&Date.parse(vehicle.data.valid_until)>Date.now():data.actor.verified;
   return <><PageTitle title="Profile" description="Manage your RideNSync account."/><section className="panel form-panel profile-summary">
-    <div className="profile-identity">{data.managed?<ProfilePhoto key={actorId} initial={data.actor.name[0]}/>:<span className="avatar large">{data.actor.name[0]}</span>}<div><h2>{data.actor.name}</h2>
-    <p className="inline-info"><ShieldCheck size={18}/>{data.actor.verified ? 'Driver approved' : 'Passenger'}</p></div></div>
+    <div className="profile-identity">{data.managed?<ProfilePhoto key={actorId} initial={data.actor.name[0]}/>:<span className="avatar large">{data.actor.name[0]}</span>}<div><h2 className="identity-name">{data.actor.name}<IdentityBadges member={!!data.billing?.paidUntil&&Date.parse(data.billing.paidUntil)>Date.now()} verified={verified}/></h2>
+    <p className="inline-info"><ShieldCheck size={18}/>{verified ? 'Driver approved' : 'Passenger'}{data.billing?.paidUntil&&Date.parse(data.billing.paidUntil)>Date.now()?' · Active member':''}</p></div></div>
     <div className="profile-options">
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
     {data.managed && <><Link className="secondary" to="/driver">Driver and vehicle verification</Link><Link className="secondary" to="/driver">Manage driver profile photo</Link></>}

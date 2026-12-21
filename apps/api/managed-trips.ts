@@ -4,7 +4,7 @@ import type { Actor } from '../../packages/contracts/index.ts';
 import { minorAmount, ridePhoneInput, ridePins, tripInput, tripLocation, tripSearch,
   type ManagedBooking, type MeetingPlan, type RidePins } from '../../packages/contracts/managed.ts';
 import { maxRoadMetres, maxRoadSeconds, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
-import { metresBetween, pathLength } from '../../packages/geo/geometry.ts';
+import { metresBetween, pathLength, projections } from '../../packages/geo/geometry.ts';
 import { availableSeats, type Segment } from '../../packages/matching/index.ts';
 import { corridorAnchors, corridorRadius, sampleRoad } from '../../packages/matching/corridor.ts';
 import { optimizeWalkingMeetings } from '../../packages/matching/walking-meetings.ts';
@@ -22,10 +22,10 @@ import { closeRideAlerts, enqueueRideAlertScan, saveRideAlert } from './ride-ale
 type Row = Record<string, unknown>;
 type Trip = Row & { id: string; driver_id: string; verification_revision: number; pickup_id: string; dropoff_id: string;
   departure: Date; arrival: Date; state: string; seats: number; community_id: string | null; route: RoadRoute; sharing_epoch: string | null;
-  fare_minor:number; currency:string; country_code:string|null };
+  fare_minor:number; currency:string; country_code:string|null; progress_mm:number|string };
 type Booking = Row & { id: string; trip_id: string; passenger_id: string; state: string; seats: number; pickup_attempts: number;
   picked_up_at: Date | null; segment_start_mm: number | null; segment_end_mm: number | null;
-  fare_minor:number; fare_ceiling_minor:number; fare_revision:number; fare_proposer:'driver'|'passenger' };
+  fare_minor:number; fare_ceiling_minor:number; fare_revision:number; fare_proposer:'driver'|'passenger'; request_group:string|null };
 type Vehicle = Row & { state: string; revision: number; seat_limit: number; valid_until: Date | null; registration_region:string };
 type Endpoint = z.infer<typeof tripInput>['pickup'];
 
@@ -44,12 +44,24 @@ const reservedSegments = `SELECT COALESCE(b.segment_start_mm,${fullRide.pickup})
   COALESCE(b.segment_end_mm,${fullRide.dropoff}) AS dropoff,b.seats FROM managed_trip_bookings b`;
 const usableVehicle = `(v.state='pending' OR (v.state='approved' AND v.valid_until>t.arrival))`;
 const driverRatingColumns=`COALESCE(dr.rating_count,0)::int AS driver_rating_count,CASE WHEN dr.rating_count>0 THEN round(dr.rating_sum::numeric/dr.rating_count,1)::float8 END AS driver_rating`;
+const paidMember=(actor:string)=>`EXISTS(SELECT 1 FROM billing_subscriptions bs JOIN billing_payments bp ON bp.provider_id=bs.provider_id
+  WHERE bs.account_id=${actor} AND NOT bp.refunded AND bp.period_start<=clock_timestamp() AND bp.period_end>clock_timestamp())`;
+const driverBadges=`${paidMember('t.driver_id')} AS driver_member,(v.state='approved' AND v.valid_until>clock_timestamp() AND NOT owner.driver_suspended) AS driver_verified`;
 const usableEndpoints = `(p.source='driver' OR p.approved_until>t.arrival) AND (d.source='driver' OR d.approved_until>t.arrival)`;
 const tripId = z.object({ id: z.uuid() }).strict();
 const minute = 60000;
 const pageSize = 30;
 const routeCandidates = 60;
 const alternativeDays = 7;
+
+// A pickup must still be ahead of both the last observed route progress and the
+// time-based estimate. This works even when the driver isn't sharing GPS.
+function pickupAhead(ride:{departure:Date;arrival:Date;state:string;progress_mm:number|string},pickupMm:number,total:number,now:Date) {
+  if(ride.state==='published')return ride.departure>now;
+  if(ride.state!=='active'||ride.arrival<=now||!Number.isFinite(total)||total<=0)return false;
+  const elapsed=Math.max(0,(now.getTime()-ride.departure.getTime())/(ride.arrival.getTime()-ride.departure.getTime()));
+  return pickupMm>Math.max(Number(ride.progress_mm),elapsed*total*1000);
+}
 
 export class ManagedTrips {
   private readonly searchRoutes = new Map<string,{ expires:number; samples:Promise<Point[]> }>();
@@ -72,7 +84,7 @@ export class ManagedTrips {
     const start = new Date(Math.max(from.getTime(), (await databaseTime(this.db)).getTime()));
     await this.checkOpen(this.db);
     const coordinates = (value: Endpoint) => typeof value === 'string' ? [null,null] : value.point;
-    return (await this.db.query(`SELECT ${listColumns},a.name AS driver,v.state AS verification,t.seats-${peakLoad} AS available,${driverRatingColumns}
+    return (await this.db.query(`SELECT ${listColumns},a.name AS driver,v.state AS verification,t.seats-${peakLoad} AS available,${driverRatingColumns},${driverBadges}
       ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
       JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
       LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver'
@@ -166,14 +178,15 @@ export class ManagedTrips {
     const corridor = anchors.length ? `((${adjacent}) OR (t.route_bounds && $10::box AND t.route_bounds && $11::box))` : `(${adjacent})`;
     const capacity = value.pins ? `t.route->'lines' AS lines,COALESCE((SELECT jsonb_agg(to_jsonb(s))
       FROM (${reservedSegments} WHERE b.trip_id=t.id AND b.state='confirmed') s),'[]'::jsonb) AS reserved` : `t.seats-${peakLoad} AS available`;
-    const results = await this.db.query<{ lines?:Point[][]; reserved?:Segment[]; departure:Date; arrival:Date; id:string; seats:number; fare_minor:number }>(`SELECT ${listColumns},
-      a.name AS driver,v.state AS verification,${capacity},${driverRatingColumns}
+    const results = await this.db.query<{ lines?:Point[][]; reserved?:Segment[]; departure:Date; arrival:Date; id:string; seats:number; fare_minor:number; state:string; progress_mm:number|string; checked_at:Date }>(`SELECT ${listColumns},
+      a.name AS driver,v.state AS verification,${capacity},${driverRatingColumns},${driverBadges},t.progress_mm,clock_timestamp() AS checked_at
       ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
       JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
       LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver'
       WHERE ${value.pins ? `t.arrival >= $2 AND ${corridor}` : 't.departure >= $2'}
-      AND t.departure < $3 AND t.departure>clock_timestamp()
-      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active' AND NOT owner.driver_suspended
+      AND t.departure < $3 AND ((t.state='published' AND t.departure>clock_timestamp())
+        ${value.pins ? "OR (t.state='active' AND t.arrival>clock_timestamp())" : ''})
+      AND t.driver_id<>$1 AND owner.state='active' AND NOT owner.driver_suspended
       AND ${usableVehicle} AND v.revision=t.verification_revision AND ${usableEndpoints}
       AND ($7::text IS NULL OR t.country_code=$7)
       AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
@@ -181,12 +194,13 @@ export class ManagedTrips {
       AND ${value.pins ? 't.seats' : `t.seats-${peakLoad}`} >=$4 AND ${visible}
       ORDER BY t.departure ${latestFirst?'DESC':'ASC'},t.id LIMIT $5 OFFSET $6`,
     [actor.id,start,end,value.seats,count+1,offset,value.country ?? null,...boxes]);
-    if (!value.pins) return { rides:results.rows.slice(0,pageSize),more:results.rows.length>pageSize,partial:false };
+    if (!value.pins) return { rides:results.rows.slice(0,pageSize).map(({progress_mm:_,checked_at:__,...ride})=>ride),more:results.rows.length>pageSize,partial:false };
     const pins = value.pins;
-    const matched = results.rows.slice(0,routeCandidates).flatMap(({ lines,reserved,...ride }) => {
+    const matched = results.rows.slice(0,routeCandidates).flatMap(({ lines,reserved,progress_mm,checked_at,...ride }) => {
       const result = lines ? matchRideRoute(lines,pins,samples) : null;
       if (!result || !lines) return [];
       const total = pathLength(lines);
+      if(!pickupAhead({...ride,progress_mm},result.range.pickup,total,checked_at))return [];
       const estimatedPickup = new Date(ride.departure.getTime() + result.range.pickup / 1000 / total *
         (ride.arrival.getTime()-ride.departure.getTime()));
       if (estimatedPickup < start || estimatedPickup >= end) return [];
@@ -225,7 +239,7 @@ export class ManagedTrips {
     const trip=(await this.db.query<Trip>('SELECT * FROM managed_trips WHERE id=$1',[id])).rows[0];
     if (!trip || trip.driver_id===actor.id) throw missing();
     await this.accessCommunity(this.db,actor.id,trip.community_id);
-    if (trip.state!=='published' || trip.departure<=await databaseTime(this.db)) throw missing();
+    if (!['published','active'].includes(trip.state)) throw missing();
     const lines=trip.route.lines;
     const baseline=routeMatch(lines,requested) ?? partialMatch(lines,requested,await this.searchRoute(actor,requested)) ??
       (proposed ? routeMatch(lines,proposed) : null);
@@ -234,12 +248,15 @@ export class ManagedTrips {
     const {rows:reserved}=await this.db.query<Segment & Row>(`${reservedSegments} WHERE b.trip_id=$1 AND b.state='confirmed'`,[id]);
     const routing:RoutingPort={route:(points)=>this.walkingRoute(actor,points)};
     const selected=await optimizeWalkingMeetings(lines,requested,baseline,trip.seats,seats,reserved,routing);
+    const refreshed=(await this.db.query<Trip>('SELECT * FROM managed_trips WHERE id=$1',[id])).rows[0];
+    if(!refreshed)throw missing();
+    await this.bookable(this.db,refreshed,actor.id,seats,selected.range);
     [selected.match.pickupLabel,selected.match.dropoffLabel]=await Promise.all([
       this.meetingLabel(actor,selected.match.pickup),this.meetingLabel(actor,selected.match.dropoff),
     ]);
     const total=pathLength(lines);
     selected.match.fareMinor=contributionForSegment(trip.fare_minor,(selected.range.dropoff-selected.range.pickup)/1000,total);
-    selected.match.estimatedPickup=new Date(trip.departure.getTime()+selected.range.pickup/1000/total*(trip.arrival.getTime()-trip.departure.getTime())).toISOString();
+    selected.match.estimatedPickup=new Date(refreshed.departure.getTime()+selected.range.pickup/1000/total*(refreshed.arrival.getTime()-refreshed.departure.getTime())).toISOString();
     const signed:SignedMeetingPlan={...selected,actorId:actor.id,tripId:id,expires:Date.now()+30*minute};
     const body=Buffer.from(JSON.stringify(signed)).toString('base64url');
     const signature=createHmac('sha256',this.pickupSecret).update('meeting-plan:'+body).digest('base64url');
@@ -275,12 +292,12 @@ export class ManagedTrips {
   }
 
   async view(actor: Actor, id: string) {
-    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification,${driverRatingColumns},
+    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification,${driverRatingColumns},${driverBadges},
       jsonb_build_array(p.lon,p.lat) AS pickup_point,jsonb_build_array(d.lon,d.lat) AS dropoff_point
        ${labels} JOIN people a ON a.id=t.driver_id JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
        JOIN managed_accounts owner ON owner.id=t.driver_id LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver' WHERE t.id=$2 AND
        (t.driver_id=$1 OR EXISTS (SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=$1)
-        OR (t.state='published' AND t.departure>clock_timestamp() AND ${visible} AND owner.state='active' AND NOT owner.driver_suspended
+        OR (((t.state='published' AND t.departure>clock_timestamp()) OR (t.state='active' AND t.arrival>clock_timestamp())) AND ${visible} AND owner.state='active' AND NOT owner.driver_suspended
           AND v.revision=t.verification_revision AND ${usableVehicle} AND ${usableEndpoints}
           AND EXISTS (SELECT 1 FROM managed_market_policy m WHERE m.open)))`, [actor.id,id])).rows[0];
     if (!details) throw missing();
@@ -289,6 +306,7 @@ export class ManagedTrips {
       CASE WHEN $2 THEN b.meeting_segment-'requestedPins' ELSE b.meeting_segment END AS meeting_segment,
       b.segment_start_mm,b.segment_end_mm,
       b.fare_minor,b.fare_ceiling_minor,b.fare_revision,b.fare_proposer,rr.rating AS given_rating,
+      ${paidMember('b.passenger_id')} AS passenger_member,
       COALESCE(pr.rating_count,0)::int AS passenger_rating_count,CASE WHEN pr.rating_count>0 THEN round(pr.rating_sum::numeric/pr.rating_count,1)::float8 END AS passenger_rating,
       CASE WHEN $2 AND b.state='confirmed' AND contact_trip.state IN ('published','active')
         AND contact_trip.arrival>clock_timestamp()-interval '4 hours' AND passenger.state='active' THEN passenger.ride_phone END AS passenger_phone
@@ -310,7 +328,7 @@ export class ManagedTrips {
     const itinerary=owner ? buildDriverItinerary({pickup:details.pickup_point as Point,dropoff:details.dropoff_point as Point,
       pickupLabel:String(pickup),dropoffLabel:String(dropoff),state,route:details.route,bookings:bookings as unknown as ManagedBooking[]}) : undefined;
     return { id, pickup, dropoff, departure, arrival, driver, seats, state, verification, fare_minor,currency,driver_id: details.driver_id, is_driver: owner,
-      driver_rating:details.driver_rating,driver_rating_count:details.driver_rating_count,
+      driver_rating:details.driver_rating,driver_rating_count:details.driver_rating_count,driver_member:details.driver_member,driver_verified:details.driver_verified,
       country_code:details.country_code,bookings, ...vehicle, ...driverContact,
       ...(owner || confirmed ? { lines: details.route.lines,pickup_point:details.pickup_point,dropoff_point:details.dropoff_point,
         route_metres:details.route.metres,route_seconds:details.route.seconds } : {}),
@@ -364,7 +382,7 @@ export class ManagedTrips {
     if (action === 'request') {
       await this.membershipGuard?.(actor,tx);
       const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional(),requestedPins:ridePins.optional(),
-        meetingPlan:z.string().max(4096).optional(),fareMinor:minorAmount.optional() }).strict().parse(payload);
+        meetingPlan:z.string().max(4096).optional(),fareMinor:minorAmount.optional(),journeyDate:z.iso.date().optional() }).strict().parse(payload);
       await this.checkOpen(tx);
       const trip = await this.trip(tx,value.id);
       if (trip.driver_id === actor.id) throw forbidden();
@@ -377,6 +395,12 @@ export class ManagedTrips {
         segment.match.dropoffDistance=Math.round(metresBetween(requested.dropoff,segment.match.dropoff));
       }
       await this.bookable(tx,trip,actor.id,value.seats,segment?.range || fullRide);
+      await this.checkOverlap(tx,actor.id,trip.departure,trip.arrival);
+      const groupPins=segment?.match.requestedPins;
+      const requestGroup=value.journeyDate&&groupPins?createHash('sha256').update(JSON.stringify([value.journeyDate,
+        groupPins.pickup.map(coordinate=>coordinate.toFixed(4)),groupPins.dropoff.map(coordinate=>coordinate.toFixed(4))])).digest('hex'):null;
+      if(requestGroup&&(await tx.query("SELECT 1 FROM managed_trip_bookings WHERE passenger_id=$1 AND request_group=$2 AND state='confirmed' LIMIT 1",[actor.id,requestGroup])).rows.length)
+        throw blocked('You already have a confirmed ride for this journey.');
       const existing = (await tx.query<Booking>('SELECT * FROM managed_trip_bookings WHERE trip_id=$1 AND passenger_id=$2', [trip.id,actor.id])).rows[0];
       if (existing && existing.state !== 'cancelled') throw blocked('You already have a request for this ride.');
       if (!existing && (await tx.query<{ count: number }>(
@@ -389,15 +413,15 @@ export class ManagedTrips {
       if (!trip.fare_minor && offer>0) throw blocked('This ride was listed as free.');
       const revision=(existing?.fare_revision ?? 0)+1;
       await tx.query(`INSERT INTO managed_trip_bookings(id,trip_id,passenger_id,seats,meeting_segment,segment_start_mm,segment_end_mm,
-        fare_minor,fare_ceiling_minor,fare_revision,fare_proposer)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'passenger') ON CONFLICT (trip_id,passenger_id) DO UPDATE
+        fare_minor,fare_ceiling_minor,fare_revision,fare_proposer,request_group)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'passenger',$11) ON CONFLICT (trip_id,passenger_id) DO UPDATE
         SET state='pending',seats=EXCLUDED.seats,meeting_segment=EXCLUDED.meeting_segment,
         segment_start_mm=EXCLUDED.segment_start_mm,segment_end_mm=EXCLUDED.segment_end_mm,
-        fare_minor=EXCLUDED.fare_minor,fare_ceiling_minor=EXCLUDED.fare_ceiling_minor,fare_revision=EXCLUDED.fare_revision,fare_proposer='passenger'`,
+        fare_minor=EXCLUDED.fare_minor,fare_ceiling_minor=EXCLUDED.fare_ceiling_minor,fare_revision=EXCLUDED.fare_revision,fare_proposer='passenger',request_group=EXCLUDED.request_group`,
       [id,trip.id,actor.id,value.seats,segment && JSON.stringify(segment.match),segment?.range.pickup ?? null,segment?.range.dropoff ?? null,
-        offer,listed,revision]);
+        offer,listed,revision,requestGroup]);
       if (trip.fare_minor>0) await this.recordFare(tx,id,revision,actor.id,offer);
-      await managedEvent(tx,'ManagedSeatRequested',trip.id,[trip.driver_id]);
+      await managedEvent(tx,trip.state==='active'?'ManagedActiveSeatRequested':'ManagedSeatRequested',trip.id,[trip.driver_id]);
       return { id };
     }
     if (action==='counter-fare' || action==='accept-fare') {
@@ -410,13 +434,13 @@ export class ManagedTrips {
       const party=actor.id===trip.driver_id ? 'driver' : actor.id===booking.passenger_id ? 'passenger' : null;
       if (!party) throw missing();
       await this.checkOpen(tx);
-      if (trip.fare_minor===0 || booking.state!=='pending' || trip.state!=='published' || booking.fare_revision!==value.revision ||
+      if (trip.fare_minor===0 || booking.state!=='pending' || !['published','active'].includes(trip.state) || booking.fare_revision!==value.revision ||
         booking.fare_proposer===party) throw blocked('Refresh the current offer before responding.');
       await this.bookable(tx,trip,booking.passenger_id,booking.seats,{
         pickup:booking.segment_start_mm ?? fullRide.pickup,dropoff:booking.segment_end_mm ?? fullRide.dropoff });
       if (action==='accept-fare') {
         if (value.fareMinor!==undefined) throw blocked('Accept the currently displayed offer.');
-        await this.confirmFare(tx,trip,booking,party==='driver' ? booking.passenger_id : trip.driver_id);
+        await this.confirmBooking(tx,trip,booking,party==='driver' ? booking.passenger_id : trip.driver_id);
       } else {
         if (value.fareMinor===undefined || value.fareMinor===booking.fare_minor)
           throw blocked('Choose a different price per seat.');
@@ -441,29 +465,30 @@ export class ManagedTrips {
         if (trip.state !== 'active' || booking.state !== 'confirmed' || !booking.picked_up_at)
           throw blocked('Verify pickup before marking this passenger as dropped off.');
         await tx.query("UPDATE managed_trip_bookings SET state='completed',dropped_off_at=clock_timestamp() WHERE id=$1",[id]);
+        await tx.query('UPDATE managed_trips SET progress_mm=GREATEST(progress_mm,$2) WHERE id=$1',[trip.id,booking.segment_end_mm??Math.floor(pathLength(trip.route.lines)*1000)]);
         await closeRideAlerts(tx,trip,booking);
         await managedEvent(tx,'ManagedPassengerDroppedOff',trip.id,[booking.passenger_id]);
       } else if (action === 'cancel-booking') {
         if (booking.passenger_id !== actor.id) throw missing();
         const scheduled=trip.state==='published' && ['pending','confirmed'].includes(booking.state);
-        const unboarded=trip.state==='active' && booking.state==='confirmed' && !booking.picked_up_at;
+        const unboarded=trip.state==='active' && ['pending','confirmed'].includes(booking.state) && !booking.picked_up_at;
         if (!scheduled && !unboarded) throw blocked('Contact safety support about an onboard or closed ride.');
         await tx.query("UPDATE managed_trip_bookings SET state='cancelled' WHERE id=$1", [id]);
         if(trip.state==='published')await enqueueRideAlertScan(tx,trip.id);
         await managedEvent(tx,'ManagedBookingCancelled',trip.id,[trip.driver_id]);
       } else {
         if (trip.driver_id !== actor.id) throw missing();
-        if (booking.state !== 'pending' || trip.state !== 'published') throw blocked('This request has already been decided.');
+        if (booking.state !== 'pending' || !['published','active'].includes(trip.state)) throw blocked('This request has already been decided.');
         if (action === 'accept') {
           if (trip.fare_minor>0) throw blocked('Accept the displayed contribution offer to confirm this booking.');
           await this.checkOpen(tx);
           await this.bookable(tx,trip,booking.passenger_id,booking.seats,{
             pickup:booking.segment_start_mm ?? fullRide.pickup,dropoff:booking.segment_end_mm ?? fullRide.dropoff });
-          await this.checkOverlap(tx,booking.passenger_id,trip.departure,trip.arrival);
+          await this.confirmBooking(tx,trip,booking,booking.passenger_id);
+        } else {
+          await tx.query("UPDATE managed_trip_bookings SET state='declined' WHERE id=$1",[id]);
+          await managedEvent(tx,'ManagedBookingDeclined',trip.id,[booking.passenger_id]);
         }
-        await tx.query('UPDATE managed_trip_bookings SET state=$2 WHERE id=$1', [id,action === 'accept' ? 'confirmed' : 'declined']);
-        if(action==='accept')await closeRideAlerts(tx,trip,booking);
-        await managedEvent(tx,action === 'accept' ? 'ManagedBookingConfirmed' : 'ManagedBookingDeclined',trip.id,[booking.passenger_id]);
       }
       return { id };
     }
@@ -488,8 +513,8 @@ export class ManagedTrips {
       for (const participant of [actor.id,...confirmed.map(row => row.passenger_id)])
         await this.checkOverlap(tx,participant,start,arrival,id);
       const sharingId=randomUUID();
-      await tx.query("UPDATE managed_trips SET state='active',departure=$2,arrival=$3,sharing_epoch=$4 WHERE id=$1", [id,start,arrival,sharingId]);
-      const pending=(await tx.query<{passenger_id:string}>("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending' RETURNING passenger_id", [id])).rows;
+      await tx.query("UPDATE managed_trips SET state='active',departure=$2,arrival=$3,sharing_epoch=$4,progress_mm=0 WHERE id=$1", [id,start,arrival,sharingId]);
+      const pending=(await tx.query<{passenger_id:string}>("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending' AND COALESCE(segment_start_mm,0)=0 RETURNING passenger_id", [id])).rows;
       if (confirmed.length) await managedEvent(tx,'ManagedTripStarted',id,confirmed.map(row=>row.passenger_id));
       if (pending.length) await managedEvent(tx,'ManagedBookingDeclined',id,pending.map(row=>row.passenger_id));
       return {id,sharingId};
@@ -501,6 +526,8 @@ export class ManagedTrips {
         WHERE trip_id=$1 AND state='confirmed' RETURNING *`, [id])).rows;
       for(const booking of finished.sort((a,b)=>a.passenger_id.localeCompare(b.passenger_id)))await closeRideAlerts(tx,trip,booking);
       if(finished.length) await managedEvent(tx,'ManagedTripCompleted',id,finished.map(row=>row.passenger_id));
+      const pending=(await tx.query<{passenger_id:string}>("UPDATE managed_trip_bookings SET state='declined' WHERE trip_id=$1 AND state='pending' RETURNING passenger_id",[id])).rows;
+      if(pending.length)await managedEvent(tx,'ManagedBookingDeclined',id,pending.map(row=>row.passenger_id));
       await tx.query('DELETE FROM managed_trip_location WHERE trip_id=$1', [id]);
     } else if (action === 'share-start') {
       if (trip.state !== 'active') throw blocked('Start the ride before sharing your location.');
@@ -533,6 +560,10 @@ export class ManagedTrips {
         AND managed_trip_location.received_at<=clock_timestamp()-interval '4 seconds' RETURNING trip_id`,
       [id,...value.point,value.accuracy,captured]);
       const accepted=Boolean(result.rows.length);
+      if(accepted){
+        const nearest=projections(trip.route.lines,value.point,Math.max(50,value.accuracy)).sort((a,b)=>a.metresFromPath-b.metresFromPath||a.progress-b.progress)[0];
+        if(nearest)await tx.query('UPDATE managed_trips SET progress_mm=$2 WHERE id=$1 AND progress_mm<$2',[id,Math.floor(nearest.progress*1000)]);
+      }
       if(!accepted||!previous)return {accepted};
       const stops=(await tx.query<{start:number|string|null;end:number|string|null}>(`SELECT segment_start_mm AS start,segment_end_mm AS end FROM managed_trip_bookings
         WHERE trip_id=$1 AND state IN ('confirmed','completed')`,[id])).rows.flatMap(row=>[row.start,row.end]).filter(value=>value!==null).map(value=>Number(value)/1000);
@@ -592,6 +623,7 @@ export class ManagedTrips {
           FROM managed_trip_bookings WHERE trip_id=$1 AND state='confirmed' AND picked_up_at IS NOT NULL`,[trip.id]);
         if (occupancy.used + booking.seats > trip.seats) throw blocked('Record a drop-off before picking up this passenger.');
         await tx.query('UPDATE managed_trip_bookings SET picked_up_at=clock_timestamp() WHERE id=$1',[id]);
+        await tx.query('UPDATE managed_trips SET progress_mm=GREATEST(progress_mm,$2) WHERE id=$1',[trip.id,booking.segment_start_mm??0]);
         await managedEvent(tx,'ManagedPassengerPickedUp',trip.id,[booking.passenger_id]);
       }
       else await tx.query('UPDATE managed_trip_bookings SET pickup_attempts=pickup_attempts+1 WHERE id=$1',[id]);
@@ -609,11 +641,21 @@ export class ManagedTrips {
     await tx.query('INSERT INTO managed_fare_offers(booking_id,revision,actor_id,amount_minor) VALUES ($1,$2,$3,$4)',
       [id,revision,actorId,amount]);
   }
-  private async confirmFare(tx:DatabaseQuery,trip:Trip,booking:Booking,recipient:string) {
+  private async confirmBooking(tx:DatabaseQuery,trip:Trip,booking:Booking,recipient:string) {
     await this.checkOverlap(tx,booking.passenger_id,trip.departure,trip.arrival);
     await tx.query("UPDATE managed_trip_bookings SET state='confirmed' WHERE id=$1",[booking.id]);
     await closeRideAlerts(tx,trip,booking);
     await managedEvent(tx,'ManagedBookingConfirmed',trip.id,[recipient]);
+    if(trip.state==='active')await managedEvent(tx,'ManagedJourneyUpdated',trip.id,[trip.driver_id]);
+    const alternatives=(await tx.query<{trip_id:string;driver_id:string}>(`UPDATE managed_trip_bookings b SET state='cancelled'
+      FROM managed_trips t WHERE b.trip_id=t.id AND b.passenger_id=$1 AND b.state='pending' AND b.trip_id<>$2
+      AND t.state IN ('published','active') AND ((b.request_group IS NOT NULL AND b.request_group=$5)
+        OR (t.departure<$4::timestamptz+interval '10 minutes' AND t.arrival>$3::timestamptz-interval '10 minutes')) RETURNING b.trip_id,t.driver_id`,
+    [booking.passenger_id,trip.id,trip.departure,trip.arrival,booking.request_group])).rows;
+    for(const alternative of alternatives){
+      await managedEvent(tx,'ManagedAlternativeCancelled',alternative.trip_id,[booking.passenger_id]);
+      await managedEvent(tx,'ManagedBookingCancelled',alternative.trip_id,[alternative.driver_id]);
+    }
   }
   private async trip(tx: DatabaseQuery, id: string) {
     const result = (await tx.query<Trip>('SELECT * FROM managed_trips WHERE id=$1 FOR UPDATE', [id])).rows[0];
@@ -652,7 +694,7 @@ export class ManagedTrips {
   private async bookable(tx: DatabaseQuery, trip: Trip, actor: string, seats: number, range:SeatRange) {
     await this.accessCommunity(tx,actor,trip.community_id);
     await this.accessCommunity(tx,trip.driver_id,trip.community_id);
-    if (trip.state !== 'published' || trip.departure <= await databaseTime(tx)) throw blocked('This departure has closed.');
+    if (!pickupAhead(trip,range.pickup,trip.state==='active'?pathLength(trip.route.lines):0,await databaseTime(tx))) throw blocked('This pickup has already passed or the ride has closed. Search again.');
     if (!(await tx.query("SELECT 1 FROM managed_accounts WHERE id=$1 AND state='active'", [actor])).rows.length) throw forbidden();
     const vehicle = await this.validVehicle(tx,trip.driver_id,trip.arrival,trip.seats);
     if (vehicle.revision !== trip.verification_revision) throw blocked('Driver or vehicle verification changed.');

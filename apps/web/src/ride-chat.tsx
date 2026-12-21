@@ -20,7 +20,7 @@ export function RideChat({data}:{data:Bootstrap}){
   if(!data.actor)return <Navigate to={'/auth?next='+encodeURIComponent('/trip/'+id+'/chat')} replace/>;
   const closed=query.error instanceof ApiError&&[403,404].includes(query.error.status);
   const messages=[...new Map([...older,...(query.data?.messages??[])].map(item=>[item.id,item])).values()];
-  return <><PageTitle title="Ride chat" description="Private conversation with the driver and confirmed passengers." action={<Link className="secondary" to={'/trip/'+id}>Ride details</Link>}/>
+  return <><PageTitle title="Ride chat" description="Private conversation with confirmed participants. Messages are deleted when the ride ends." action={<Link className="secondary" to={'/trip/'+id}>Ride details</Link>}/>
     <section className="panel ride-chat">
       {closed?<div className="chat-empty"><ChatCircle size={32} weight="duotone"/><p>This ride chat has ended or is unavailable to your account.</p></div>:<>
         <Failure value={error||query.error?.message}/>

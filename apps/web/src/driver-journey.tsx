@@ -42,10 +42,13 @@ export function DriverJourney({trip,current,prompt,onPrompted,traffic,children}:
 function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic,children}:{trip:ManagedTrip;itinerary:DriverItinerary;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null;children?:ReactNode}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [initial,setInitial]=useState(false);
+  const [updated,setUpdated]=useState(false);
   const [mode,setMode]=useState(()=>preference(trip.id,suggestedNavigationMode(trip.vehicle_type,trip.seats)));
   const [launched,setLaunched]=useState<Launch|null>(()=>rememberedLaunch(trip.id));
   const [clock,setClock]=useState(Date.now);
   const active=trip.state==='active';
+  const confirmedIds=useMemo(()=>itinerary.stops.flatMap(stop=>stop.actions.filter(action=>action.kind==='pickup').map(action=>action.bookingId)).sort(),[itinerary]);
+  const previousPassengers=useRef<string[]|null>(null);
   const segments=useMemo(()=>routeSegments(trip.lines??[]),[trip.lines]);
   const remaining=useMemo(()=>remainingJourney(itinerary,trip.lines??[],current,segments),[itinerary,trip.lines,segments,current?.[0],current?.[1]]);
   const startFraction=itinerary.pathMetres>0?remaining.progress/itinerary.pathMetres:0;
@@ -70,10 +73,20 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic,child
     if(!prompt||!active)return;
     let shown=false;
     try {const key='safar-navigation-prompt:'+trip.id;shown=!!sessionStorage.getItem(key);sessionStorage.setItem(key,'shown');}catch{/* Optional storage. */}
-    if(!shown){setInitial(true);dialog.current?.showModal();}
+    if(!shown){setInitial(true);setUpdated(false);if(!dialog.current?.open)dialog.current?.showModal();}
     onPrompted();
   },[prompt,active,trip.id,onPrompted]);
-  function open() {setInitial(false);dialog.current?.showModal();}
+  useEffect(()=>{
+    const key='safar-journey-passengers:'+trip.id;
+    let previous=previousPassengers.current;
+    try{if(!previous){const saved:unknown=JSON.parse(sessionStorage.getItem(key)||'null');if(Array.isArray(saved)&&saved.every(value=>typeof value==='string'))previous=saved;}
+      sessionStorage.setItem(key,JSON.stringify(confirmedIds));}catch{/* Optional storage. */}
+    previousPassengers.current=confirmedIds;
+    if(active&&previous&&confirmedIds.some(id=>!previous.includes(id))){
+      setInitial(false);setUpdated(true);if(!dialog.current?.open)dialog.current?.showModal();
+    }
+  },[active,confirmedIds,trip.id]);
+  function open() {setInitial(false);setUpdated(changed);if(!dialog.current?.open)dialog.current?.showModal();}
   function changeMode(value:NavigationMode){setMode(value);try{localStorage.setItem('safar-navigation-mode:'+trip.id,value);}catch{/* Optional storage. */}}
   function recordLaunch(end:ItineraryStop) {
     const value={version:itinerary.version,end:end.id};setLaunched(value);
@@ -107,8 +120,8 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic,child
     </>}
     {!active&&<details className="journey-timeline"><summary>Full itinerary <ChevronDown size={16} aria-hidden="true"/></summary>{itineraryList}</details>}
     <dialog ref={dialog} className="navigation-dialog journey-sheet" aria-labelledby="driver-navigation-title">
-      <h2 id="driver-navigation-title">{initial?'Your journey is ready':'Journey navigation'}</h2>
-      <p>{initial?'Your confirmed passenger stops are included in your planned journey.':'Open your remaining committed stops in Google Maps.'}</p>
+      <h2 id="driver-navigation-title">{updated?'Your journey plan has been updated':initial?'Your journey is ready':'Journey navigation'}</h2>
+      {updated?<><p>A new confirmed passenger or updated stop is included in your itinerary.</p><p className="journey-update-message"><Check size={20} weight="bold"/> <strong>Your original RideNSync route is preserved.</strong> Reopen Google Maps to include your updated stops when you can safely do so.</p></>:<p>{initial?'Your confirmed passenger stops are included in your planned journey.':'Open your remaining committed stops in Google Maps.'}</p>}
       <dl className="journey-sheet-stats"><div><dt>Remaining stops</dt><dd>{remaining.stops.length}</dd></div><div><dt>Confirmed passengers</dt><dd>{itinerary.confirmedPassengers}</dd></div>
         <div><dt>Planned added distance</dt><dd>0 km</dd></div><div><dt>Estimated stop time</dt><dd>{duration(remaining.dwellSeconds)}</dd></div></dl>
       {sections.length>1&&sectionEnd&&<p className="notice">This section includes {section.length} stops and ends at {stopLocation(sectionEnd)}. All later stops remain in your itinerary.</p>}

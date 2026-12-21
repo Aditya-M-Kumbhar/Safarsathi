@@ -39,6 +39,73 @@ before(async () => {
 });
 after(async () => { if (db) await db.close(); });
 
+test('in-progress rides accept pickups ahead, cancel alternatives atomically and delete ended chats',async t=>{
+  const people=Array.from({length:6},(_,i):Actor=>({id:randomUUID(),name:'Synthetic active ride '+i,verified:false}));
+  const [driver,otherDriver,passenger,racer,late,declined]=people;
+  await db.query('INSERT INTO people(id,name) SELECT id,name FROM jsonb_to_recordset($1::jsonb) AS p(id uuid,name text)',[JSON.stringify(people)]);
+  await db.query('INSERT INTO managed_accounts(id) SELECT unnest($1::uuid[])',[people.map(person=>person.id)]);
+  const route:RoutingPort={async route(points){return {metres:120000,seconds:18000,legs:[],lines:[points]};}};
+  const journeys=new ManagedTrips(db,market,()=>route,'synthetic-active-key');
+  const cmd=<T>(actor:Actor,action:string,payload:unknown)=>market.mutate(actor,randomUUID(),'managed/'+action,payload,tx=>journeys.command(tx,actor,action,payload)) as Promise<T>;
+  for(const [index,actor] of [driver,otherDriver].entries())await db.transaction(tx=>drivers.submit(tx,actor,{vehicle:'Synthetic on-route car',plate:'ACTIVE'+index,seats:4}));
+  const policy={open:true,reference:'Synthetic active booking test'};
+  await db.transaction(tx=>drivers.availability(tx,ops,policy));
+  t.after(async()=>{await db.transaction(tx=>drivers.availability(tx,ops,{...policy,open:false}));});
+  const start:Point=[73.8,18.53],middle:Point=[74.52,18.53],end:Point=[75,18.53];
+  const details={pickup:{label:'Original origin',point:start},dropoff:{label:'Original destination',point:end},seats:4,community:null,country:'in'};
+  const active=await journeys.publish(driver,randomUUID(),{...details,departure:future(1)});
+  const alternative=await journeys.publish(otherDriver,randomUUID(),{...details,departure:future(8)});
+  t.after(async()=>{await db.query("UPDATE managed_trips SET state='cancelled' WHERE id=ANY($1::uuid[]) AND state IN ('published','active')",[[active.id,alternative.id]]);});
+  for(const account of [driver,passenger]){
+    const subscription='sub_'+randomUUID().replaceAll('-','');
+    await db.query("INSERT INTO billing_subscriptions(provider_id,account_id,plan_id,state) VALUES ($1,$2,'plan_fixture','active')",[subscription,account.id]);
+    await db.query("INSERT INTO billing_payments(payment_id,invoice_id,provider_id,amount_minor,currency,period_start,period_end,paid_at) VALUES ($1,$2,$3,3000,'INR',clock_timestamp()-interval '1 day',clock_timestamp()+interval '29 days',clock_timestamp())",['pay_'+subscription,'inv_'+subscription,subscription]);
+  }
+  const started=await cmd<{sharingId:string}>(driver,'start',active);
+  await db.query("UPDATE managed_trips SET departure=clock_timestamp()-interval '2 hours 15 minutes',arrival=clock_timestamp()+interval '2 hours 45 minutes' WHERE id=$1",[active.id]);
+  const pins={pickup:middle,dropoff:end},date=new Date(Date.now()+45*60000).toISOString().slice(0,10);
+  const found=await journeys.search(passenger,{date,timeZone:'UTC',seats:1,pins,country:'in'});
+  assert.ok(!Array.isArray(found));
+  const match=found.rides.find(ride=>ride.id===active.id);
+  assert.equal(match?.state,'active');
+  assert.ok(match&&'driver_member' in match&&match.driver_member===true);
+  assert.ok(match&&'match' in match&&match.match.estimatedPickup&&Date.parse(match.match.estimatedPickup)>Date.now());
+  await assert.rejects(cmd(passenger,'request',{id:active.id,seats:1,pins:{pickup:start,dropoff:end}}),{status:409});
+  const plan=await journeys.meetingPlan(passenger,active.id,{requested:pins,seats:1});
+  const request=await cmd<{id:string}>(passenger,'request',{id:active.id,seats:1,meetingPlan:plan.token,journeyDate:date});
+  const other=await cmd<{id:string}>(passenger,'request',{id:alternative.id,seats:1,pins,journeyDate:date});
+  await cmd(driver,'accept',request);
+  await assert.rejects(cmd(otherDriver,'accept',other),{status:409});
+  assert.equal((await journeys.view(passenger,alternative.id)).bookings[0].state,'cancelled');
+  assert.equal((await journeys.view(driver,active.id)).bookings.find(item=>item.id===request.id)?.passenger_member,true);
+  assert.equal((await journeys.view(driver,active.id)).itinerary?.stops[0].label,'Original origin');
+  assert.equal((await journeys.view(driver,active.id)).itinerary?.stops.at(-1)?.label,'Original destination');
+  assert.ok((await journeys.view(driver,active.id)).itinerary?.stops.some(stop=>stop.actions.some(action=>action.bookingId===request.id&&action.kind==='pickup')));
+  const raceRequests=await Promise.all([active, alternative].map(trip=>cmd<{id:string}>(racer,'request',{id:trip.id,seats:1,pins,journeyDate:date})));
+  const winners=await Promise.allSettled([cmd(driver,'accept',raceRequests[0]),cmd(otherDriver,'accept',raceRequests[1])]);
+  assert.equal(winners.filter(result=>result.status==='fulfilled').length,1);
+  const decline=await cmd<{id:string}>(declined,'request',{id:active.id,seats:1,pins,journeyDate:date});
+  await cmd(driver,'decline',decline);
+  const lateBooking=await cmd<{id:string}>(late,'request',{id:active.id,seats:1,pins,journeyDate:date});
+  await journeys.updateLocation(driver,active.id,{sharingId:started.sharingId,point:[74.8,18.53],accuracy:15,capturedAt:new Date().toISOString()});
+  await assert.rejects(cmd(driver,'accept',lateBooking),{status:409});
+  const afterPass=await journeys.search(late,{date,timeZone:'UTC',seats:1,pins,country:'in'});
+  assert.ok(!Array.isArray(afterPass));assert.ok(!afterPass.rides.some(ride=>ride.id===active.id));
+  const chat=new RideInteractions(db);
+  await chat.send(passenger,active.id,randomUUID(),{message:'Synthetic pickup details'});
+  await cmd(driver,'finish',active);
+  assert.equal((await db.query('SELECT 1 FROM managed_chat_messages WHERE trip_id=$1',[active.id])).rows.length,0);
+  assert.equal((await journeys.view(passenger,active.id)).state,'completed');
+  assert.equal((await journeys.view(late,active.id)).bookings[0].state,'declined');
+  assert.ok(!(await notifications(db,driver.id)).some(item=>item.kind==='ManagedRideChatMessage'&&item.target_id===active.id));
+  await dispatchNotifications(db,200);
+  assert.ok((await notifications(db,driver.id)).some(item=>item.kind==='ManagedActiveSeatRequested'&&item.target_id===active.id));
+  assert.ok((await notifications(db,driver.id)).some(item=>item.kind==='ManagedJourneyUpdated'&&item.target_id===active.id));
+  assert.ok((await notifications(db,passenger.id)).some(item=>item.kind==='ManagedAlternativeCancelled'&&item.target_id===alternative.id));
+  assert.ok((await notifications(db,declined.id)).some(item=>item.kind==='ManagedBookingDeclined'&&item.target_id===active.id));
+  await cmd(otherDriver,'cancel-trip',alternative);
+});
+
 test('a pending driver sets a local per-seat price and each passenger negotiates independently', async t => {
   const driver=crew[103], passengers=crew.slice(10,15);
   const cmd=<T>(actor:Actor,action:string,payload:unknown) =>
@@ -538,6 +605,8 @@ test('ride chat, mutual ratings, private concern evidence and driver suspension 
   await trips.recordPickup(driver,booking.id,{code:code.code});
   await command(driver,'finish',ride);
   await assert.rejects(interactions.chat(passenger,ride.id),{status:404});
+  assert.equal((await db.query('SELECT 1 FROM managed_chat_messages WHERE trip_id=$1',[ride.id])).rows.length,0);
+  assert.ok(!(await notifications(db,passenger.id)).some(item=>item.kind==='ManagedRideChatMessage'&&item.target_id===ride.id));
   await assert.rejects(interactions.send(driver,ride.id,randomUUID(),{message:'Closed'}),{status:404});
   await interactions.rate(passenger,booking.id,{rating:5});
   await interactions.rate(driver,booking.id,{rating:4});
