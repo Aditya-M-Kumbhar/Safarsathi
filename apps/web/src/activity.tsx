@@ -6,7 +6,7 @@ import type { Booking, Ride } from '../../../packages/contracts/index.ts';
 import { api, type Bootstrap, type MyRides } from './api.ts';
 import { JourneyMap } from './map.tsx';
 import { Empty, Failure, formatDate, name, PageTitle, useCommand } from './ui.tsx';
-import { BrowserAlertControl,notificationText,useRideNotifications } from './ride-notifications.tsx';
+import { BrowserAlertControl,notificationText,notificationDestination,notificationAction,useRideNotifications } from './ride-notifications.tsx';
 import { BrandLoading } from './loading.tsx';
 function Updates({ actor }: { actor: string }) {
   const client = useQueryClient();
@@ -16,7 +16,7 @@ function Updates({ actor }: { actor: string }) {
     {items.data?.map(item => <article key={item.event_id} className="ride-row notification-row">
       <div><h3>{notificationText[item.kind] || 'Ride update'}</h3><p>{formatDate(item.created_at)}{item.read_at ? '' : ' · Unread'}</p></div>
       {item.kind.startsWith('Booking') && <Link className="text-link" to={'/bookings/' + item.target_id}>Open booking</Link>}
-      {item.kind.startsWith('Managed') && <Link className="text-link" to={'/trip/' + item.target_id}>Open ride</Link>}
+      {item.kind.startsWith('Managed') && <Link className="text-link" to={notificationDestination(item)}>{notificationAction(item)}</Link>}
       {!item.read_at && <button className="secondary" onClick={async () => {
         setFailure('');
         try { await api('notifications/' + item.event_id + '/read', {}); await client.invalidateQueries({ queryKey: ['notifications', actor] }); }

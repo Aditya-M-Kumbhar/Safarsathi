@@ -53,3 +53,5 @@ GitHub Actions is configured to repeat integration tests with a PostGIS service.
 Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/runbooks/pilot.md) before enabling real services.
 
 - Migration 019 adds private encrypted driver document uploads, optional masked Aadhaar and a driver photo. Admin review compares the file revision against the review queue, and the driver remains eligible to publish while pending. See [driver document storage](docs/runbooks/driver-documents.md). Tests use synthetic files and provider responses. Production bucket provisioning and real account end-to-end verification are separate evidence.
+
+- Migration 020 ranks route searches by estimated ordered shared-road coverage and adds private ride alerts for empty route searches. Alerts use stored route samples and the existing outbox on publication or newly freed seats, are limited to five active searches per account, expire after seven days or the requested day ends, and are removed when the corresponding booking confirms or completes. See [ride alert operations](docs/runbooks/ride-alerts.md).

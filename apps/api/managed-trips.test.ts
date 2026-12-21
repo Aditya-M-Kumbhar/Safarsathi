@@ -436,3 +436,57 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await cmd(ops,'retire-point',lastRetirement,tx => drivers.retirePoint(tx,ops,lastRetirement));
   assert.equal((await drivers.settings(ops)).open,true);
 });
+
+test('saved ride alerts are private, deduplicated, expire, and stop when a matching booking confirms',async()=>{
+  const {listRideAlerts,expireRideAlerts}=await import('./ride-alerts.ts');
+  const passenger:Actor={id:randomUUID(),name:'Synthetic alert passenger',verified:false};
+  const driver:Actor={id:randomUUID(),name:'Synthetic alert driver',verified:false};
+  const nextDriver:Actor={id:randomUUID(),name:'Synthetic next driver',verified:false};
+  for(const item of [passenger,driver,nextDriver]){
+    await db.query('INSERT INTO people(id,name) VALUES ($1,$2)',[item.id,item.name]);await db.query('INSERT INTO managed_accounts(id) VALUES ($1)',[item.id]);
+  }
+  for(const [item,plate] of [[driver,'MH12ALERT1'],[nextDriver,'MH12ALERT2']] as const){
+    const vehicle={vehicle:'Synthetic alert vehicle',plate,seats:2};
+    await market.mutate(item,randomUUID(),'managed/submit-vehicle',vehicle,tx=>drivers.submit(tx,item,vehicle));
+  }
+  await db.query('UPDATE managed_market_policy SET open=true WHERE singleton');
+  const pickup:Point=[76.1,19.2],dropoff:Point=[76.2,19.2];
+  const pins={pickup,dropoff};const travel=future(48);const date=travel.slice(0,10);
+  const request={date,timeZone:'UTC',seats:1,pins,remember:true,country:'in',alertLabels:{pickup:'Synthetic origin',dropoff:'Synthetic destination'}};
+  const result=await trips.search(passenger,request);assert.ok(!Array.isArray(result));assert.equal(result.rides.length,0);assert.ok('alert' in result&&result.alert);
+  const alerts=await listRideAlerts(db,passenger.id);assert.equal(alerts.length,1);assert.equal((await listRideAlerts(db,driver.id)).length,0);
+  await trips.search(passenger,request);assert.equal((await listRideAlerts(db,passenger.id)).length,1);
+  const route={pickup:{label:'Synthetic pickup',point:pickup},dropoff:{label:'Synthetic dropoff',point:dropoff},departure:travel,seats:2,community:null,country:'in'};
+  const ride=await trips.publish(driver,randomUUID(),route);
+  const beforeCalls=roadCalls;await dispatchNotifications(db,100);assert.equal(roadCalls,beforeCalls);
+  const found=()=>notifications(db,passenger.id).then(items=>items.filter(item=>item.kind==='ManagedRideAlertFound'));
+  assert.equal((await found()).length,1);await dispatchNotifications(db,100);assert.equal((await found()).length,1);
+  const search=await trips.search(passenger,{...request,remember:false});assert.ok(!Array.isArray(search));assert.equal(search.rides[0].id,ride.id);assert.ok('match' in search.rides[0]);assert.equal(search.rides[0].match.matchPercent,100);
+  const command=<T>(actor:Actor,action:string,data:unknown)=>market.mutate(actor,randomUUID(),'managed/'+action,data,tx=>trips.command(tx,actor,action,data)) as Promise<T>;
+  const booking=await command<{id:string}>(passenger,'request',{id:ride.id,seats:1,pins});
+  await command(driver,'accept',{id:booking.id});assert.equal((await listRideAlerts(db,passenger.id)).length,0);
+  await trips.publish(nextDriver,randomUUID(),{...route,departure:future(49)});await dispatchNotifications(db,100);assert.equal((await found()).length,1);
+  const empty=await trips.search(passenger,{...request,date:future(96).slice(0,10)});assert.ok(!Array.isArray(empty)&&'alert' in empty&&empty.alert);
+  await db.query("UPDATE ride_alerts SET expires_at=clock_timestamp()-interval '1 minute' WHERE actor_id=$1",[passenger.id]);
+  await expireRideAlerts(db);await dispatchNotifications(db,100);
+  assert.equal((await listRideAlerts(db,passenger.id)).length,0);
+  assert.ok((await notifications(db,passenger.id)).some(item=>item.kind==='ManagedRideAlertExpired'));
+  const renewed=await trips.search(passenger,{...request,date:future(96).slice(0,10)});assert.ok(!Array.isArray(renewed)&&'alert' in renewed&&renewed.alert);
+});
+
+test('route matching ranks actual shared-road coverage before departure time',async()=>{
+  await db.query('UPDATE managed_market_policy SET open=true WHERE singleton');
+  const riders=Array.from({length:3},(_,i):Actor=>({id:randomUUID(),name:'Synthetic ranking '+i,verified:false}));
+  for(const item of riders){await db.query('INSERT INTO people(id,name) VALUES ($1,$2)',[item.id,item.name]);await db.query('INSERT INTO managed_accounts(id) VALUES ($1)',[item.id]);}
+  const [passenger,earlier,later]=riders;
+  for(const [item,plate] of [[earlier,'MH12RANK1'],[later,'MH12RANK2']] as const){const v={vehicle:'Synthetic rank car',plate,seats:2};await market.mutate(item,randomUUID(),'managed/submit-vehicle',v,tx=>drivers.submit(tx,item,v));}
+  const pickup:Point=[77.1,20.2],dropoff:Point=[77.2,20.2];
+  const rankTrips=new ManagedTrips(db,market,actor=>({async route(points){const lines:Point[][]=actor===earlier.id?[[pickup,[77.12,20.2],[77.13,20.225],[77.16,20.225],[77.17,20.2],dropoff]]:[points];return {metres:13000,seconds:1800,legs:[{metres:13000,seconds:1800}],lines};}}),'synthetic-rank-key');
+  const first=future(72);const input={pickup:{label:'Rank pickup',point:pickup},dropoff:{label:'Rank dropoff',point:dropoff},seats:2,community:null,country:'in'};
+  const low=await rankTrips.publish(earlier,randomUUID(),{...input,departure:first});
+  const high=await rankTrips.publish(later,randomUUID(),{...input,departure:new Date(Date.parse(first)+120000).toISOString()});
+  const results=await rankTrips.search(passenger,{date:first.slice(0,10),timeZone:'UTC',seats:1,country:'in',pins:{pickup,dropoff}});
+  assert.ok(!Array.isArray(results));assert.deepEqual(results.rides.map(ride=>ride.id),[high.id,low.id]);
+  assert.ok('match' in results.rides[0]&&'match' in results.rides[1]);
+  assert.equal(results.rides[0].match.matchPercent,100);assert.ok(results.rides[1].match.matchPercent!<100);
+});

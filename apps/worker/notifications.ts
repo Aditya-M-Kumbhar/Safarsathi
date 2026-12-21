@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Database, DatabaseQuery } from '../api/db.ts';
+import { scanRideAlerts } from '../api/ride-alerts.ts';
 
 type Event = { id: string; type: string; payload: unknown; created_at: Date; attempts: number; schema_version: number };
 type Audience = { sql: string; reference: string; explicitActors?: string[] };
@@ -8,6 +9,12 @@ function audience(event: Event): Audience | null {
   const payload = z.record(z.string(), z.unknown()).parse(event.payload);
   const identifier = (key: string) => z.uuid().parse(payload[key]);
   switch (event.type) {
+    case 'ManagedRideAlertFound':
+      return {reference:identifier('alertId'),sql:`SELECT a.actor_id FROM ride_alerts a JOIN managed_accounts m ON m.id=a.actor_id AND m.state='active'
+        WHERE a.id=$1 AND a.expires_at>clock_timestamp() AND EXISTS(SELECT 1 FROM ride_alert_matches rm JOIN managed_trips t ON t.id=rm.trip_id
+          WHERE rm.alert_id=a.id AND t.id=ANY($5::uuid[]) AND t.state='published' AND t.departure>clock_timestamp())`,explicitActors:[identifier('tripId')]};
+    case 'ManagedRideAlertExpired':
+      return {reference:identifier('alertId'),sql:'SELECT id AS actor_id FROM people WHERE id=ANY($5::uuid[])',explicitActors:[identifier('actorId')]};
     case 'ManagedSeatRequested':
     case 'ManagedFareOffered':
     case 'ManagedBookingConfirmed':
@@ -46,6 +53,15 @@ function audience(event: Event): Audience | null {
 }
 async function notify(tx: DatabaseQuery, event: Event) {
   if (event.schema_version !== 1) throw new Error('Unsupported event version');
+  if(event.type==='RideAlertScanTrip'||event.type==='RideAlertScanSearch'){
+    const payload=z.object({id:z.uuid(),cursor:z.uuid().optional()}).parse(event.payload);
+    await scanRideAlerts(tx,event.type,payload.id,payload.cursor??null);
+    return;
+  }
+  if(event.type==='ManagedRideAlertFound'){
+    const {alertId}=z.object({alertId:z.uuid()}).parse(event.payload);
+    if(!(await tx.query('SELECT id FROM ride_alerts WHERE id=$1 AND expires_at>clock_timestamp() FOR UPDATE',[alertId])).rows.length)return;
+  }
   const selected = audience(event);
   if (!selected) return;
   await tx.query(`INSERT INTO notifications(event_id,actor_id,kind,target_id,created_at)

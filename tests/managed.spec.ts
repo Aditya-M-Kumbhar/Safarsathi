@@ -486,3 +486,25 @@ test('document review controls stay aligned on desktop and mobile',async({page})
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
   }
 });
+
+test('empty route search saves an alert and expired alert can refill a fresh search',async({page})=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic rider',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  const places={Origin:{id:'origin',label:'Synthetic origin',point:[73.8,18.5]},Destination:{id:'destination',label:'Synthetic destination',point:[73.9,18.5]}};
+  const alert={id:sharingId,date:new Date(Date.now()+86400000).toISOString().slice(0,10),timeZone:'UTC',country:'in',seats:1,pins:{pickup:places.Origin.point,dropoff:places.Destination.point},pickupLabel:places.Origin.label,dropoffLabel:places.Destination.label,expiresAt:new Date(Date.now()+3600000).toISOString()};
+  await page.route('**/api/v1/road/places',route=>route.fulfill({json:[places[route.request().postDataJSON().text as keyof typeof places]]}));
+  let saved=0;
+  await page.route('**/api/v1/managed/search',route=>{
+    const body=route.request().postDataJSON();
+    if(body.remember){saved++;return route.fulfill({json:{rides:[],more:false,partial:false,alert}});}
+    return route.fulfill({json:{rides:[],more:false,partial:false}});
+  });
+  await page.goto('/find');await page.getByLabel('Search country').selectOption('in');
+  for(const [field,query] of [['Pickup','Origin'],['Drop-off','Destination']] as const){await page.getByRole('combobox',{name:field}).fill(query);await page.getByRole('option',{name:places[query].label}).click();}
+  await page.getByLabel('Travel date').fill(alert.date);await page.getByRole('button',{name:'Search rides'}).click();
+  await expect(page.getByText('Ride alert active')).toBeVisible();expect(saved).toBe(1);
+  await page.goto('/find?notice=alert-expired&renew='+alert.id);await expect(page.getByText('Your ride alert has expired.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('combobox',{name:'Pickup'})).toHaveValue(places.Origin.label);await expect(page.getByRole('combobox',{name:'Drop-off'})).toHaveValue(places.Destination.label);
+  expect(saved).toBe(1);await page.getByRole('button',{name:'Search rides'}).click();await expect(page.getByText('Ride alert active')).toBeVisible();expect(saved).toBe(2);
+});

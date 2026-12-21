@@ -23,7 +23,18 @@ export const notificationText: Record<string,string> = {
   ManagedPassengerDroppedOff:'Your drop-off has been recorded',
   ManagedTripCompleted:'Your ride has ended',
   ManagedTripCancelled:'Your ride was cancelled',
+  ManagedRideAlertFound:'A ride matching your saved journey is available',
+  ManagedRideAlertExpired:'Your ride alert has expired. Search again to continue looking.',
 };
+
+export function notificationDestination(item:RideNotification) {
+  if(item.kind==='ManagedRideAlertFound')return '/find?alert='+item.target_id;
+  if(item.kind==='ManagedRideAlertExpired')return '/find?notice=alert-expired&renew='+item.target_id;
+  return '/trip/'+item.target_id;
+}
+export function notificationAction(item:RideNotification) {
+  return item.kind==='ManagedRideAlertFound'?'View matching rides':item.kind==='ManagedRideAlertExpired'?'Search again':'Open ride';
+}
 
 export function useRideNotifications(actor:string) {
   return useQuery({queryKey:['notifications',actor],queryFn:()=>api<RideNotification[]>('me/notifications'),
@@ -60,7 +71,7 @@ async function requestBrowserAlerts(actor:string) {
 async function showBrowserAlert(item:RideNotification,actor:string) {
   if (permissionState()!=='granted' || !alertsEnabled(actor)) return;
   const body=notificationText[item.kind] || 'Ride update';
-  const target='/trip/'+item.target_id;
+  const target=notificationDestination(item);
   const options={body,tag:'safar-'+item.event_id,icon:'/ridensync.png',data:{target}};
   try {
     if ('serviceWorker' in navigator) {
@@ -118,17 +129,18 @@ export function RideAlerts({ actor }: { actor:string }) {
     } catch { /* Storage is optional. */ }
     const previous=seen.current;
     const known=new Set([...(previous || []),...remembered]);
-    const fresh=previous || remembered.length ? notifications.data.filter(item=>
-      item.kind.startsWith('Managed') && !item.read_at && !known.has(item.event_id)):[];
+    const fresh=notifications.data.filter(item=>item.kind.startsWith('Managed') && !item.read_at && !known.has(item.event_id)&&
+      (!!previous||!!remembered.length||item.kind.startsWith('ManagedRideAlert')));
     for (const item of notifications.data) known.add(item.event_id);
     seen.current=new Set([...known].slice(-100));
     try { localStorage.setItem(key,JSON.stringify([...seen.current])); } catch { /* Storage is optional. */ }
     if (fresh.length) {
       void client.invalidateQueries({queryKey:['managed-trip']});
       void client.invalidateQueries({queryKey:['managed-mine']});
+      void client.invalidateQueries({queryKey:['ride-alerts']});
       for (const item of fresh) {
         toast(notificationText[item.kind] || 'Ride update',{id:item.event_id,duration:10000,
-          action:{label:'Open ride',onClick:()=>navigate('/trip/'+item.target_id)}});
+          action:{label:notificationAction(item),onClick:()=>navigate(notificationDestination(item))}});
         void showBrowserAlert(item,actor);
       }
     }

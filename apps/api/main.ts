@@ -18,6 +18,7 @@ import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
 import { Billing, Razorpay } from './billing.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
+import { listRideAlerts, cancelRideAlert, expireRideAlerts } from './ride-alerts.ts';
 import { roadPreview, wgs84 } from '../../packages/contracts/road.ts';
 import { policyConsentVersion } from '../../packages/contracts/policies.ts';
 import { isCountryCode } from '../../packages/geo/countries.ts';
@@ -271,6 +272,16 @@ class Api {
   @Post('managed/search') managedSearch(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.search(await actor(req), req.body); });
   }
+  @Get('managed/ride-alerts') rideAlerts(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return listRideAlerts(db,(await actor(req)).id);});
+  }
+  @Get('managed/ride-alerts/:id') rideAlert(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();const rows=await listRideAlerts(db,(await actor(req)).id,z.uuid().parse(req.params.id));
+      if(!rows.length)throw new DomainError(404,'NOT_FOUND','This ride alert has ended. Search again to create a new alert.');return rows[0];});
+  }
+  @Post('managed/ride-alerts/:id/cancel') stopRideAlert(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return cancelRideAlert(db,(await actor(req)).id,z.uuid().parse(req.params.id));});
+  }
   @Get('managed/trips/:id') managedTrip(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.view(await actor(req), z.uuid().parse(req.params.id)); });
   }
@@ -485,6 +496,7 @@ dispatcher.unref();
 const billingDispatcher=setInterval(()=>void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'}))),5000);
 billingDispatcher.unref();
 const cleanup = setInterval(() => {
+  if(identity)void expireRideAlerts(db).catch(()=>console.error(JSON.stringify({operation:'expire_ride_alerts'})));
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
     .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));
   void db.query("DELETE FROM traffic_observations WHERE observed_at < clock_timestamp()-interval '30 minutes'")

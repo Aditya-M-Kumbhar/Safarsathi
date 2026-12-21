@@ -38,13 +38,15 @@ export const tripSearch = z.union([
     if (!/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+)$/.test(zone)) return false;
     try { new Intl.DateTimeFormat('en', { timeZone:zone }); return true; } catch { return false; }
   }).default('Asia/Kolkata'), seats,pins:ridePins.optional(),page:z.number().int().min(0).max(100).default(0),
-  country:z.string().refine(isCountryCode).optional() }).strict(),
+  country:z.string().refine(isCountryCode).optional(), remember:z.boolean().optional(),
+  alertLabels:z.object({pickup:z.string().trim().min(1).max(300),dropoff:z.string().trim().min(1).max(300)}).strict().optional() }).strict(),
 ]);
 export const ridePhoneInput = z.object({ phone:z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Include the country code, for example +91.').nullable() }).strict();
 export type RidePins = z.infer<typeof ridePins>;
+export interface RideAlert { id:string;date:string;timeZone:string;country:string|null;seats:number;pins:RidePins;pickupLabel:string;dropoffLabel:string;expiresAt:string }
 export interface WalkingLeg { metres:number; seconds:number }
 export interface RideMatch extends RidePins { pickupDistance: number; dropoffDistance: number; sharedMetres: number; estimatedPickup?: string;
-  coveragePercent?: number; fareMinor?: number; requestedPins?:RidePins; pickupWalk?:WalkingLeg; dropoffWalk?:WalkingLeg; pickupLabel?:string; dropoffLabel?:string }
+  coveragePercent?: number; matchPercent?:number; fareMinor?: number; requestedPins?:RidePins; pickupWalk?:WalkingLeg; dropoffWalk?:WalkingLeg; pickupLabel?:string; dropoffLabel?:string }
 export interface MeetingPlan { match:RideMatch; token:string }
 export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accuracy: z.number().min(0).max(150), capturedAt: localInstant }).strict();
 

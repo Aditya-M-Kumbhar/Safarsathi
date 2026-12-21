@@ -2,10 +2,10 @@ import { useEffect,useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Car as CarFront, CaretRight as ChevronRight, CheckCircle as CircleCheck, PlayCircle as CirclePlay, XCircle as CircleX, Clock as Clock3, CalendarCheck as CalendarClock, UserMinus as UserRoundX, NavigationArrow as Navigation, MapPin } from '@phosphor-icons/react';
-import type { ManagedTrip, ManagedBooking, ManagedVehicle, ManagedLocation, MeetingPlan, RideMatch, RidePins, TrafficSnapshot } from '../../../packages/contracts/managed.ts';
+import type { ManagedTrip, ManagedBooking, ManagedVehicle, ManagedLocation, MeetingPlan, RideMatch, RidePins, RideAlert, TrafficSnapshot } from '../../../packages/contracts/managed.ts';
 import type { Point, RoadPlace } from '../../../packages/contracts/road.ts';
 import { isWorldPoint } from '../../../packages/contracts/point.ts';
-import { withinCountryExtent } from '../../../packages/geo/countries.ts';
+import { isCountryCode, withinCountryExtent } from '../../../packages/geo/countries.ts';
 import { pathLength,projectSegments,routeSegments } from '../../../packages/geo/geometry.ts';
 import { googleMapsDirections } from '../../../packages/geo/navigation.ts';
 import { committedRange } from '../../../packages/matching/itinerary.ts';
@@ -26,12 +26,31 @@ import { MembershipLink } from './billing.tsx';
 
 function SignIn() {
   const page = useLocation();
-  return <Navigate to={'/auth?next=' + encodeURIComponent(page.pathname)} replace/>;
+  return <Navigate to={'/auth?next=' + encodeURIComponent(page.pathname+page.search)} replace/>;
 }
 const endpointLabels = { pickup: 'Pickup', dropoff: 'Drop-off' };
 type RideEndpoint = keyof typeof endpointLabels;
-type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean; nextRides?:ManagedTrip[]; alternativeRides?:ManagedTrip[] };
+type DayResults = { rides:ManagedTrip[]; more:boolean; partial:boolean; nextRides?:ManagedTrip[]; alternativeRides?:ManagedTrip[];alert?:RideAlert|null };
 const accessDistance = (metres: number) => metres < 1000 ? `${metres} m` : `${(metres/1000).toFixed(1)} km`;
+const routePercentage=(ride:ManagedTrip)=>ride.match?.matchPercent??ride.match?.coveragePercent;
+function rankByRoute(a:ManagedTrip,b:ManagedTrip){return (routePercentage(b)??-1)-(routePercentage(a)??-1)||
+  (a.match?(a.match.pickupDistance+a.match.dropoffDistance):0)-(b.match?(b.match.pickupDistance+b.match.dropoffDistance):0);}
+const alertCacheKey=(account:string)=>'safar-ride-alert-retry:'+account;
+function cachedRideAlerts(account:string):RideAlert[]{
+  try{const saved:unknown=JSON.parse(localStorage.getItem(alertCacheKey(account))||'[]');
+    if(!Array.isArray(saved))return [];
+    return saved.filter((item):item is RideAlert=>!!item&&typeof item.id==='string'&&typeof item.date==='string'&&typeof item.timeZone==='string'&&
+      typeof item.pickupLabel==='string'&&typeof item.dropoffLabel==='string'&&Number.isInteger(item.seats)&&item.seats>=1&&item.seats<=6&&
+      (item.country===null||isCountryCode(item.country))&&isWorldPoint(item.pins?.pickup)&&isWorldPoint(item.pins?.dropoff)&&
+      Date.parse(item.expiresAt)+7*86400000>Date.now()).slice(-5);
+  }catch{return [];}
+}
+function cacheRideAlert(account:string,alert:RideAlert){
+  try{localStorage.setItem(alertCacheKey(account),JSON.stringify([...cachedRideAlerts(account).filter(item=>item.id!==alert.id),alert].slice(-5)));}catch{/* Storage is optional. */}
+}
+function forgetRideAlert(account:string,id:string){
+  try{localStorage.setItem(alertCacheKey(account),JSON.stringify(cachedRideAlerts(account).filter(item=>item.id!==id)));}catch{/* Storage is optional. */}
+}
 function dayOffset(ride:ManagedTrip,date:string) {
   const pickupDate=browserInput(new Date(ride.match?.estimatedPickup ?? ride.departure)).slice(0,10);
   return Math.round((Date.parse(pickupDate)-Date.parse(date))/86400000);
@@ -74,9 +93,26 @@ export function RideContact({ account }: { account:string }) {
   </section>;
 }
 
+export function SavedRideAlerts({account}:{account:string}) {
+  const alerts=useQuery({queryKey:['ride-alerts',account],queryFn:()=>api<RideAlert[]>('managed/ride-alerts')});
+  const [busy,setBusy]=useState<string|null>(null),[error,setError]=useState('');
+  async function stop(id:string){setBusy(id);setError('');try{await api('managed/ride-alerts/'+id+'/cancel',{});forgetRideAlert(account,id);await alerts.refetch();}catch(failure){setError((failure as Error).message);}finally{setBusy(null);}}
+  return <section className="panel form-panel section-space saved-ride-alerts"><h2>Ride alerts</h2><p>Saved searches notify you when a matching ride becomes available.</p>
+    <Failure value={error||alerts.error?.message}/>{alerts.isPending&&<p role="status">Loading ride alerts…</p>}
+    {alerts.data?.length===0&&<p>No active ride alerts.</p>}
+    {alerts.data?.map(alert=><article className="saved-alert-row" key={alert.id}><h3>{alert.pickupLabel} → {alert.dropoffLabel}</h3><p>{alert.date} · {alert.seats} {alert.seats===1?'seat':'seats'}</p><p>Active until {browserDate(alert.expiresAt)}</p>
+      <div className="row-actions"><Link className="secondary" to={'/find?alert='+alert.id}>View matching rides</Link><button className="secondary" disabled={busy!==null} onClick={()=>void stop(alert.id)}>Stop alert</button></div></article>)}
+    <Link className="text-link" to="/find">Search for a ride</Link>
+  </section>;
+}
+
 export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offer?: boolean }) {
   const navigate = useNavigate();
-  const notice = new URLSearchParams(useLocation().search).get('notice');
+  const location=useLocation();
+  const notice = new URLSearchParams(location.search).get('notice');
+  const requestedAlert=new URLSearchParams(location.search).get('alert');
+  const renewAlert=new URLSearchParams(location.search).get('renew');
+  const client=useQueryClient();
   const admitted = !!data.managed?.open;
   const command = useCommand();
   const [fields,setFields] = useState<Record<RideEndpoint, Field>>({ pickup:{ text:'',place:null }, dropoff:{ text:'',place:null } });
@@ -86,13 +122,37 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const [departure,setDeparture] = useState(() => browserInput(new Date(Date.now()+(offer ? 7200000 : 0))));
   const today = browserInput(new Date()).slice(0,10);
   const [travelDate,setTravelDate] = useState(today);
+  const [travelZone,setTravelZone]=useState(browserZone);
   const [seats,setSeats] = useState(1);
   const [community,setCommunity] = useState('');
   const [results,setResults] = useState<(DayResults & {page:number;pins?:RidePins}) | null>(null);
   const [error,setError] = useState('');
   const [searching,setSearching] = useState(false);
+  const [stoppingAlert,setStoppingAlert]=useState(false);
   const pendingSearch = useRef<AbortController | null>(null);
   useEffect(() => () => pendingSearch.current?.abort(),[]);
+  useEffect(()=>{
+    if(offer||!admitted||!data.actor||!renewAlert)return;
+    const saved=cachedRideAlerts(data.actor.id).find(item=>item.id===renewAlert);
+    if(!saved)return;
+    setFields({pickup:{text:saved.pickupLabel,place:{id:'alert-pickup',label:saved.pickupLabel,point:saved.pins.pickup}},dropoff:{text:saved.dropoffLabel,place:{id:'alert-dropoff',label:saved.dropoffLabel,point:saved.pins.dropoff}}});
+    setCountry(saved.country??initialCountry());setTravelDate(saved.date<today?today:saved.date);setTravelZone(saved.timeZone);setSeats(saved.seats);setResults(null);
+  },[renewAlert,offer,admitted,data.actor?.id,today]);
+  useEffect(()=>{
+    if(offer||!admitted||!data.actor||!requestedAlert)return;
+    pendingSearch.current?.abort();const request=new AbortController();pendingSearch.current=request;setSearching(true);setError('');setResults(null);
+    void (async()=>{try{
+      const alert=await api<RideAlert>('managed/ride-alerts/'+encodeURIComponent(requestedAlert),undefined,undefined,request.signal);
+      if(request.signal.aborted)return;
+      cacheRideAlert(data.actor!.id,alert);
+      const country=alert.country??initialCountry();
+      setFields({pickup:{text:alert.pickupLabel,place:{id:'alert-pickup',label:alert.pickupLabel,point:alert.pins.pickup}},dropoff:{text:alert.dropoffLabel,place:{id:'alert-dropoff',label:alert.dropoffLabel,point:alert.pins.dropoff}}});
+      setCountry(country);setTravelDate(alert.date);setTravelZone(alert.timeZone);setSeats(alert.seats);setPicking(null);
+      const result=await api<DayResults>('managed/search',{date:alert.date,timeZone:alert.timeZone,seats:alert.seats,pins:alert.pins,page:0,country},undefined,request.signal);
+      if(!request.signal.aborted)setResults({...result,rides:[...result.rides].sort(rankByRoute),page:0,pins:alert.pins,alert});
+    }catch(failure){if(!request.signal.aborted)setError((failure as Error).message);}finally{if(pendingSearch.current===request){pendingSearch.current=null;setSearching(false);}}})();
+    return ()=>request.abort();
+  },[requestedAlert,offer,admitted,data.actor?.id]);
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: admitted && offer && !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
   const routeQuery=useRoadRoute(fields.pickup.place,fields.dropoff.place,admitted && !!data.actor && data.roadPreview && !picking);
@@ -116,7 +176,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
   const pinsEntered = !!(pickup.text.trim() || dropoff.text.trim());
   const alternatives=[...(results?.alternativeRides ?? results?.nextRides ?? [])].sort((a,b)=>
-    Math.abs(dayOffset(a,travelDate))-Math.abs(dayOffset(b,travelDate)) ||
+    rankByRoute(a,b)||Math.abs(dayOffset(a,travelDate))-Math.abs(dayOffset(b,travelDate)) ||
     Date.parse(a.match?.estimatedPickup ?? a.departure)-Date.parse(b.match?.estimatedPickup ?? b.departure));
   async function searchDay(page: number, routePins?: RidePins) {
     pendingSearch.current?.abort();
@@ -125,14 +185,18 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     setSearching(true); setError('');
     if (!page) setResults(null);
     try {
-      const result = await api<DayResults>('managed/search',{date:travelDate,timeZone:browserZone,seats,pins:routePins,page,country},undefined,request.signal);
+      const remember=!!routePins&&(!page||!results?.rides.length);
+      const result = await api<DayResults>('managed/search',{date:travelDate,timeZone:travelZone,seats,pins:routePins,page,country,
+        ...(remember?{remember:true,alertLabels:{pickup:pickup.text.trim().slice(0,300)||'Saved pickup',dropoff:dropoff.text.trim().slice(0,300)||'Saved destination'}}:{})},undefined,request.signal);
       if (request.signal.aborted) return;
-      setResults(previous => ({ ...result, rides:page && previous ? [...previous.rides,...result.rides] : result.rides,page,pins:routePins }));
+      setResults(previous => ({ ...result, rides:(page && previous ? [...previous.rides,...result.rides] : result.rides).sort(rankByRoute),page,pins:routePins }));
+      if(result.alert){cacheRideAlert(data.actor!.id,result.alert);void client.invalidateQueries({queryKey:['ride-alerts',data.actor!.id]});}
     } catch (failure) { if (!request.signal.aborted) setError((failure as Error).message); }
     finally {
       if (pendingSearch.current===request) { pendingSearch.current=null; setSearching(false); }
     }
   }
+  async function stopAlert(id:string){setStoppingAlert(true);setError('');try{await api('managed/ride-alerts/'+id+'/cancel',{});forgetRideAlert(data.actor!.id,id);setResults(current=>current?.alert?.id===id?{...current,alert:undefined}:current);await client.invalidateQueries({queryKey:['ride-alerts']});}catch(failure){setError((failure as Error).message);}finally{setStoppingAlert(false);}}
   function clearSearch() {
     pendingSearch.current?.abort();
     pendingSearch.current=null;
@@ -157,6 +221,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   }
   return <>
     {notice==='ride-unavailable' && !offer && <p className="notice" role="status">You’re signed in. That ride is no longer available. Search for another ride below.</p>}
+    {notice==='alert-expired'&&!offer&&<p className="notice" role="status">Your ride alert has expired. Search for your journey again to start a fresh alert.</p>}
     <div className="journey-grid planner-workspace"><PlannerSheet><form className="panel form-panel ride-form" onSubmit={async event => {
       event.preventDefault(); setError(''); setResults(null);
       if (picking || searching) return;
@@ -191,7 +256,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
           <button type="button" className="travel-today" aria-pressed={travelDate===today} disabled={searching} onClick={() => { setTravelDate(today); clearSearch(); }}>Travel today</button></div>
           <input id="ride-travel-date" type="date" min={today} required value={travelDate}
             disabled={searching} onChange={event => { setTravelDate(event.target.value); clearSearch(); }}/></div>}
-      <small>Local time · {browserZone.replaceAll('_',' ')}</small>
+      <small>Local time · {(offer?browserZone:travelZone).replaceAll('_',' ')}</small>
 
       {route && <div className="route-summary"><span role="status"><strong>{(route.metres/1000).toLocaleString(undefined,{maximumFractionDigits:1})} km</strong><span>{Math.ceil(route.seconds/60).toLocaleString()} min driving</span></span><button type="button" className="location-action view-route" onClick={revealJourneyMap}>View map</button></div>}
       {routeQuery.isFetching && <small role="status">Calculating road route…</small>}
@@ -206,6 +271,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       {offer&&data.billing?.enabled&&!data.billing.entitled?<Link className="primary wide planner-primary" to="/subscription">Get membership to publish</Link>:<button className="primary wide planner-primary" disabled={!!picking || searching || command.busy || (offer && (!validVehicle || !ready))}>
         {searching || command.busy ? <><CircleNotch className="loading-spinner" size={20}/>Checking…</> : offer ? 'Publish ride' : 'Search rides'}
       </button>}
+      {!offer&&ready&&<small className="ride-alert-hint">If no ride matches, we’ll save your search for up to 7 days. You can stop alerts in Profile.</small>}
       {!offer && pinsEntered && <button type="button" className="secondary" disabled={searching || !travelDate}
         onClick={() => void searchDay(0)}>Show all rides for this date</button>}
       <Link className="text-link" to="/journey">Journey planner</Link>
@@ -218,6 +284,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       {results.partial && <p>Showing rides that pass near your pickup and drop-off. Shared-route estimates are unavailable for this search.</p>}
       {results.rides.length === 0 && <p>{results.more ? 'Check the next set of rides for more matches.' :
         `No rides with ${seats} ${seats===1?'seat':'seats'} available ${results.pins?'match this route ':''}on ${travelDate}.`}</p>}
+      {results.alert&&<div className="ride-alert-confirmation"><strong>Ride alert active</strong><p>We’ll notify you when a matching ride becomes available, until {browserDate(results.alert.expiresAt)}.</p><button className="secondary" disabled={stoppingAlert} onClick={()=>void stopAlert(results.alert!.id)}>{stoppingAlert?'Stopping…':'Stop alert'}</button></div>}
+      {results.alert===null&&<p>Couldn’t save this search. <Link className="document-link" to="/profile">Manage your ride alerts</Link> or choose a date within the next 30 days.</p>}
       {results.rides.length===0 && alternatives.length>0 && <div className="section-heading"><div><h3>Rides on nearby dates</h3><p>Available trips within seven days of your selected date.</p></div></div>}
       {results.rides.length===0 && !results.more && alternatives.length===0 && <div className="empty-results"><MagnifyingGlass weight="duotone" size={28}/><p>Try another date or fewer seats.</p></div>}
       {(results.rides.length ? results.rides : alternatives).map(trip => <article className="ride-row" key={trip.id}><div>
@@ -225,7 +293,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         <h3>{trip.pickup} → {trip.dropoff}</h3>
         <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
           browserDate(trip.departure)} · {trip.available} seats available · {seatPrice(trip.match?.fareMinor ?? trip.fare_minor ?? 0,trip.currency || 'INR')}</p>
-        {trip.match && <p>{trip.match.coveragePercent && `About ${trip.match.coveragePercent}% of your route · `}
+        {trip.match && <p>{routePercentage(trip)!==undefined&&<strong className="route-match-indicator">About {routePercentage(trip)}% of your route · </strong>}
           {accessDistance(trip.match.sharedMetres)} on this ride · {accessDistance(trip.match.pickupDistance)} to pickup ·
           {' '}{accessDistance(trip.match.dropoffDistance)} from drop-off</p>}
         {trip.verification === 'pending' && <p>Driver and vehicle review pending</p>}</div>

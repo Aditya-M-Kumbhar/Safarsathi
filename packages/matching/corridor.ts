@@ -1,15 +1,17 @@
 import type { Point } from '../contracts/road.ts';
 import { metresBetween, pathLength, projectSegments, routeSegments, wrapLongitude } from '../geo/geometry.ts';
 
-const intervals = 20;
-const minimumIntervals = 14;
+const defaultIntervals = 20;
 export const corridorRadius = 1000;
 
 export function corridorAnchors(samples: Point[]) {
-  return samples.length===intervals+1 ? [samples[intervals-minimumIntervals],samples[minimumIntervals]] : [];
+  const intervals=samples.length-1;
+  if (intervals<defaultIntervals) return [];
+  const minimumIntervals=Math.ceil(intervals*0.7);
+  return [samples[intervals-minimumIntervals],samples[minimumIntervals]];
 }
 
-export function sampleRoad(lines: Point[][]): Point[] {
+export function sampleRoad(lines: Point[][],intervals=defaultIntervals): Point[] {
   const step = pathLength(lines)/intervals;
   if (!(step > 0)) return [];
   const samples: Point[] = [lines[0][0]];
@@ -28,21 +30,24 @@ export function sampleRoad(lines: Point[][]): Point[] {
   return [...samples,lines.at(-1)!.at(-1)!];
 }
 
-export function sharedRoadSection(lines: Point[][], samples: Point[]) {
-  if (samples.length !== intervals+1) return null;
+export function sharedRoadSection(lines: Point[][], samples: Point[], minimumFraction=0.7, range?:{start:number;end:number}) {
+  const intervals=samples.length-1;
+  if (intervals<defaultIntervals) return null;
+  const minimumIntervals=Math.max(1,Math.ceil(intervals*minimumFraction));
   type Hit = ReturnType<typeof projectSegments>[number];
   const segments = routeSegments(lines);
   const hits = new Map<number,Hit[]>();
   const at = (index: number) => {
     const cached = hits.get(index);
     if (cached) return cached;
-    const result = projectSegments(segments,samples[index],corridorRadius);
+    const result = projectSegments(segments,samples[index],corridorRadius).filter(hit=>!range||hit.progress>=range.start-1&&hit.progress<=range.end+1);
     hits.set(index,result);
     return result;
   };
-  if (!at(intervals/2).length) return null;
+  if (minimumFraction>0.5 && !at(Math.floor(intervals/2)).length) return null;
   let best: { pickup:Hit; dropoff:Hit; percentage:number } | null = null;
   for (let first = 0; first <= intervals-minimumIntervals; first++) {
+    if (best && (intervals-first)*100/intervals<=best.percentage) break;
     for (const pickup of at(first)) {
       let previous = pickup;
       for (let next = first+1; next <= intervals; next++) {

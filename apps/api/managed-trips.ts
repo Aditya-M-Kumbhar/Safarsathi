@@ -2,11 +2,11 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
 import { minorAmount, ridePhoneInput, ridePins, tripInput, tripLocation, tripSearch,
-  type ManagedBooking, type MeetingPlan, type RideMatch, type RidePins } from '../../packages/contracts/managed.ts';
+  type ManagedBooking, type MeetingPlan, type RidePins } from '../../packages/contracts/managed.ts';
 import { maxRoadMetres, maxRoadSeconds, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
-import { metresBetween, pathLength, projectSegments, routeSegments } from '../../packages/geo/geometry.ts';
+import { metresBetween, pathLength } from '../../packages/geo/geometry.ts';
 import { availableSeats, type Segment } from '../../packages/matching/index.ts';
-import { corridorAnchors, corridorRadius, sampleRoad, sharedRoadSection } from '../../packages/matching/corridor.ts';
+import { corridorAnchors, corridorRadius, sampleRoad } from '../../packages/matching/corridor.ts';
 import { optimizeWalkingMeetings } from '../../packages/matching/walking-meetings.ts';
 import { buildDriverItinerary } from '../../packages/matching/itinerary.ts';
 import { contributionForSegment } from '../../packages/pricing/contributions.ts';
@@ -16,11 +16,13 @@ import type { Market } from './market.ts';
 import { DomainError } from './market.ts';
 import { blocked, cancelManagedTrip, databaseTime, forbidden, managedEvent, missing } from './drivers.ts';
 import type { TrafficIntelligence, Probe } from './traffic.ts';
+import { accessRadius, nearbyBox, routeMatch, partialMatch, matchRideRoute, type SeatRange, type SegmentMatch } from './managed-matching.ts';
+import { closeRideAlerts, enqueueRideAlertScan, saveRideAlert } from './ride-alerts.ts';
 
 type Row = Record<string, unknown>;
 type Trip = Row & { id: string; driver_id: string; verification_revision: number; pickup_id: string; dropoff_id: string;
   departure: Date; arrival: Date; state: string; seats: number; community_id: string | null; route: RoadRoute; sharing_epoch: string | null;
-  fare_minor:number; currency:string };
+  fare_minor:number; currency:string; country_code:string|null };
 type Booking = Row & { id: string; trip_id: string; passenger_id: string; state: string; seats: number; pickup_attempts: number;
   picked_up_at: Date | null; segment_start_mm: number | null; segment_end_mm: number | null;
   fare_minor:number; fare_ceiling_minor:number; fare_revision:number; fare_proposer:'driver'|'passenger' };
@@ -31,8 +33,6 @@ const visible = `(t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships m
   WHERE m.community_id=t.community_id AND m.actor_id=$1 AND m.status='approved'))`;
 const labels = `FROM managed_trips t JOIN meeting_points p ON p.id=t.pickup_id JOIN meeting_points d ON d.id=t.dropoff_id`;
 const listColumns = 't.id,t.driver_id,t.departure,t.arrival,t.state,t.seats,t.currency,t.fare_minor,p.label AS pickup,d.label AS dropoff';
-type SeatRange = Pick<Segment,'pickup' | 'dropoff'>;
-type SegmentMatch = { match:RideMatch; range:SeatRange };
 type SignedMeetingPlan = SegmentMatch & {actorId:string;tripId:string;expires:number};
 const fullRide: SeatRange = { pickup:0,dropoff:1000000000000 };
 const peakLoad = `COALESCE((SELECT max(used)::int FROM (
@@ -49,55 +49,6 @@ const minute = 60000;
 const pageSize = 30;
 const routeCandidates = 60;
 const alternativeDays = 7;
-
-function accessRadius(pins: RidePins) {
-  return Math.min(5000, Math.max(900, metresBetween(pins.pickup,pins.dropoff)*0.025));
-}
-
-function nearbyBox([lon,lat]: Point, radius: number) {
-  const latDelta = radius / 110000;
-  const lonDelta = radius / (110000 * Math.cos(Math.min(90, Math.abs(lat)+latDelta)*Math.PI/180));
-  const crossesDateLine = lon-lonDelta < -180 || lon+lonDelta > 180;
-  return `((${crossesDateLine ? -180 : lon-lonDelta},${Math.max(-90,lat-latDelta)}),
-    (${crossesDateLine ? 180 : lon+lonDelta},${Math.min(90,lat+latDelta)}))`;
-}
-
-function routeMatch(lines: Point[][], pins: RidePins): SegmentMatch | null {
-  const radius = accessRadius(pins);
-  const segments = routeSegments(lines);
-  const pickups = projectSegments(segments,pins.pickup,radius);
-  const dropoffs = projectSegments(segments,pins.dropoff,radius);
-  const minimumShared = Math.max(100, metresBetween(pins.pickup,pins.dropoff)*0.7);
-  let index = 0;
-  let nearest: (typeof pickups)[number] | undefined;
-  let best: SegmentMatch | null = null;
-  for (const dropoff of dropoffs) {
-    while (index < pickups.length && pickups[index].progress <= dropoff.progress - minimumShared) {
-      const pickup = pickups[index++];
-      if (!nearest || pickup.metresFromPath <= nearest.metresFromPath) nearest = pickup;
-    }
-    if (!nearest) continue;
-    const range = { pickup:Math.round(nearest.progress*1000),dropoff:Math.round(dropoff.progress*1000) };
-    if (range.dropoff >= fullRide.dropoff) break;
-    const candidate = { pickup:nearest.point,dropoff:dropoff.point,pickupDistance:Math.round(nearest.metresFromPath),
-      dropoffDistance:Math.round(dropoff.metresFromPath),sharedMetres:Math.round(dropoff.progress-nearest.progress) };
-    if (!best || candidate.pickupDistance+candidate.dropoffDistance < best.match.pickupDistance+best.match.dropoffDistance)
-      best = { match:candidate,range };
-  }
-  return best;
-}
-
-function partialMatch(lines: Point[][], pins: RidePins, samples: Point[]): SegmentMatch | null {
-  const section = sharedRoadSection(lines,samples);
-  if (!section || section.dropoff.progress-section.pickup.progress<100) return null;
-  const { pickup,dropoff,percentage } = section;
-  const booked = routeMatch(lines,{ pickup:pickup.point,dropoff:dropoff.point });
-  if (!booked || Math.abs(booked.range.pickup/1000-pickup.progress)>100 ||
-      Math.abs(booked.range.dropoff/1000-dropoff.progress)>100) return null;
-  return { range:booked.range,match:{ pickup:pickup.point,dropoff:dropoff.point,pickupDistance:Math.round(metresBetween(pins.pickup,pickup.point)),
-    dropoffDistance:Math.round(metresBetween(pins.dropoff,dropoff.point)),sharedMetres:Math.round(dropoff.progress-pickup.progress),
-    coveragePercent:percentage } };
-}
 
 export class ManagedTrips {
   private readonly searchRoutes = new Map<string,{ expires:number; samples:Promise<Point[]> }>();
@@ -142,7 +93,7 @@ export class ManagedTrips {
     const cached = this.searchRoutes.get(key);
     if (cached && cached.expires>now) return cached.samples;
     const samples = Promise.resolve().then(() => this.router(actor.id).route([pins.pickup,pins.dropoff],'drive'))
-      .then(route => route ? sampleRoad(route.lines) : [])
+      .then(route => route ? sampleRoad(route.lines,50) : [])
       .catch((error:unknown) => {
         this.searchRoutes.delete(key);
         if (error instanceof DomainError && (error.status===429 || error.status===503)) return [];
@@ -183,7 +134,7 @@ export class ManagedTrips {
     return label;
   }
 
-  private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number; country?:string }) {
+  private async searchDay(actor: Actor, value: { date:string; timeZone:string; seats:number; pins?:RidePins; page:number; country?:string;remember?:boolean;alertLabels?:{pickup:string;dropoff:string} }) {
     await this.checkOpen(this.db);
     const { rows:[{ start,end,previousStart,followingEnd }] } = await this.db.query<{ start:Date; end:Date; previousStart:Date; followingEnd:Date }>(`SELECT
       ($1::date::timestamp AT TIME ZONE $2) AS start,
@@ -193,12 +144,13 @@ export class ManagedTrips {
     const samples = value.pins ? await this.searchRoute(actor,value.pins) : [];
     const exact = await this.searchWindow(actor,value,start,end,samples);
     if (exact.rides.length || exact.more) return {...exact,nextRides:[],alternativeRides:[]};
+    const alert=value.remember&&value.pins?await saveRideAlert(this.db,actor,{...value,pins:value.pins},start,end,samples):undefined;
     const alternate={...value,page:0};
     const [previous,following]=await Promise.all([
       this.searchWindow(actor,alternate,previousStart,start,samples,true),
       this.searchWindow(actor,alternate,end,followingEnd,samples),
     ]);
-    return {...exact,nextRides:following.rides,alternativeRides:[...previous.rides,...following.rides]};
+    return {...exact,alert,nextRides:following.rides,alternativeRides:[...previous.rides,...following.rides]};
   }
 
   private async searchWindow(actor:Actor,value:{ seats:number; pins?:RidePins; page:number; country?:string },start:Date,end:Date,samples:Point[],latestFirst=false) {
@@ -229,7 +181,7 @@ export class ManagedTrips {
     if (!value.pins) return { rides:results.rows.slice(0,pageSize),more:results.rows.length>pageSize,partial:false };
     const pins = value.pins;
     const matched = results.rows.slice(0,routeCandidates).flatMap(({ lines,reserved,...ride }) => {
-      const result = lines ? routeMatch(lines,pins) ?? partialMatch(lines,pins,samples) : null;
+      const result = lines ? matchRideRoute(lines,pins,samples) : null;
       if (!result || !lines) return [];
       const total = pathLength(lines);
       const estimatedPickup = new Date(ride.departure.getTime() + result.range.pickup / 1000 / total *
@@ -238,7 +190,7 @@ export class ManagedTrips {
       const available = availableSeats(ride.seats,reserved || [],result.range.pickup,result.range.dropoff);
       const fareMinor=contributionForSegment(ride.fare_minor,(result.range.dropoff-result.range.pickup)/1000,total);
       return available >= value.seats ? [{ ...ride,available,match:{ ...result.match,fareMinor,estimatedPickup:estimatedPickup.toISOString() } }] : [];
-    }).sort((a,b) => (b.match.coveragePercent ?? 100)-(a.match.coveragePercent ?? 100) ||
+    }).sort((a,b) => (b.match.matchPercent ?? b.match.coveragePercent ?? -1)-(a.match.matchPercent ?? a.match.coveragePercent ?? -1) ||
       a.match.pickupDistance+a.match.dropoffDistance-b.match.pickupDistance-b.match.dropoffDistance ||
       a.departure.valueOf()-b.departure.valueOf() || a.id.localeCompare(b.id));
     return { rides:matched,more:results.rows.length>count,partial:!anchors.length };
@@ -396,6 +348,7 @@ export class ManagedTrips {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [id,actor.id,vehicle.revision,pickupId,dropoffId,departure,arrival,value.seats,JSON.stringify(route),value.community,
         contribution.currency,contribution.costMinor ?? 0,contribution.seatMinor,country]);
+      await enqueueRideAlertScan(tx,id);
       return { id };
     });
   }
@@ -481,6 +434,7 @@ export class ManagedTrips {
         if (trip.state !== 'active' || booking.state !== 'confirmed' || !booking.picked_up_at)
           throw blocked('Verify pickup before marking this passenger as dropped off.');
         await tx.query("UPDATE managed_trip_bookings SET state='completed',dropped_off_at=clock_timestamp() WHERE id=$1",[id]);
+        await closeRideAlerts(tx,trip,booking);
         await managedEvent(tx,'ManagedPassengerDroppedOff',trip.id,[booking.passenger_id]);
       } else if (action === 'cancel-booking') {
         if (booking.passenger_id !== actor.id) throw missing();
@@ -488,6 +442,7 @@ export class ManagedTrips {
         const unboarded=trip.state==='active' && booking.state==='confirmed' && !booking.picked_up_at;
         if (!scheduled && !unboarded) throw blocked('Contact safety support about an onboard or closed ride.');
         await tx.query("UPDATE managed_trip_bookings SET state='cancelled' WHERE id=$1", [id]);
+        if(trip.state==='published')await enqueueRideAlertScan(tx,trip.id);
         await managedEvent(tx,'ManagedBookingCancelled',trip.id,[trip.driver_id]);
       } else {
         if (trip.driver_id !== actor.id) throw missing();
@@ -500,6 +455,7 @@ export class ManagedTrips {
           await this.checkOverlap(tx,booking.passenger_id,trip.departure,trip.arrival);
         }
         await tx.query('UPDATE managed_trip_bookings SET state=$2 WHERE id=$1', [id,action === 'accept' ? 'confirmed' : 'declined']);
+        if(action==='accept')await closeRideAlerts(tx,trip,booking);
         await managedEvent(tx,action === 'accept' ? 'ManagedBookingConfirmed' : 'ManagedBookingDeclined',trip.id,[booking.passenger_id]);
       }
       return { id };
@@ -533,9 +489,10 @@ export class ManagedTrips {
     } else if (action === 'finish') {
       if (trip.state !== 'active') throw blocked('This ride is not active.');
       await tx.query("UPDATE managed_trips SET state='completed',sharing_epoch=NULL WHERE id=$1", [id]);
-      const finished=(await tx.query<{passenger_id:string}>(`UPDATE managed_trip_bookings SET state=CASE WHEN picked_up_at IS NULL THEN 'no-show' ELSE 'completed' END,
+      const finished=(await tx.query<Booking>(`UPDATE managed_trip_bookings SET state=CASE WHEN picked_up_at IS NULL THEN 'no-show' ELSE 'completed' END,
         dropped_off_at=CASE WHEN picked_up_at IS NOT NULL THEN clock_timestamp() END
-        WHERE trip_id=$1 AND state='confirmed' RETURNING passenger_id`, [id])).rows;
+        WHERE trip_id=$1 AND state='confirmed' RETURNING *`, [id])).rows;
+      for(const booking of finished.sort((a,b)=>a.passenger_id.localeCompare(b.passenger_id)))await closeRideAlerts(tx,trip,booking);
       if(finished.length) await managedEvent(tx,'ManagedTripCompleted',id,finished.map(row=>row.passenger_id));
       await tx.query('DELETE FROM managed_trip_location WHERE trip_id=$1', [id]);
     } else if (action === 'share-start') {
@@ -648,6 +605,7 @@ export class ManagedTrips {
   private async confirmFare(tx:DatabaseQuery,trip:Trip,booking:Booking,recipient:string) {
     await this.checkOverlap(tx,booking.passenger_id,trip.departure,trip.arrival);
     await tx.query("UPDATE managed_trip_bookings SET state='confirmed' WHERE id=$1",[booking.id]);
+    await closeRideAlerts(tx,trip,booking);
     await managedEvent(tx,'ManagedBookingConfirmed',trip.id,[recipient]);
   }
   private async trip(tx: DatabaseQuery, id: string) {

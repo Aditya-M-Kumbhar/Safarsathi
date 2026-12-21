@@ -12,7 +12,7 @@ import { Activity, BookingDetail, RideDetail } from './activity.tsx';
 import { RoadFinder } from './road.tsx';
 import { Safety, SafetyAdmin } from './safety.tsx';
 import { DriverVerification, ManagedOperations } from './driver.tsx';
-import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact } from './managed-rides.tsx';
+import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact, SavedRideAlerts } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
 import { BrandLoading } from './loading.tsx';
@@ -103,6 +103,7 @@ function Profile({ data }: { data: Bootstrap }) {
     }}>Sign out</button><Failure value={failure}/>
   </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl actor={actorId}/></section>}
     {data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
+    {data.managed && <SavedRideAlerts key={'alerts-'+data.actor.id} account={data.actor.id}/>}
     {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}<section className="panel form-panel section-space"><h2>Contact us</h2><Link className="text-link" to="/legal">Legal and privacy</Link><a className="text-link" href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/>ridensyncofficial@gmail.com</a></section></>;
 }
 function ProfilePhoto({initial}:{initial:string}) {
@@ -139,6 +140,7 @@ function Privacy() {
         <p>RideNSync records agreed fares and booking status to help drivers and passengers coordinate their rides. Ride fares are arranged directly between drivers and passengers. When paid platform memberships are available, Razorpay processes subscription payments and recurring mandates. RideNSync retains the payment and invoice references, amounts, billing dates and subscription status needed to verify access, provide receipts and resolve payment issues. The payment provider handles card and UPI authorisation details.</p>
       </section>
       <section><h2>Retention and your choices</h2>
+        <p>When you search for a route and no matching ride is available, a private ride alert may retain your requested journey, travel date, seat count and sampled route for up to seven days or until the requested travel day ends, whichever comes first. You can view or stop active alerts in Profile. Matching alerts are removed when a corresponding booking is confirmed or completed. Notification history may remain in your inbox. Your browser may also remember recent alert selections to help refill an expired search on the same device, and you can clear that information through browser settings.</p>
         <p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
         <p>For requests to access, correct or delete your personal information, withdraw permission, or raise a privacy concern, email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a>. Include enough information for us to identify your account without sending passwords, verification codes or sensitive documents.</p>
       </section>
