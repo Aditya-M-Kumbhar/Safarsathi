@@ -152,20 +152,21 @@ export class ManagedIdentity {
     const name = (record.user_metadata?.full_name || record.user_metadata?.name || '').trim().slice(0, 70) || 'RideNSync member';
     const session = randomId();
     const sessionId = digest(session);
-    await this.db.transaction(async tx => {
+    const welcomeQueued=await this.db.transaction(async tx => {
       await tx.query('INSERT INTO people(id,name,verified) VALUES ($1,$2,false) ON CONFLICT (id) DO NOTHING', [record.id, name]);
       await tx.query('INSERT INTO managed_accounts(id) VALUES ($1) ON CONFLICT (id) DO NOTHING', [record.id]);
       const account = (await tx.query('SELECT state FROM managed_accounts WHERE id=$1', [record.id])).rows[0];
       if (account.state !== 'active') throw authFailure();
       await tx.query('UPDATE managed_accounts SET owner_email=$2 WHERE id=$1', [record.id, verifiedOwner]);
       const email=claims.email && confirmedEmail(record,claims.email);
-      if(email)await recordEmailContact(tx,record.id,email);
+      const queued=email?await recordEmailContact(tx,record.id,email):false;
       await tx.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES ($1,$2,$3,$2,$4)',
         [randomUUID(), record.id, 'policy_consent', policyConsentVersion]);
       await tx.query('INSERT INTO web_sessions(id,account_id,tokens,access_expires) VALUES ($1,$2,$3,$4)',
         [sessionId, record.id, this.seal(JSON.stringify(tokens), 'session:' + sessionId), new Date(claims.expires * 1000)]);
+      return queued;
     });
-    return { session, destination: row.destination };
+    return { session, destination: row.destination,welcomeQueued };
   }
 
   private tokens(row: Session, id: string) {

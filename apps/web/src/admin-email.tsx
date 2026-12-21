@@ -4,7 +4,7 @@ import { EnvelopeSimple } from '@phosphor-icons/react';
 import { api } from './api.ts';
 import { Failure } from './ui.tsx';
 
-type EmailStatus={configured:boolean;limit:number;used:number;remaining:number;today:number;pending:number;awaiting_address:number;accepted:number;uncertain:number};
+type EmailStatus={configured:boolean;limit:number;used:number;remaining:number;today:number;pending:number;awaiting_address:number;accepted:number;uncertain:number;nextAvailableAt?:string|null};
 type DriverContact={email:string|null;name:string};
 type SendResult={status:'accepted'|'failed'|'uncertain'|'sending'};
 
@@ -45,7 +45,7 @@ export function AdminEmail({actor,driverId}:{actor:string;driverId?:string}) {
       <progress className="email-quota-progress" max={allowance.limit} value={allowance.used} aria-label="Email sending allowance used"/>
       {!driverId&&<p className="email-queue-summary">Welcome emails: {allowance.accepted} accepted · {allowance.pending} queued · {allowance.awaiting_address} awaiting verified address{allowance.uncertain>0?' · '+allowance.uncertain+' need delivery confirmation':''}.</p>}
       {!allowance.configured&&<p className="notice">Brevo is not configured.</p>}
-      {allowance.remaining===0&&<p className="notice">The shared allowance is currently exhausted. Welcome emails will wait until capacity becomes available.</p>}
+      {allowance.remaining===0&&<p className="notice">The shared allowance is currently exhausted. Queued welcome emails resume automatically{allowance.nextAvailableAt?' from '+new Date(allowance.nextAvailableAt).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}):' as capacity becomes available'}.</p>}
     </>}
     <form className="form-panel" onSubmit={event=>{event.preventDefault();void send();}}>
       {driverId?<label>Recipient<input readOnly value={driver.data?.email||''} placeholder={driver.isPending?'Loading verified email…':'No verified email address'}/></label>:

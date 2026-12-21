@@ -7,6 +7,7 @@ import { confirmedEmail, recordEmailContact } from './email-contacts.ts';
 import { manualEmail, welcomeEmail } from './email-templates.ts';
 
 export const dailyEmailLimit=299;
+export const welcomeBatchSize=12;
 type Status='sending'|'accepted'|'failed'|'uncertain';
 type Delivery={status:Status;providerId?:string};
 type Settings={apiKey:string;from:string;name:string};
@@ -19,15 +20,53 @@ function requireOwner(actor:Actor) {
 }
 
 async function capacity(db:DatabaseQuery) {
-  const row=(await db.query<{used:number;today:number}>(`SELECT count(*) FILTER(WHERE attempted_at>clock_timestamp()-interval '24 hours')::int AS used,
+  const row=(await db.query<{used:number;today:number;next_at:Date|null}>(`SELECT count(*)::int AS used,
+    min(attempted_at)+interval '24 hours' AS next_at,
     count(*) FILTER(WHERE attempted_at >= date_trunc('day',clock_timestamp() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')::int AS today
     FROM email_attempts WHERE attempted_at>clock_timestamp()-interval '24 hours'`)).rows[0];
-  return {limit:dailyEmailLimit,used:row.used,today:row.today,remaining:Math.max(0,dailyEmailLimit-row.used)};
+  const remaining=Math.max(0,dailyEmailLimit-row.used);
+  return {limit:dailyEmailLimit,used:row.used,today:row.today,remaining,nextAvailableAt:remaining?null:row.next_at};
 }
 
 export class EmailDelivery {
   constructor(private readonly db:Database,private readonly settings:Settings|null,private readonly origin:string,
     private readonly backfill?:Backfill,private readonly request=fetch){}
+
+  async configureWorker() {
+    await this.db.query('UPDATE email_worker_state SET configured=$1 WHERE singleton AND configured IS DISTINCT FROM $1',[!!this.settings]);
+  }
+
+  async nextWelcomeDelay() {
+    const row=(await this.db.query<{delay:number|null}>(`SELECT
+      (extract(epoch FROM (email_welcome_ready_at($1)-clock_timestamp()))*1000)::float8 AS delay`,[dailyEmailLimit])).rows[0];
+    return row.delay===null?60000:Math.max(250,Math.min(60000,Math.ceil(row.delay)));
+  }
+
+  async maintain() {
+    await this.db.transaction(async tx=>{
+      await tx.exec('SELECT pg_advisory_xact_lock(7362301)');
+      // A process crash or ambiguous provider response must never trigger a second welcome.
+      await tx.exec(`UPDATE email_contacts c SET welcome_state='uncertain' FROM email_attempts e
+        WHERE e.account_id=c.account_id AND e.kind='welcome' AND e.status='sending'
+          AND e.attempted_at<clock_timestamp()-interval '5 minutes' AND c.welcome_state='sending'`);
+      await tx.exec("UPDATE email_attempts SET status='uncertain' WHERE status='sending' AND attempted_at<clock_timestamp()-interval '5 minutes'");
+      // The permanent welcome flag lives on the contact. Keep short-lived accounting
+      // for ordinary welcome attempts and a longer retry window for manual/uncertain sends.
+      await tx.exec(`DELETE FROM email_attempts WHERE id IN (
+        SELECT id FROM email_attempts WHERE (kind='welcome' AND status IN ('accepted','failed')
+          AND attempted_at<clock_timestamp()-interval '2 days')
+          OR (status<>'sending' AND attempted_at<clock_timestamp()-interval '30 days')
+        ORDER BY attempted_at LIMIT 1000)`);
+    });
+  }
+
+  async processWelcomeBatch() {
+    let sent=0;
+    for(;sent<welcomeBatchSize;sent++){
+      if(!await this.processWelcome())break;
+    }
+    return sent;
+  }
 
   async status(actor:Actor) {
     requireOwner(actor);
@@ -101,17 +140,12 @@ export class EmailDelivery {
     if(!this.settings)return false;
     const job=await this.db.transaction(async tx=>{
       await tx.exec('SELECT pg_advisory_xact_lock(7362301)');
-      // A process crash or ambiguous provider response must never trigger a second welcome email.
-      await tx.exec(`UPDATE email_contacts c SET welcome_state='uncertain' FROM email_attempts e
-        WHERE e.account_id=c.account_id AND e.kind='welcome' AND e.status='sending'
-          AND e.attempted_at<clock_timestamp()-interval '5 minutes' AND c.welcome_state='sending'`);
-      await tx.exec("UPDATE email_attempts SET status='uncertain' WHERE status='sending' AND attempted_at<clock_timestamp()-interval '5 minutes'");
       if(!(await capacity(tx)).remaining)return null;
-      if((await tx.query("SELECT 1 FROM email_attempts WHERE kind='welcome' AND status='failed' AND attempted_at>clock_timestamp()-interval '5 minutes' LIMIT 1")).rows.length)return null;
+      if((await tx.query("SELECT 1 FROM email_attempts WHERE kind='welcome' AND status IN ('failed','uncertain') AND attempted_at>clock_timestamp()-interval '5 minutes' LIMIT 1")).rows.length)return null;
       const contact=(await tx.query<Contact>(`SELECT c.account_id,c.email,p.name FROM email_contacts c
         JOIN managed_accounts a ON a.id=c.account_id AND a.state='active' JOIN people p ON p.id=a.id
         WHERE c.welcome_state='pending' AND c.email IS NOT NULL AND c.next_attempt_at<=clock_timestamp()
-        ORDER BY a.created_at,c.account_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`)).rows[0];
+        ORDER BY c.next_attempt_at,c.account_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED`)).rows[0];
       if(!contact)return null;
       const id=randomUUID();
       await tx.query("UPDATE email_contacts SET welcome_state='sending' WHERE account_id=$1",[contact.account_id]);
@@ -128,7 +162,7 @@ export class EmailDelivery {
     if(!this.settings||!this.backfill)return;
     const candidate=await this.db.transaction(async tx=>{
       const row=(await tx.query<{account_id:string}>(`SELECT c.account_id FROM email_contacts c JOIN managed_accounts a ON a.id=c.account_id
-        WHERE c.email IS NULL AND c.next_attempt_at<=clock_timestamp() AND a.state='active' ORDER BY c.next_attempt_at
+        WHERE c.email IS NULL AND c.welcome_state='pending' AND c.next_attempt_at<=clock_timestamp() AND a.state='active' ORDER BY c.next_attempt_at,c.account_id
         LIMIT 1 FOR UPDATE OF c SKIP LOCKED`)).rows[0];
       if(row)await tx.query("UPDATE email_contacts SET next_attempt_at=clock_timestamp()+interval '1 day' WHERE account_id=$1",[row.account_id]);
       return row;

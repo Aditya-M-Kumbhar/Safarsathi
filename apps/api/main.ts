@@ -19,7 +19,7 @@ import { DriverDocuments } from './driver-documents.ts';
 import { ManagedTrips } from './managed-trips.ts';
 import { TrafficIntelligence } from './traffic.ts';
 import { Billing, Razorpay } from './billing.ts';
-import { EmailDelivery } from './email.ts';
+import { EmailDelivery, welcomeBatchSize } from './email.ts';
 import { BrowserPush } from './browser-push.ts';
 import { dispatchNotifications, markNotificationRead, notifications } from '../worker/notifications.ts';
 import { listRideAlerts, cancelRideAlert, expireRideAlerts } from './ride-alerts.ts';
@@ -51,12 +51,14 @@ const documents = config.identity ? new DriverDocuments(db,drivers,config.identi
 const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
 const billing = new Billing(db,config.payments?new Razorpay(config.payments):null,config.paymentsEnabled);
 const email = new EmailDelivery(db,config.email,config.origin,'emailBackfill' in config?config.emailBackfill:undefined);
+if(identity)await email.configureWorker();
 const browserPush = new BrowserPush(db);
 if(identity)await browserPush.initialize();
 if(identity)await billing.initialize();
 const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
   (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
 if (!identity) await market.seed();
+let closing=false;
 
 function sign(contents: string) { return createHmac('sha256', key).update('session:' + contents).digest('hex'); }
 function cookieValue(req: Request, name: string) {
@@ -163,6 +165,7 @@ class Api {
     res.clearCookie(oauthCookie, secureCookies);
     try {
       const result = await identity.finish(req.query.code, cookieValue(req, oauthCookie));
+      if(result.welcomeQueued)scheduleWelcomeEmails();
       await identity.logout(cookieValue(req, webCookie));
       res.cookie(webCookie, result.session, { ...secureCookies, maxAge: 8 * 3600000 });
       let destination = result.destination;
@@ -545,15 +548,37 @@ dispatcher.unref();
 const billingDispatcher=setInterval(()=>void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'}))),5000);
 billingDispatcher.unref();
 let emailDispatch:Promise<void>|undefined;
-function flushEmail(){
-  if(!config.email||emailDispatch)return;
-  emailDispatch=(async()=>{
-    await email.recoverExistingAddress().catch(()=>console.error(JSON.stringify({operation:'email_contact_recovery'})));
-    await email.processWelcome();
-  })().catch(()=>console.error(JSON.stringify({operation:'welcome_email'}))).finally(()=>{emailDispatch=undefined;});
+let emailTimer:ReturnType<typeof setTimeout>|undefined;
+let emailWakeRequested=false;
+let emailMaintenanceAt=0;
+function scheduleWelcomeEmails(delay=0){
+  if(!config.email||closing)return;
+  if(emailDispatch){
+    if(delay===0)emailWakeRequested=true;
+    return;
+  }
+  clearTimeout(emailTimer);
+  emailTimer=setTimeout(flushEmail,delay);
+  emailTimer.unref();
 }
-const emailDispatcher=setInterval(flushEmail,5000);
-emailDispatcher.unref();
+function flushEmail(){
+  if(!config.email||emailDispatch||closing)return;
+  let delay=60000;
+  emailDispatch=(async()=>{
+    if(Date.now()>=emailMaintenanceAt){
+      await email.maintain();
+      emailMaintenanceAt=Date.now()+60000;
+    }
+    await email.recoverExistingAddress().catch(()=>console.error(JSON.stringify({operation:'email_contact_recovery'})));
+    const sent=await email.processWelcomeBatch();
+    delay=sent===welcomeBatchSize?0:await email.nextWelcomeDelay();
+  })().catch(()=>console.error(JSON.stringify({operation:'welcome_email'}))).finally(()=>{
+    emailDispatch=undefined;
+    const wake=emailWakeRequested;
+    emailWakeRequested=false;
+    scheduleWelcomeEmails(wake?0:delay);
+  });
+}
 let pushDispatch:Promise<void>|undefined;
 function flushPush(){
   if(!identity||pushDispatch)return;
@@ -570,14 +595,13 @@ const cleanup = setInterval(() => {
 }, 60000);
 cleanup.unref();
 flushOutbox();
-flushEmail();
+scheduleWelcomeEmails();
 flushPush();
-let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
   clearInterval(dispatcher);
-  clearInterval(emailDispatcher);
+  clearTimeout(emailTimer);
   clearInterval(pushDispatcher);
   clearInterval(cleanup);
   await app.close();

@@ -9,7 +9,10 @@ export function confirmedEmail(record:{email?:unknown;email_confirmed_at?:unknow
 }
 
 export async function recordEmailContact(tx:DatabaseQuery,account:string,email:string) {
-  await tx.query(`INSERT INTO email_contacts(account_id,email) VALUES ($1,$2)
+  const row=(await tx.query<{welcome_state:string}>(`INSERT INTO email_contacts(account_id,email) VALUES ($1,$2)
     ON CONFLICT(account_id) DO UPDATE SET email=EXCLUDED.email,
-      next_attempt_at=CASE WHEN email_contacts.email IS DISTINCT FROM EXCLUDED.email THEN clock_timestamp() ELSE email_contacts.next_attempt_at END`,[account,email]);
+      next_attempt_at=clock_timestamp()
+    WHERE email_contacts.email IS DISTINCT FROM EXCLUDED.email
+    RETURNING welcome_state`,[account,email])).rows[0];
+  return row?.welcome_state==='pending';
 }
