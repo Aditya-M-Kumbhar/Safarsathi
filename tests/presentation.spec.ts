@@ -65,7 +65,10 @@ test('Google sign-in requires explicit consent and preserves the return path',as
   await expect(checkbox).not.toBeChecked();
   await expect(page.locator('.auth-consent').getByRole('link',{name:'Terms of Service'})).toHaveAttribute('href','/terms');
   await expect(page.locator('.auth-consent').getByRole('link',{name:'Privacy Policy'})).toHaveAttribute('href','/privacy');
-  await expect(page.getByRole('main').getByRole('link',{name:'Legal and privacy centre'})).toHaveAttribute('href','/legal');
+  await expect(page.locator('.auth-policy-review').getByRole('link',{name:'Legal policies'})).toHaveAttribute('href','/legal');
+  const driverRules=page.locator('.auth-policy-review').getByRole('link',{name:'Driver rules, licensing and fares'});
+  await expect(driverRules).toHaveAttribute('href','/driver-rules');
+  expect((await driverRules.boundingBox())!.y).toBeLessThan((await checkbox.boundingBox())!.y);
   await checkbox.check();
   await expect(button).toBeEnabled();
   await checkbox.uncheck();
@@ -161,4 +164,14 @@ test('RideNSync map-first layout fits desktop, tablet and mobile screens',async(
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
   const actions=await page.locator('.header-actions').boundingBox();
   expect(actions!.x+actions!.width).toBeLessThanOrEqual(320);
+});
+
+test('driver licensing and expense rules are public and policy headings are not repeated',async({page})=>{
+  await page.goto('/driver-rules');await expect(page.getByRole('heading',{name:'Driver rules, licensing and fares'})).toBeVisible();
+  await expect(page.getByText(/each individual|Individual passengers may contribute up to 25%/)).toBeVisible();
+  await expect(page.getByText(/14 carpooling arrangements/)).toBeVisible();
+  await expect(page.getByRole('link',{name:'Maharashtra Motor Vehicle Aggregator Rules, 2026'})).toBeVisible();
+  await expect(page.locator('nav[aria-label="Contents"]')).toHaveCount(0);
+  await page.goto('/travel-expense-policy');await expect(page.getByText('Shared journeys',{exact:true})).toHaveCount(1);
+  await page.goto('/legal');await expect(page.getByRole('main').getByRole('link',{name:'Driver rules, licensing and fares'})).toHaveAttribute('href','/driver-rules');
 });

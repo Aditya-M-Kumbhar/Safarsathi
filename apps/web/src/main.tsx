@@ -63,23 +63,26 @@ function Auth({ managed }: { managed: boolean }) {
     <input id="policy-consent" type="checkbox" name="consent" value={policyConsentVersion} required checked={accepted} onChange={event => setAccepted(event.target.checked)}/>
     <label htmlFor="policy-consent">I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</Link> and acknowledge the <Link to="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.</label>
   </div>;
+  const legalReview=<div className="auth-policy-review"><Link className="text-link" to="/legal" target="_blank" rel="noopener noreferrer">Legal policies</Link>
+    <Link className="text-link" to="/driver-rules" target="_blank" rel="noopener noreferrer">Driver rules, licensing and fares</Link></div>;
   return <section className="panel auth-panel"><BrandMark/><h1>{managed ? 'Sign in' : 'Welcome to RideNSync'}</h1>
     {managed ? <>
       <p>Use your Google account to sign in to RideNSync.</p>
       <form className="auth-form" action="/api/v1/auth/google/start" method="get">
         {next && <input type="hidden" name="next" value={next}/>}
+        {legalReview}
         {consent}
         <button type="submit" className="primary wide" disabled={!accepted}>Continue with Google <ArrowRight size={17}/></button>
       </form>
       <Failure value={query.get('error') === 'consent' ? 'Accept the terms and acknowledge the privacy policy to continue.' : query.has('error') ? 'Sign-in did not finish. Try again when you’re ready.' : undefined}/>
     </> : <>
       <p>Choose a demo account to try RideNSync locally.</p>
+      {legalReview}
       {consent}
       <button className="primary wide" onClick={() => void login('passenger')} disabled={busy || !accepted}>Continue as Aarav <ArrowRight className="end-icon" size={17}/></button>
       <button className="secondary wide" onClick={() => void login('driver')} disabled={busy || !accepted}>Continue as Mira <ArrowRight className="end-icon" size={17}/></button>
       <Failure value={failure}/>
     </>}
-    <div className="auth-legal"><ShieldCheck size={20} aria-hidden="true"/><Link className="text-link" to="/legal" target="_blank" rel="noopener noreferrer">Legal and privacy centre</Link></div>
   </section>;
 }
 function Profile({ data }: { data: Bootstrap }) {
@@ -104,7 +107,7 @@ function Profile({ data }: { data: Bootstrap }) {
   </section>{data.managed && <section className="panel form-panel section-space"><h2>Ride notifications</h2><BrowserAlertControl actor={actorId}/></section>}
     {data.managed && <RideContact key={data.actor.id} account={data.actor.id}/>}
     {data.managed && <SavedRideAlerts key={'alerts-'+data.actor.id} account={data.actor.id}/>}
-    {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}<section className="panel form-panel section-space"><h2>Contact us</h2><Link className="text-link" to="/legal">Legal and privacy</Link><a className="text-link" href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/>ridensyncofficial@gmail.com</a></section></>;
+    {data.mode !== 'development' && <AccountSecurity key={data.actor.id} account={data.actor.id}/>}<section className="panel form-panel section-space"><h2>Contact us</h2><Link className="text-link" to="/legal">Legal policies</Link><a className="text-link" href="mailto:ridensyncofficial@gmail.com"><EnvelopeSimple size={20}/>ridensyncofficial@gmail.com</a></section></>;
 }
 function ProfilePhoto({initial}:{initial:string}) {
   const [loaded,setLoaded]=useState(false);
@@ -115,7 +118,7 @@ function ProfilePhoto({initial}:{initial:string}) {
 function Privacy() {
   return <><PageTitle title="Privacy Policy" description="How RideNSync collects, uses and protects your information."/>
     <article className="panel list-stack policy-document">
-      <p>Last updated 21 December 2026 · <Link to="/legal">All legal documents</Link></p>
+      <p>Last updated 21 December 2026 · <Link to="/legal">All legal policies</Link></p>
       <section><h2>Information we use</h2>
         <p>When you sign in with Google through Supabase, RideNSync stores your account identifier, display name and sign-in records, including your acceptance of the current terms and privacy notice. Google handles your Google account credentials.</p>
         <p>We store the journey locations, dates, seat requests, fares, booking status and community memberships needed to connect drivers and passengers. Saved journey drafts belong to your account and can be deleted in the journey planner.</p>
@@ -150,7 +153,7 @@ function Terms() {
   return <>
     <PageTitle title="Terms of Service" description="Using the RideNSync website and carpool service."/>
     <article className="panel list-stack policy-document">
-      <p>Last updated 21 December 2026 · <Link to="/legal">All legal documents</Link></p>
+      <p>Last updated 21 December 2026 · <Link to="/legal">All legal policies</Link></p>
       <section><h2>Journey planning and carpooling</h2>
         <p>You can use RideNSync to look up locations and preview road routes. Map positions, travel times and routes are estimates. Check the actual meeting point and road conditions before travelling.</p>
         <p>When bookings are open, drivers who have submitted vehicle details can offer free rides or set a per-seat price consistent with applicable local requirements. Price offers are private to the passenger and driver and an agreed price is fixed when the booking is confirmed.</p>
@@ -161,7 +164,7 @@ function Terms() {
         <p>If paid membership is introduced, the applicable price, renewal frequency and cancellation terms will be displayed before payment authorisation. Access to published ride and booking management remains available for existing journeys.</p>
       </section>
       <section><h2>Driver and passenger responsibilities</h2>
-        <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the vehicle and public meeting points listed for the ride. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
+        <p>Drivers must keep their licence, vehicle registration and insurance current, follow applicable road rules and use the vehicle and public meeting points listed for the ride. Read the <Link className="document-link" to="/driver-rules">driver rules, licensing and fares</Link> before offering a journey. Passengers should confirm the driver and vehicle details before getting in. Cancel through your booking if you can no longer travel.</p>
         <p>Live location is optional. Drivers choose when to share it during an active ride, and confirmed passengers can view it while sharing is on.</p>
       </section>
       <section><h2>Platform and community responsibilities</h2><p>RideNSync provides a community-first technology service for coordinating independently planned private journeys. Participants must comply with applicable local transport, traffic, insurance, privacy and consumer law. Community administrators handle membership and invitations and must respect member privacy. Membership and document uploads do not confer a transport licence or establish identity authenticity. The <Link to="/community-guidelines">Community guidelines</Link> and <Link to="/safety-and-verification">Safety and driver verification policy</Link> describe expected conduct.</p><p>Use the service only for lawful journeys and provide accurate information. You retain responsibility for the content you submit and must have permission to share it. You grant permission for RideNSync to store and display that content as necessary for requested platform services. RideNSync branding and software remain protected by applicable intellectual property rights.</p></section>
@@ -223,7 +226,7 @@ function App() {
     <footer className="wrap site-footer"><span>RideNSync</span>
       <div className="footer-links">{data?.mode === 'development' && <Link to="/demo/find">Booking demo</Link>}
         <Link to="/about-us">About us</Link>{data?.billing?.enabled&&<><Link to="/pricing">Membership</Link><Link to="/cancellation-and-refund-policy">Cancellation and refunds</Link></>}
-        <Link to="/contact-us"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us <span>ridensyncofficial@gmail.com</span></Link><Link to="/legal">Legal and privacy</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
+        <Link to="/contact-us"><EnvelopeSimple size={16} aria-hidden="true"/>Contact us <span>ridensyncofficial@gmail.com</span></Link><Link to="/legal">Legal policies</Link><Link to="/privacy">Privacy Policy</Link><Link to="/terms">Terms of Service</Link><Link to="/safety">Safety centre</Link></div></footer>
   </>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><BrowserRouter><IconContext.Provider value={{size:20,weight:"regular","aria-hidden":true}}><App/></IconContext.Provider></BrowserRouter></QueryClientProvider>);

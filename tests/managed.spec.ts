@@ -364,8 +364,9 @@ test('a managed driver automatically shares permitted GPS and can finish the rid
   await reconnected;
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Mark dropped off'}).click();
-  await page.getByText('Other bookings',{exact:true}).click();
-  await expect(page.getByText('Test passenger · 1 · completed')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Other bookings'})).toBeVisible();
+  const completedCard=page.locator('.driver-booking-card').filter({has:page.getByRole('heading',{name:'Test passenger'})});
+  await expect(completedCard.getByText('completed',{exact:true})).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Finish ride'}).click();
   await expect(page.getByRole('button',{name:'Share my location'})).toHaveCount(0);
@@ -394,6 +395,9 @@ test('driver navigation preserves all mobile stop sections and resumes from the 
       lines:road.lines,bookings,itinerary:{...buildDriverItinerary({pickup:points[0],dropoff:points[5],pickupLabel:'Original start',dropoffLabel:'Original destination',state:'active',route:road,bookings}),version:String(finished)}}});
   });
   await page.goto('/trip/'+tripId);
+  await expect(page.getByRole('region',{name:'Full itinerary'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Other bookings'})).toBeVisible();
+  await expect(page.locator('.driver-booking-card').filter({has:page.getByRole('heading',{name:'Passenger B'})})).toBeVisible();
   await page.getByRole('button',{name:'Open Google Maps',exact:true}).click();
   const first=page.getByRole('link',{name:'Open Google Maps'});
   const url=new URL((await first.getAttribute('href'))!);
@@ -463,7 +467,7 @@ test('driver can upload licence and registration without Aadhaar or waiting for 
   }
   await expect(page.getByRole('heading',{name:'Masked Aadhaar (optional)'})).toBeVisible();
   await expect(page.getByRole('link',{name:'Offer a ride',exact:true})).toHaveAttribute('href','/offer/new');
-  await page.goto('/legal');await expect(page.getByRole('heading',{name:'Legal and privacy'})).toBeVisible();
+  await page.goto('/legal');await expect(page.getByRole('heading',{name:'Legal policies'})).toBeVisible();
   await page.getByRole('main').getByRole('link',{name:'Safety and driver verification'}).click();
   await expect(page.getByRole('heading',{name:'Safety and driver verification'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
@@ -507,4 +511,20 @@ test('empty route search saves an alert and expired alert can refill a fresh sea
   await page.goto('/find?notice=alert-expired&renew='+alert.id);await expect(page.getByText('Your ride alert has expired.',{exact:false})).toBeVisible();
   await expect(page.getByRole('combobox',{name:'Pickup'})).toHaveValue(places.Origin.label);await expect(page.getByRole('combobox',{name:'Drop-off'})).toHaveValue(places.Destination.label);
   expect(saved).toBe(1);await page.getByRole('button',{name:'Search rides'}).click();await expect(page.getByText('Ride alert active')).toBeVisible();expect(saved).toBe(2);
+});
+
+test('driver sees the shorter passenger journey and the original segment price before negotiating',async({page},testInfo)=>{
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic driver',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  const ride={id:tripId,is_driver:true,driver_id:driverId,driver:'Synthetic driver',state:'published',pickup:'Pune',dropoff:'Nashik Road',departure:new Date(Date.now()+7200000).toISOString(),arrival:new Date(Date.now()+14400000).toISOString(),seats:3,currency:'INR',fare_minor:100000,route_metres:100000};
+  let revision=1;
+  await page.route('**/api/v1/managed/trips/'+tripId,route=>route.fulfill({json:{...ride,bookings:[{id:sharingId,name:'Synthetic passenger',seats:1,state:'pending',picked_up_at:null,segment_start_mm:10000000,segment_end_mm:24000000,fare_minor:revision===1?12000:13000,fare_ceiling_minor:14000,fare_revision:revision,fare_proposer:revision===1?'passenger':'driver',meeting_segment:{pickup:[73.8,18.5],dropoff:[73.9,18.6],pickupDistance:80,dropoffDistance:25,sharedMetres:14000,pickupLabel:'Pickup landmark',dropoffLabel:'Drop-off landmark'}}]}}));
+  await page.route('**/api/v1/commands/managed/counter-fare',route=>{expect(route.request().postDataJSON()).toEqual({id:sharingId,revision:1,fareMinor:13000});revision=2;return route.fulfill({json:{id:sharingId}});});
+  await page.goto('/trip/'+tripId);const card=page.locator('.driver-booking-card');
+  await expect(card.getByText('14 km of your 100 km journey')).toBeVisible();
+  await expect(card.getByText(/Shorter journey · Suggested.*140.*1,000.*full route/)).toBeVisible();
+  await expect(card.getByText('Pickup landmark')).toBeVisible();await expect(card.getByText('Drop-off landmark')).toBeVisible();
+  for(const width of [1440,390,320]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);if(width===1440||width===390)await page.screenshot({path:testInfo.outputPath('driver-request-'+width+'.png'),fullPage:true});}
+  await card.getByRole('button',{name:'Counteroffer'}).click();await card.getByLabel('New price per seat').fill('130');await card.getByRole('button',{name:'Send counteroffer'}).click();await expect(card.getByText('Waiting for a response')).toBeVisible();
 });

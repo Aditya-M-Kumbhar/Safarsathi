@@ -438,8 +438,6 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 .profile-signout{justify-self:start}
 .ride-driver-summary p{overflow-wrap:anywhere}
 .ride-driver-summary p:first-child{font-weight:600;color:var(--ink)}
-.auth-legal{display:flex;align-items:center;gap:var(--space-8);margin-top:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-8);color:var(--muted)}
-.auth-legal .text-link{justify-content:flex-start;text-align:left;font-size:var(--type-14)}
 .main:has(>.policy-document)>.page-title,.main>.policy-document{width:min(100%,880px);margin-inline:auto}
 .main>.policy-document{padding:clamp(var(--space-16),3vw,var(--space-36));gap:var(--space-24)}
 .main>.policy-document section p{line-height:1.75;font-size:var(--type-16)}
@@ -469,3 +467,44 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 .panel.saved-ride-alerts{max-width:720px;justify-items:stretch}
 .saved-alert-row{display:grid;gap:var(--space-4);border-top:1px solid var(--line);padding-block:var(--space-12);min-width:0;overflow-wrap:anywhere}
 .saved-alert-row .row-actions{margin-top:var(--space-8)}
+
+/* Sign-in legal review and driver trip workflow */
+.auth-policy-review{display:flex;flex-wrap:wrap;gap:var(--space-4) var(--space-16);border-top:1px solid var(--line);padding-top:var(--space-8);align-items:center}
+.auth-policy-review .text-link{min-height:var(--space-44);justify-content:flex-start;text-align:left;text-decoration:underline;text-underline-offset:var(--space-2);font-weight:600}
+.driver-ride-layout{align-items:start;gap:var(--space-20)}
+@media(min-width:961px){.driver-ride-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}}
+.panel.driver-ride-panel{max-width:none;justify-items:stretch;min-width:0;gap:var(--space-16)}
+.driver-ride-panel>h2,.live-ride-header h2{font-size:var(--type-20);margin:0}
+.driver-ride-controls,.ride-help-links{width:100%;gap:var(--space-8)}
+.driver-booking-list,.driver-booking-group{display:grid;min-width:0;gap:var(--space-12)}
+.driver-booking-group>h3{font-size:var(--type-20);margin:0;padding-top:var(--space-8)}
+.driver-booking-card{display:grid;gap:var(--space-12);border-top:1px solid var(--line);padding-top:var(--space-16);padding-bottom:var(--space-4);min-width:0}
+.driver-booking-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-12);min-width:0}
+.driver-booking-heading>div{min-width:0;overflow-wrap:anywhere}
+.driver-booking-heading h4{font-size:var(--type-16);margin:0 0 var(--space-2);line-height:1.4}
+.driver-booking-heading p{font-size:var(--type-14)}
+.driver-booking-state{align-self:flex-start;font-size:var(--type-12);font-weight:700;line-height:1.5;text-transform:capitalize;padding:var(--space-4) var(--space-8);border:1px solid var(--line);border-radius:var(--radius-control);background:var(--color-subtle);color:var(--muted);flex:none}
+.driver-booking-state.confirmed{background:var(--color-success-bg);border-color:var(--color-success-border);color:var(--color-success)}
+.driver-passenger-journey{display:grid;gap:var(--space-4);font-size:var(--type-14)}
+.driver-passenger-journey strong{color:var(--ink)}
+.segment-price-explanation{font-size:var(--type-14);line-height:1.5}
+.driver-booking-card .fare-negotiation{padding:0;background:transparent;border-radius:0;gap:var(--space-8);font-size:var(--type-14)}
+.driver-booking-card .fare-negotiation>p{margin:0}
+.driver-booking-card .fare-negotiation .row-actions>*{flex:1;min-width:0}
+.driver-meeting-points{display:grid;gap:var(--space-8);min-width:0;padding-block:var(--space-4)}
+.driver-meeting-point{display:grid;grid-template-columns:var(--space-64) minmax(0,1fr);gap:var(--space-2) var(--space-8);align-items:baseline;font-size:var(--type-14)}
+.driver-meeting-point>span{font-weight:600;color:var(--muted)}
+.driver-meeting-point>a{overflow-wrap:anywhere;line-height:1.5}
+.driver-meeting-point>small{grid-column:2;color:var(--muted);font-size:var(--type-12);line-height:1.45}
+.driver-contact-action,.driver-finish-button{justify-self:start}
+.driver-booking-card .pickup-verification-form{grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:var(--space-8);min-width:0}
+.pickup-verification-form>.notice{grid-column:1/-1}
+.driver-alert-settings{border-top:1px solid var(--line);padding-top:var(--space-12)}
+.driver-ride-panel .ride-help-links{border-top:1px solid var(--line);padding-top:var(--space-8)}
+.live-ride-column{min-width:0;align-content:start}
+.live-ride-header{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);flex-wrap:wrap}
+.live-ride-column>small{color:var(--muted);line-height:1.5}
+.panel.active-itinerary-list{padding:var(--space-16);min-width:0}
+.active-itinerary-list>h3{font-size:var(--type-16);margin:0 0 var(--space-8)}
+@media(max-width:730px){.driver-ride-layout{grid-template-columns:minmax(0,1fr);gap:var(--space-16)}.panel.driver-ride-panel{padding:var(--space-16)}.driver-booking-group>h3{font-size:var(--type-16)}.driver-booking-card .row-actions>*{flex:1;min-width:0}.driver-ride-controls>*{flex:1;min-width:0}.driver-finish-button{width:100%}}
+@media(max-width:360px){.driver-booking-card .pickup-verification-form{grid-template-columns:minmax(0,1fr)}.auth-policy-review{display:grid;gap:0}}

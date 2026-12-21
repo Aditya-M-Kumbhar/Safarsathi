@@ -1,4 +1,4 @@
-import { useEffect,useMemo,useRef,useState } from 'react';
+import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import { Check, CaretDown as ChevronDown, MapPin, NavigationArrow as Navigation } from '@phosphor-icons/react';
 import type { DriverItinerary,ItineraryStop,ManagedTrip } from '../../../packages/contracts/managed.ts';
 import type { Point } from '../../../packages/contracts/road.ts';
@@ -34,12 +34,12 @@ function rememberedLaunch(id:string):Launch|null {
   return null;
 }
 
-export function DriverJourney({trip,current,prompt,onPrompted,traffic}:{trip:ManagedTrip;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null}) {
-  if(!trip.itinerary||!['published','active'].includes(trip.state))return null;
-  return <JourneyControls key={trip.id} trip={trip} itinerary={trip.itinerary} current={current} prompt={prompt} onPrompted={onPrompted} traffic={traffic}/>;
+export function DriverJourney({trip,current,prompt,onPrompted,traffic,children}:{trip:ManagedTrip;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null;children?:ReactNode}) {
+  if(!trip.itinerary||!['published','active'].includes(trip.state))return <>{children}</>;
+  return <JourneyControls key={trip.id} trip={trip} itinerary={trip.itinerary} current={current} prompt={prompt} onPrompted={onPrompted} traffic={traffic}>{children}</JourneyControls>;
 }
 
-function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic}:{trip:ManagedTrip;itinerary:DriverItinerary;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null}) {
+function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic,children}:{trip:ManagedTrip;itinerary:DriverItinerary;current?:Point;prompt:boolean;onPrompted:()=>void;traffic?:TrafficSnapshot|null;children?:ReactNode}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [initial,setInitial]=useState(false);
   const [mode,setMode]=useState(()=>preference(trip.id,suggestedNavigationMode(trip.vehicle_type,trip.seats)));
@@ -81,7 +81,15 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic}:{tri
     dialog.current?.close();
   }
   let elapsedDwell=0;
-  return <section className="panel driver-itinerary" aria-label="Driver itinerary">
+  const itineraryList=<ol>{itinerary.stops.map(stop=>{
+    const seconds=itinerary.pathMetres>0?trafficTravelSeconds(itinerary.routeSeconds,active?startFraction:0,stop.progress/itinerary.pathMetres,traffic):0;
+    const eta=new Date((active?clock:Date.parse(trip.departure))+(seconds+elapsedDwell)*1000);
+    if(!stop.completed) elapsedDwell+=stopDwellSeconds(stop);
+    return <li key={stop.id} className={stop.completed?'completed':''}><span className="itinerary-marker">{stop.completed?<Check size={13} aria-hidden="true"/>:<MapPin size={14} aria-hidden="true"/>}</span>
+      <div><strong>{stopType(stop)}</strong><p>{stopLocation(stop)}</p>{stop.actions.map(action=><small key={action.bookingId+action.kind}>{action.completed?'Done · ':''}{action.kind==='pickup'?'Pickup':'Drop-off'} {action.name} · {action.seats} {action.seats===1?'seat':'seats'}</small>)}</div>
+      <small>{stop.completed?'Completed':browserDate(eta.toISOString())}</small></li>;
+  })}</ol>;
+  return <><section className="panel driver-itinerary" aria-label="Driver itinerary">
     <div className="journey-summary-heading"><h3>{active?'Next stop':'Planned journey'}</h3><span>{remaining.stops.length} remaining</span></div>
     {next&&<div className="journey-next"><MapPin size={20} aria-hidden="true"/><div><strong>{stopType(next)}</strong><p>{stopLocation(next)}</p>
       {next.actions.filter(action=>!action.completed).map(action=><small key={action.bookingId+action.kind}>{action.kind==='pickup'?'Collect':'Drop off'} {action.name} · {action.seats} {action.seats===1?'seat':'seats'}</small>)}</div>
@@ -97,16 +105,7 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic}:{tri
       </div>
       {sections.length>1&&<small>Google Maps opens {section.length} of {remaining.stops.length} remaining stops. Reopen navigation after completing this section.</small>}
     </>}
-    <details className="journey-timeline"><summary>Full itinerary <ChevronDown size={16} aria-hidden="true"/></summary>
-      <ol>{itinerary.stops.map(stop=>{
-        const seconds=itinerary.pathMetres>0?trafficTravelSeconds(itinerary.routeSeconds,active?startFraction:0,stop.progress/itinerary.pathMetres,traffic):0;
-        const eta=new Date((active?clock:Date.parse(trip.departure))+(seconds+elapsedDwell)*1000);
-        if(!stop.completed) elapsedDwell+=stopDwellSeconds(stop);
-        return <li key={stop.id} className={stop.completed?'completed':''}><span className="itinerary-marker">{stop.completed?<Check size={13} aria-hidden="true"/>:<MapPin size={14} aria-hidden="true"/>}</span>
-          <div><strong>{stopType(stop)}</strong><p>{stopLocation(stop)}</p>{stop.actions.map(action=><small key={action.bookingId+action.kind}>{action.completed?'Done · ':''}{action.kind==='pickup'?'Pickup':'Drop-off'} {action.name} · {action.seats} {action.seats===1?'seat':'seats'}</small>)}</div>
-          <small>{stop.completed?'Completed':browserDate(eta.toISOString())}</small></li>;
-      })}</ol>
-    </details>
+    {!active&&<details className="journey-timeline"><summary>Full itinerary <ChevronDown size={16} aria-hidden="true"/></summary>{itineraryList}</details>}
     <dialog ref={dialog} className="navigation-dialog journey-sheet" aria-labelledby="driver-navigation-title">
       <h2 id="driver-navigation-title">{initial?'Your journey is ready':'Journey navigation'}</h2>
       <p>{initial?'Your confirmed passenger stops are included in your planned journey.':'Open your remaining committed stops in Google Maps.'}</p>
@@ -120,5 +119,5 @@ function JourneyControls({trip,itinerary,current,prompt,onPrompted,traffic}:{tri
       <div className="row-actions">{sectionEnd&&<a className="primary" href={fullURL} target="_blank" rel="noreferrer" onClick={()=>recordLaunch(sectionEnd)}>Open Google Maps</a>}
         <button type="button" className="secondary" onClick={()=>dialog.current?.close()}>Continue in RideNSync</button></div>
     </dialog>
-  </section>;
+  </section>{children}{active&&<section className="panel journey-timeline active-itinerary-list" aria-label="Full itinerary"><h3>Full itinerary</h3>{itineraryList}</section>}</>;
 }

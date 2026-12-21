@@ -19,7 +19,7 @@ import { PlannerSheet, revealJourneyMap } from './planner-sheet.tsx';
 import { CircleNotch, MagnifyingGlass } from '@phosphor-icons/react';
 import { CountrySelect, initialCountry } from './country.tsx';
 import { FareFields,FareNegotiation, defaultCurrency, moneyInput, seatPrice, type FareDraft } from './fares.tsx';
-import { currencyDigits, formatContribution, maxMinor, toMinor } from '../../../packages/pricing/contributions.ts';
+import { contributionForSegment, currencyDigits, formatContribution, maxMinor, toMinor } from '../../../packages/pricing/contributions.ts';
 import { BrowserAlertControl } from './ride-notifications.tsx';
 import { BrandLoading } from './loading.tsx';
 import { MembershipLink } from './billing.tsx';
@@ -429,7 +429,7 @@ function LiveTracking({ trip,participant,styleUrl,navigationPrompt,onNavigationP
   </section>;
   const target=booking?.picked_up_at?routeStats.range?.end??routeStats.total:routeStats.range?.start??0;
   const passengerEta=booking&&hit&&trip.route_seconds&&routeStats.total>0 ?new Date(clock+trafficTravelSeconds(trip.route_seconds,hit.progress/routeStats.total,target/routeStats.total,traffic)*1000).toISOString():undefined;
-  return <section className="list-stack"><h2>Live ride</h2>
+  return <section className="list-stack live-ride-column"><div className="live-ride-header"><h2>Live ride</h2>
     {trip.is_driver && (sharingId ? <button className="secondary" disabled={command.busy} onClick={async () => {
       setSharingId(''); const stopped=await command.run('managed/stop-sharing',{ id:trip.id });if(!stopped)setSharingId(sharingId);
       else try{sessionStorage.removeItem(sharingKey);}catch{/* Optional storage. */}
@@ -438,14 +438,15 @@ function LiveTracking({ trip,participant,styleUrl,navigationPrompt,onNavigationP
       if (!navigator.geolocation) { setError('This browser cannot share location.'); return; }
       const started = await command.run<{ sharingId: string }>('managed/share-start',{ id:trip.id });
       if (started) {try{sessionStorage.setItem(sharingKey,started.sharingId);}catch{/* Optional storage. */}setSharingId(started.sharingId);}
-    }}>Share my location</button>)}
-    {trip.is_driver && <p>Keep this page open while sharing. If switching apps interrupts GPS, tracking resumes when you return.</p>}
+    }}>Share my location</button>)}</div>
+    {trip.is_driver && <small>Keep this page open while sharing. If switching apps interrupts GPS, tracking resumes when you return.</small>}
     <Failure value={error || command.failure || position.error?.message}/>
     <p role="status">{current ? 'Updated ' + browserDate(current.capturedAt) + ' · accuracy ' + Math.round(current.accuracy) + ' m' : staleAt?'Location update delayed · last received '+browserDate(staleAt):'No recent location update.'}</p>
     {passengerEta&&<p>Estimated {booking?.picked_up_at?'drop-off':'pickup'} {browserDate(passengerEta)}{traffic?' · fleet traffic':''}</p>}
     {traffic?<div className="traffic-legend"><p>Fleet traffic · {Math.round(traffic.coverage*100)}% of route observed</p><span className="traffic-clear">Clear</span><span className="traffic-slow">Slow</span><span className="traffic-heavy">Heavy</span><small>Based on recent driver observations.</small></div>:<small>Live traffic is unavailable on this route. Showing baseline estimates.</small>}
-    <JourneyMap realLines={trip.lines || []} markers={markers} traffic={traffic} livePosition={current?.point??null} styleUrl={styleUrl} caption={current ? 'Latest driver location' : staleAt?'Location update delayed':'Planned route'}/>
-    {trip.is_driver&&<DriverJourney trip={trip} current={current?.point} prompt={navigationPrompt} onPrompted={onNavigationPrompted} traffic={traffic}/>}
+    {trip.is_driver?<DriverJourney trip={trip} current={current?.point} prompt={navigationPrompt} onPrompted={onNavigationPrompted} traffic={traffic}>
+      <JourneyMap realLines={trip.lines || []} markers={markers} traffic={traffic} livePosition={current?.point??null} styleUrl={styleUrl} caption={current ? 'Latest driver location' : staleAt?'Location update delayed':'Planned route'}/>
+    </DriverJourney>:<JourneyMap realLines={trip.lines || []} markers={markers} traffic={traffic} livePosition={current?.point??null} styleUrl={styleUrl} caption={current ? 'Latest driver location' : staleAt?'Location update delayed':'Planned route'}/>}
   </section>;
 }
 
@@ -463,7 +464,7 @@ function VerifyPickup({ bookingId, tripId }: { bookingId: string; tripId: string
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
   const client = useQueryClient();
-  return <form className="form-panel" onSubmit={async event => {
+  return <form className="form-panel pickup-verification-form" onSubmit={async event => {
     event.preventDefault();
     const code = new FormData(event.currentTarget).get('code');
     setBusy(true); setError('');
@@ -476,6 +477,29 @@ function VerifyPickup({ bookingId, tripId }: { bookingId: string; tripId: string
     <label>Passenger pickup code<input name="code" required pattern="[0-9]{6}" inputMode="numeric" autoComplete="off" maxLength={6}/></label>
     <button className="secondary" disabled={busy}>Verify pickup</button><Failure value={error}/>
   </form>;
+}
+
+const travelDistance=(metres:number)=>metres<1000?`${Math.round(metres)} m`:`${(metres/1000).toLocaleString(undefined,{maximumFractionDigits:1})} km`;
+function DriverPassengerJourney({booking,trip,currency}:{booking:ManagedBooking;trip:ManagedTrip;currency:string}) {
+  const full=trip.itinerary?.pathMetres||trip.route_metres||0;
+  const start=booking.segment_start_mm,end=booking.segment_end_mm;
+  const shared=start!=null&&end!=null&&Number(end)>Number(start)?(Number(end)-Number(start))/1000:booking.meeting_segment?.sharedMetres||full;
+  if(!(shared>0))return null;
+  const partial=full>0&&shared<full-10;
+  const fullPrice=trip.fare_minor??0;
+  const suggested=booking.fare_ceiling_minor??(partial?contributionForSegment(fullPrice,shared,full):fullPrice);
+  return <div className="driver-passenger-journey"><p><strong>{travelDistance(shared)}</strong>{partial?` of your ${travelDistance(full)} journey`:' passenger journey'}</p>
+    {partial&&fullPrice>0&&booking.state==='pending'&&<p className="segment-price-explanation">Shorter journey · Suggested <strong>{seatPrice(suggested,currency)}</strong> ({seatPrice(fullPrice,currency)} for the full route). You can negotiate.</p>}
+  </div>;
+}
+function DriverMeetingPoints({match}:{match:RideMatch}) {
+  return <div className="driver-meeting-points" aria-label="Passenger meeting points">
+    {([{title:'Pickup',label:match.pickupLabel,point:match.pickup,walk:match.pickupWalk,distance:match.pickupDistance},{title:'Drop-off',label:match.dropoffLabel,point:match.dropoff,walk:match.dropoffWalk,distance:match.dropoffDistance}]).map(({title,label,point:[lon,lat],walk,distance})=><div className="driver-meeting-point" key={title}>
+      <span>{title}</span><a className="document-link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=18/${lat}/${lon}`}>{label||`${lat.toFixed(5)}, ${lon.toFixed(5)}`}</a>
+      <small>{walk?`${accessDistance(walk.metres)} walk · ${Math.ceil(walk.seconds/60)} min`:`${accessDistance(distance)} from requested location`}</small>
+    </div>)}
+    {!!match.coveragePercent&&<small>About {match.coveragePercent}% of the passenger’s requested route.</small>}
+  </div>;
 }
 
 export function ManagedRideDetail({ data }: { data: Bootstrap }) {
@@ -518,10 +542,11 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const activeItinerary=trip.state==='active' && !!trip.itinerary;
   const nextStop=trip.itinerary?.stops.find(stop=>!stop.completed && (stop.kind!=='start'||stop.actions.some(action=>!action.completed)));
   const nextBookings=new Set(nextStop?.actions.filter(action=>!action.completed).map(action=>action.bookingId));
-  const bookingCard=(booking:ManagedBooking)=><div className="membership-row" key={booking.id}><span>{booking.name} · {booking.seats} · {booking.state}</span>
+  const bookingCard=(booking:ManagedBooking)=><article className="driver-booking-card" key={booking.id}><div className="driver-booking-heading"><div><h4>{booking.name}</h4><p>{booking.seats} {booking.seats===1?'seat':'seats'}</p></div><span className={'driver-booking-state '+(booking.state==='confirmed'?'confirmed':'')}>{booking.state==='confirmed'&&booking.picked_up_at?'On board':booking.state}</span></div>
+    <DriverPassengerJourney booking={booking} trip={trip} currency={currency}/>
     {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.open}/>}
-    {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <MeetingSegment match={booking.meeting_segment} confirmed={booking.state==='confirmed'}/>}
-    {booking.passenger_phone && <a className="secondary" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
+    {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <DriverMeetingPoints match={booking.meeting_segment}/>}
+    {booking.passenger_phone && <a className="secondary driver-contact-action" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
     {booking.state === 'confirmed' && !booking.passenger_phone && ['published','active'].includes(trip.state) && <small>Passenger hasn’t shared a phone number.</small>}
     {booking.state === 'pending' && scheduled && <div className="row-actions">
       {!paid && <button className="primary" disabled={command.busy} onClick={() => void command.run('managed/accept',{ id:booking.id })}>Accept</button>}
@@ -532,21 +557,20 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         <button className="secondary" disabled={command.busy} onClick={() => {
           if (window.confirm('Has this passenger left the vehicle?')) void command.run('managed/drop-off',{ id:booking.id });
         }}>Mark dropped off</button></div> : <VerifyPickup bookingId={booking.id} tripId={trip.id}/>)}
-  </div>;
+  </article>;
   return <><PageTitle title={trip.pickup + ' → ' + trip.dropoff} description={browserDate(trip.departure) + ' · ' + trip.state}/>
-    <div className="journey-grid"><section className="panel form-panel"><h2>Ride details</h2>
+    <div className={'journey-grid'+(trip.is_driver?' driver-ride-layout':'')}><section className={'panel form-panel'+(trip.is_driver?' driver-ride-panel':'')}><h2>Ride details</h2>
       <div className="ride-driver-summary">
       {!trip.is_driver && ownBooking?.state==='confirmed' && ['published','active'].includes(trip.state) && <img
         className="driver-profile-photo" src={'/api/v1/managed/trips/'+trip.id+'/driver-photo'} alt="Driver’s submitted profile photo"
         width={72} height={72} loading="lazy" onError={event=>{event.currentTarget.hidden=true;}}/>}
-      <div><p>Driver {trip.driver} · {seatPrice(listed,currency)}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}</div></div>
+      <div><p>{trip.is_driver?`Full-route price · ${seatPrice(listed,currency)}`:`Driver ${trip.driver} · ${seatPrice(listed,currency)}`}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}</div></div>
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
       <Failure value={command.failure}/>
       {trip.is_driver ? <>
-        <BrowserAlertControl actor={data.actor.id}/>
         {trip.state === 'published' && <>
           {!scheduled && <p className="notice">The scheduled departure has passed. This ride is hidden from passenger searches.</p>}
-          <button className="primary" disabled={command.busy}
+          <div className="row-actions driver-ride-controls"><button className="primary" disabled={command.busy}
             onClick={async() => {
               if(!window.confirm('Start this ride now? Confirmed passengers will be notified and location sharing will begin.'))return;
               const started=await command.run<{sharingId?:string}>('managed/start',{id});
@@ -554,14 +578,18 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
             }}>Start ride</button>
           <button className="secondary" disabled={command.busy} onClick={() => {
             if (window.confirm('Cancel this ride and its seat requests?')) void command.run('managed/cancel-trip',{ id });
-          }}>Cancel ride</button>
+          }}>Cancel ride</button></div>
         </>}
-        {trip.state === 'active' && <button className="primary" disabled={command.busy} onClick={() => {
+        <div className="driver-booking-list">
+          {activeItinerary ? <>{nextBookings.size>0&&<section className="driver-booking-group"><h3>Next stop actions</h3>{trip.bookings?.filter(booking=>nextBookings.has(booking.id)).map(bookingCard)}</section>}
+            {trip.bookings?.some(booking=>!nextBookings.has(booking.id))&&<section className="driver-booking-group"><h3>Other bookings</h3>{trip.bookings.filter(booking=>!nextBookings.has(booking.id)).map(bookingCard)}</section>}</> :
+            <section className="driver-booking-group"><h3>Seat requests</h3>{trip.bookings?.map(bookingCard)}</section>}
+          {!trip.bookings?.length&&<p>No passenger requests yet.</p>}
+        </div>
+        {trip.state === 'active' && <button className="secondary driver-finish-button" disabled={command.busy} onClick={() => {
           if (window.confirm('Finish this ride and stop location sharing?')) void command.run('managed/finish',{ id });
         }}>Finish ride</button>}
-        {activeItinerary ? <>{nextBookings.size>0&&<><h3>Next stop actions</h3>{trip.bookings?.filter(booking=>nextBookings.has(booking.id)).map(bookingCard)}</>}
-          {trip.bookings?.some(booking=>!nextBookings.has(booking.id))&&<details className="journey-timeline"><summary>Other bookings <ChevronRight size={16} aria-hidden="true"/></summary><div className="list-stack">{trip.bookings.filter(booking=>!nextBookings.has(booking.id)).map(bookingCard)}</div></details>}</> :
-          <><h3>Seat requests</h3>{trip.bookings?.map(bookingCard)}</>}
+        <div className="driver-alert-settings"><BrowserAlertControl actor={data.actor.id}/></div>
       </> : <>
         {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
         {paid && ownBooking && <FareNegotiation key={ownBooking.fare_revision} booking={ownBooking} currency={currency} driver={false}
@@ -595,8 +623,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
             if (window.confirm('Cancel your seat request?')) void command.run('managed/cancel-booking',{ id:ownBooking.id });
           }}>Cancel seat request</button>}
       </>}
-      <Link className="text-link" to="/profile">Manage my ride phone number</Link>
-      <Link className="text-link" to={ownBooking ? '/safety?managedBooking=' + ownBooking.id : '/safety'}>Safety centre</Link>
+      <div className="row-actions ride-help-links"><Link className="text-link" to="/profile">Manage my ride phone number</Link>
+      <Link className="text-link" to={ownBooking ? '/safety?managedBooking=' + ownBooking.id : '/safety'}>Safety centre</Link></div>
     </section>
     <LiveTracking key={trip.id} trip={trip} participant={!!trip.is_driver || ownBooking?.state === 'confirmed'} styleUrl={data.mapStyle}
       navigationPrompt={navigationPrompt} onNavigationPrompted={()=>setNavigationPrompt(false)}/>

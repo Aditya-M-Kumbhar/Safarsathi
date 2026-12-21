@@ -31,7 +31,7 @@ export function FareNegotiation({ booking,currency,driver,scheduled }: { booking
   const myOffer=booking.fare_proposer===(driver?'driver':'passenger');
   const counterMinor=counter===null ? null : toMinor(counter,currency);
   return <div className="fare-negotiation list-stack">
-    <p><strong>{seatPrice(amount,currency)}</strong> · {formatContribution(amount*booking.seats,currency)} total for {booking.seats} {booking.seats===1?'seat':'seats'}</p>
+    <p>{driver&&booking.state==='pending'&&<span>{myOffer?'Your offer':'Passenger offer'} · </span>}<strong>{seatPrice(amount,currency)}</strong> · {formatContribution(amount*booking.seats,currency)} total for {booking.seats} {booking.seats===1?'seat':'seats'}</p>
     {booking.state==='confirmed' && <small>Agreed price</small>}
     {scheduled && booking.state==='pending' && <>
       <small>{myOffer?'Waiting for a response':'New offer awaiting your response'}</small>
