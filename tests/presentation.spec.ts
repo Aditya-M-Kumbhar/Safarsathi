@@ -209,3 +209,22 @@ test('mobile navigation labels stay inside their own tabs on narrow phones',asyn
     }
   }
 });
+
+test('privacy policy is readable as public HTML without JavaScript',async({browser,request})=>{
+  const response=await request.get('/privacy');
+  expect(response.ok()).toBe(true);
+  const html=await response.text();
+  expect(html).toContain('Privacy Policy | RideNSync');
+  expect(html).toContain('Google account data and sign-in');
+  expect(html).toContain('Retention and your choices');
+  expect(html).toContain('ridensyncofficial@gmail.com');
+  const context=await browser.newContext({javaScriptEnabled:false});
+  try{
+    const page=await context.newPage();
+    await page.goto('/privacy');
+    await expect(page.getByRole('heading',{name:'Privacy Policy',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Google account data and sign-in'})).toBeVisible();
+    await expect(page.getByRole('link',{name:'Google Account connections'})).toBeVisible();
+    await expect(page.getByText('RideNSync does not sell Google user data',{exact:false})).toBeVisible();
+  }finally{await context.close();}
+});

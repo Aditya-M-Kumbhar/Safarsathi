@@ -21,6 +21,7 @@ import { AboutUs, ContactUs, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, S
 import { BrowserAlertControl, resetBrowserAlertPrompt, RideAlerts } from './ride-notifications.tsx';
 import { Toaster } from 'sonner';
 import { LegalPage, isLegalPage } from './legal.tsx';
+import { Privacy } from './privacy.tsx';
 import '@fontsource-variable/manrope';
 import './design-tokens.css';
 import './styles.css';
@@ -115,40 +116,6 @@ function ProfilePhoto({initial}:{initial:string}) {
   return <>{!loaded&&<span className="avatar large">{initial}</span>}<img className="driver-profile-photo" hidden={!loaded}
     alt="Your driver profile photo" width={72} height={72} src="/api/v1/managed/documents/profile-photo"
     onLoad={()=>setLoaded(true)} onError={()=>setLoaded(false)}/></>;
-}
-function Privacy() {
-  return <><PageTitle title="Privacy Policy" description="How RideNSync collects, uses and protects your information."/>
-    <article className="panel list-stack policy-document">
-      <p>Last updated 21 December 2026 · <Link to="/legal">All legal policies</Link></p>
-      <section><h2>Information we use</h2>
-        <p>When you sign in with Google through Supabase, RideNSync stores your account identifier, display name and sign-in records, including your acceptance of the current terms and privacy notice. Google handles your Google account credentials.</p>
-        <p>We store the journey locations, dates, seat requests, fares, booking status and community memberships needed to connect drivers and passengers. Saved journey drafts belong to your account and can be deleted in the journey planner.</p>
-        <p>Drivers submit vehicle details such as make, model, registration number and seat capacity. RideNSync retains those details and any review references and status used to manage driver verification. You may choose to save a phone number for coordinating rides.</p>
-      </section>
-      <section><h2>Driver documents and profile photo</h2><p>Drivers may upload a driving licence, vehicle registration and a face photo. Masked Aadhaar is optional and its first eight digits must be hidden before submission. By choosing to upload an optional document, you permit its use for the indicated review purpose. Files are encrypted by our application and stored in a private Supabase bucket. Authorised reviewers and the submitting driver can download identity documents. Confirmed passengers on upcoming or active rides may view the submitted face photo, even when review is pending. They cannot view licence, registration or Aadhaar documents. We record document access and retain document metadata for review and accountability.</p><p>You may remove each uploaded file through driver verification or contact support for assistance. Review status reflects the evidence inspected by the reviewer. Do not submit full Aadhaar numbers or unrelated personal details. Masked Aadhaar is subject to the applicable offline verification procedure.</p></section>
-      <section><h2>Who can see your information</h2>
-        <p>Public ride listings display relevant trip details and the driver's display name. Community-only rides are limited to eligible members. Booking details, private price negotiations and proposed meeting pins are restricted to the people involved in the booking, with limited administrative access for authorised operations and safety staff.</p>
-        <p>A saved ride phone number is shared with the driver or confirmed passengers on an upcoming or active ride. You can remove it in Profile to stop future sharing. A person who has already received your number may retain it.</p>
-        <p>Safety reports are handled by authorised reviewers. They contain the information you choose to submit and associated booking details where provided.</p>
-      </section>
-      <section><h2>Location and traffic</h2>
-        <p>Device location is used when you request your current position or share live location during a ride. Your browser controls permission. Drivers can stop live sharing at any time. Only the driver and eligible confirmed passengers can see the current shared position.</p>
-        <p>Live positions stop being displayed when they are older than 30 seconds. The service removes stale positions and clears the current position when sharing stops or the ride ends. During active sharing, rotating pseudonymous road-speed observations can contribute to traffic estimates. Those observations expire after 30 minutes, and estimates require at least three distinct drivers.</p>
-      </section>
-      <section><h2>Protecting your data</h2>
-        <p>RideNSync uses HTTPS in its hosted service and verified TLS for database connections. Authentication tokens are encrypted on the server using AES-256-GCM. Secure HTTP-only session cookies, request protection and account-level access checks help prevent unauthorised access. Staff review tools are restricted to verified owner Google accounts or authorised staff with multi-factor authentication.</p>
-        <p>Account sessions expire after eight hours and signing out revokes the current RideNSync session. Cookies and browser storage also remember your country preference, notification choices, navigation settings and temporary journey selections on your device.</p>
-      </section>
-      <section><h2>Services we use</h2>
-        <p>Google and Supabase help us authenticate accounts, Supabase hosts the database, and Render hosts our service. Geoapify receives address searches and route coordinates to return suggestions and directions. OpenFreeMap or the configured map provider delivers map tiles to your device. When enabled, the Valhalla map-matching service receives road and GPS coordinates to identify travelled road segments. If you open Google Maps for navigation, Google receives the selected start, destination and any waypoints. These providers process information under their own service terms and privacy notices.</p>
-        <p>RideNSync records agreed fares and booking status to help drivers and passengers coordinate their rides. Ride fares are arranged directly between drivers and passengers. When paid platform memberships are available, Razorpay processes subscription payments and recurring mandates. RideNSync retains the payment and invoice references, amounts, billing dates and subscription status needed to verify access, provide receipts and resolve payment issues. The payment provider handles card and UPI authorisation details.</p>
-      </section>
-      <section><h2>Retention and your choices</h2>
-        <p>When you search for a route and no matching ride is available, a private ride alert may retain your requested journey, travel date, seat count and sampled route for up to seven days or until the requested travel day ends, whichever comes first. You can view or stop active alerts in Profile. Matching alerts are removed when a corresponding booking is confirmed or completed. Notification history may remain in your inbox. Your browser may also remember recent alert selections to help refill an expired search on the same device, and you can clear that information through browser settings.</p>
-        <p>Ride chat is available to the driver and confirmed passengers until the ride ends. Administrators review concerns and privately submitted evidence. Ratings are collected from participants who completed their ride and displayed as aggregate scores.</p><p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
-        <p>For requests to access, correct or delete your personal information, withdraw permission, or raise a privacy concern, email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a>. Include enough information for us to identify your account without sending passwords, verification codes or sensitive documents.</p>
-      </section>
-    </article></>;
 }
 function Terms() {
   return <>

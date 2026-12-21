@@ -501,7 +501,8 @@ server.get('/.well-known/assetlinks.json', (_req, res, next) => {
 server.use(express.static(staticRoot, { index: false, fallthrough: true }));
 server.use(async (req, res, next) => {
   if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path === '/api' || req.path.includes('.') || !req.accepts('html')) return next();
-  res.sendFile(resolve(staticRoot, 'index.html'), error => { if (error) next(); });
+  const page=req.path.toLowerCase().replace(/\/$/,'')==='/privacy'?'privacy.html':'index.html';
+  res.sendFile(resolve(staticRoot, page), error => { if (error) next(); });
 });
 await app.init();
 await app.listen(config.port, config.host);
