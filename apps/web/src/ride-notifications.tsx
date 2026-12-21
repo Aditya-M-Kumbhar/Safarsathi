@@ -13,6 +13,7 @@ export const notificationText: Record<string,string> = {
   RideCancelled:'A ride was cancelled',
   CommunityMembershipApproved:'Your community membership was approved',
   CommunityMembershipRejected:'Your community request was declined',
+  ManagedRideChatMessage:'New message in your ride chat',
   ManagedSeatRequested:'A passenger requested seats',
   ManagedFareOffered:'A new seat price has been offered',
   ManagedBookingConfirmed:'A seat request was confirmed',
@@ -30,10 +31,10 @@ export const notificationText: Record<string,string> = {
 export function notificationDestination(item:RideNotification) {
   if(item.kind==='ManagedRideAlertFound')return '/find?alert='+item.target_id;
   if(item.kind==='ManagedRideAlertExpired')return '/find?notice=alert-expired&renew='+item.target_id;
-  return '/trip/'+item.target_id;
+  return '/trip/'+item.target_id+(item.kind==='ManagedRideChatMessage'?'/chat':'');
 }
 export function notificationAction(item:RideNotification) {
-  return item.kind==='ManagedRideAlertFound'?'View matching rides':item.kind==='ManagedRideAlertExpired'?'Search again':'Open ride';
+  return item.kind==='ManagedRideChatMessage'?'Open chat':item.kind==='ManagedRideAlertFound'?'View matching rides':item.kind==='ManagedRideAlertExpired'?'Search again':'Open ride';
 }
 
 export function useRideNotifications(actor:string) {

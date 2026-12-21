@@ -12,7 +12,7 @@ type DocumentRow = Record<string,unknown> & { id:string; actor_id:string; kind:K
 type Session = { account:Actor; access:string };
 const providerError = () => new DomainError(503,'STORAGE_UNAVAILABLE','Document storage is temporarily unavailable. Please try again.');
 
-export function documentType(bytes: Buffer, kind: Kind) {
+export function documentType(bytes: Buffer, kind?: Kind) {
   if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length>maxBytes) throw new DomainError(400,'INVALID_INPUT','Choose a file up to 5 MB.');
   const type = bytes.subarray(0,5).toString()==='%PDF-' ? 'application/pdf' :
     bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) ? 'image/png' :

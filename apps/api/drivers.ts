@@ -49,8 +49,8 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT actor_id,vehicle,plate,registration_region,seat_limit,state,revision,valid_until,vehicle_type,documents_version
-      FROM managed_driver_vehicles WHERE actor_id=$1`, [actor])).rows[0] || null;
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.vehicle_type,v.documents_version,a.driver_suspended
+      FROM managed_driver_vehicles v JOIN managed_accounts a ON a.id=v.actor_id WHERE v.actor_id=$1`, [actor])).rows[0] || null;
   }
   async queue(actor: Actor) {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');

@@ -12,6 +12,8 @@ import { Market, DomainError } from './market.ts';
 import { ManagedIdentity, returnPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { SafetyOperations } from './safety.ts';
+import { RideInteractions } from './ride-interactions.ts';
+import { SafetyEvidence } from './safety-evidence.ts';
 import { DriverOperations } from './drivers.ts';
 import { DriverDocuments } from './driver-documents.ts';
 import { ManagedTrips } from './managed-trips.ts';
@@ -31,6 +33,8 @@ await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
 const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
 const safety = new SafetyOperations(db);
+const interactions = new RideInteractions(db);
+const evidence = config.identity ? new SafetyEvidence(db,safety,config.identity) : null;
 async function localKey() {
   await mkdir(config.dataDir, { recursive: true });
   const keyPath = resolve(config.dataDir, 'local.key');
@@ -313,6 +317,21 @@ class Api {
       return { ok: true };
     });
   }
+  @Get('managed/trips/:id/chat') chat(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return interactions.chat(await actor(req),z.uuid().parse(req.params.id),req.query.before?z.uuid().parse(req.query.before):undefined);});
+  }
+  @Post('managed/trips/:id/chat') sendChat(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return interactions.send(await actor(req),z.uuid().parse(req.params.id),z.uuid().parse(req.get('Idempotency-Key')),req.body);});
+  }
+  @Post('managed/bookings/:id/rating') rateRide(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{requireManaged();return interactions.rate(await actor(req),z.uuid().parse(req.params.id),req.body);});
+  }
+  @Get('safety/evidence/:id/file') evidenceFile(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>{sendDocument(res,await evidence!.file(await documentSession(req),z.uuid().parse(req.params.id)));});
+  }
+  @Post('admin/safety/reports/:id/driver-access') driverAccess(@Req() req:Request,@Res() res:Response) {
+    return handle(res,async()=>safety.setDriverAccess(await actor(req),z.uuid().parse(req.params.id),req.body));
+  }
   @Get('safety/reports/me') reports(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => safety.mine(await actor(req)));
   }
@@ -320,7 +339,7 @@ class Api {
     return handle(res, async () => safety.submit(await actor(req), z.uuid().parse(req.get('Idempotency-Key')), req.body));
   }
   @Get('admin/safety/reports') queue(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => safety.queue(await actor(req)));
+    return handle(res, async () => safety.queue(await actor(req),req.query.status??'open',req.query.page??0));
   }
   @Post('admin/safety/reports/:id/close') closeReport(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => safety.close(await actor(req), z.uuid().parse(req.params.id), req.body));
@@ -452,7 +471,7 @@ server.use((req, res, next) => {
       res.status(403).json({ code: 'CSRF_REJECTED', message: 'Refresh this page or sign in again to continue.' });
       return;
     }
-    if (!req.is(req.path==='/api/v1/managed/documents/upload'?'application/octet-stream':'application/json')) {
+    if (!req.is((req.path==='/api/v1/managed/documents/upload'||/^\/api\/v1\/safety\/reports\/[0-9a-f-]{36}\/evidence$/i.test(req.path))?'application/octet-stream':'application/json')) {
       res.status(415).json({ code: 'UNSUPPORTED_CONTENT_TYPE', message: 'Send this request as JSON.' });
       return;
     }
@@ -464,6 +483,9 @@ server.post('/api/v1/billing/webhook',express.raw({type:'application/json',limit
 });
 server.post('/api/v1/managed/documents/upload',express.raw({type:'application/octet-stream',limit:'5mb'}),(req,res)=>{
   void handle(res,async()=>{const session=await documentSession(req);return documents!.upload(session,req.query.kind,req.query.consent,req.body);});
+});
+server.post('/api/v1/safety/reports/:id/evidence',express.raw({type:'application/octet-stream',limit:'5mb'}),(req,res)=>{
+  void handle(res,async()=>evidence!.upload(await documentSession(req),z.uuid().parse(req.params.id),req.body));
 });
 server.use(express.json({ limit: '24kb' }));
 server.use((error: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {

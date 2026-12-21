@@ -508,3 +508,42 @@ input:not([type=checkbox]),textarea,select:not(.place-detail select){min-height:
 .active-itinerary-list>h3{font-size:var(--type-16);margin:0 0 var(--space-8)}
 @media(max-width:730px){.driver-ride-layout{grid-template-columns:minmax(0,1fr);gap:var(--space-16)}.panel.driver-ride-panel{padding:var(--space-16)}.driver-booking-group>h3{font-size:var(--type-16)}.driver-booking-card .row-actions>*{flex:1;min-width:0}.driver-ride-controls>*{flex:1;min-width:0}.driver-finish-button{width:100%}}
 @media(max-width:360px){.driver-booking-card .pickup-verification-form{grid-template-columns:minmax(0,1fr)}.auth-policy-review{display:grid;gap:0}}
+/* Ride interactions and administration */
+.my-ride-entry{background:var(--color-surface);border:1px solid var(--color-line);border-radius:var(--radius-panel);overflow:hidden}
+.my-ride-entry .my-ride-row{border:0;border-radius:0}
+.my-ride-entry-actions{display:flex;flex-wrap:wrap;gap:var(--space-16);padding:var(--space-8) var(--space-16);border-top:1px solid var(--color-line);font-size:var(--type-14)}
+.my-ride-entry-actions a{display:inline-flex;align-items:center;min-height:var(--space-44)}
+.rating-badge{display:inline-flex;gap:var(--space-4);align-items:center;color:var(--color-muted);font-size:var(--type-12);font-weight:600;white-space:nowrap}
+.rating-badge svg{color:var(--color-line-strong)}
+.rating-badge.rated svg,.rating-stars button[aria-pressed=true],.rating-stars button:hover{color:var(--color-warning)}
+.rating-badge.rated{color:var(--color-ink)}
+.rating-control{display:grid;gap:var(--space-8);padding-block:var(--space-12);border-top:1px solid var(--color-line);justify-items:start}
+.rating-stars{display:flex;gap:var(--space-4)}
+.rating-stars button{border:0;background:transparent;color:var(--color-warning);width:var(--space-44);height:var(--space-44);display:grid;place-items:center;padding:0}
+.ride-chat{max-width:820px;margin-inline:auto;display:grid;gap:var(--space-12)}
+.chat-messages{min-height:240px;max-height:50dvh;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-12);padding:var(--space-8)}
+.chat-message{background:var(--color-subtle);padding:var(--space-12);border-radius:var(--radius-control);max-width:87%;overflow-wrap:anywhere}
+.chat-message.own{align-self:flex-end;background:var(--color-accent-light)}
+.chat-message p{margin:var(--space-4) 0 0;color:var(--ink);white-space:pre-wrap}
+.chat-empty{display:grid;justify-items:center;gap:var(--space-8);text-align:center;color:var(--muted);padding:var(--space-24);margin:auto}
+.chat-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-8);align-items:end}
+.chat-composer textarea{resize:vertical;min-height:var(--space-48)}
+.chat-composer button{display:flex;align-items:center;gap:var(--space-8)}
+.concern-fields{border:0;padding:0;margin:0;width:100%;display:grid;gap:var(--space-12);min-width:0}
+.concern-form label span{display:flex;gap:var(--space-4);align-items:center}
+.concern-form input[type=file]{max-width:100%}
+.report-history{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--space-8);border-top:1px solid var(--line);padding-block:var(--space-12)}
+.report-history p,.report-history form{flex-basis:100%;margin:0}
+.report-state{font-size:var(--type-12);font-weight:600;padding:var(--space-4) var(--space-8);border-radius:var(--radius-control);background:var(--color-subtle);color:var(--color-muted)}
+.admin-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:var(--space-16);max-width:1100px}
+.admin-nav-card{display:grid;gap:var(--space-8);text-decoration:none;color:var(--ink)}
+.admin-nav-card:hover{border-color:var(--color-accent)}
+.admin-nav-card h2,.admin-queue-toolbar h2{font-size:var(--type-20);margin:0}
+.admin-queue-toolbar,.report-heading{display:flex;justify-content:space-between;align-items:center;gap:var(--space-12);flex-wrap:wrap}
+.admin-report{display:grid;gap:var(--space-12);max-width:1100px}
+.report-heading h3{display:flex;align-items:center;gap:var(--space-8);margin:0}
+.report-ride{background:var(--color-subtle);display:grid;gap:var(--space-4);padding:var(--space-12);border-radius:var(--radius-control)}
+.report-summary{white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-report-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:var(--space-16);border-top:1px solid var(--line);padding-top:var(--space-12)}
+.admin-report-actions form{max-width:none}
+@media(max-width:600px){.chat-composer button span{display:none}.chat-messages{min-height:180px;max-height:45dvh}.admin-queue-toolbar label{width:100%}.ride-chat{padding:var(--space-12)}}

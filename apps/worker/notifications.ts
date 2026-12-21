@@ -15,6 +15,10 @@ function audience(event: Event): Audience | null {
           WHERE rm.alert_id=a.id AND t.id=ANY($5::uuid[]) AND t.state='published' AND t.departure>clock_timestamp())`,explicitActors:[identifier('tripId')]};
     case 'ManagedRideAlertExpired':
       return {reference:identifier('alertId'),sql:'SELECT id AS actor_id FROM people WHERE id=ANY($5::uuid[])',explicitActors:[identifier('actorId')]};
+    case 'ManagedRideChatMessage':
+      return {reference:identifier('tripId'),sql:`SELECT p.id AS actor_id FROM people p JOIN managed_trips t ON t.id=$1
+        WHERE p.id=ANY($5::uuid[]) AND t.state IN ('published','active') AND t.arrival>clock_timestamp()-interval '4 hours'
+        AND (p.id=t.driver_id OR EXISTS (SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=p.id AND (b.state='confirmed' OR (b.state='completed' AND b.picked_up_at IS NOT NULL))))`,explicitActors:z.array(z.uuid()).parse(payload.recipients)};
     case 'ManagedSeatRequested':
     case 'ManagedFareOffered':
     case 'ManagedBookingConfirmed':

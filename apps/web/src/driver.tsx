@@ -18,7 +18,7 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
       {vehicle.data && <div className="vehicle-summary-info"><div><h3>{vehicle.data.vehicle}</h3><p>{vehicle.data.plate} {vehicle.data.registration_region}
         {vehicle.data.valid_until && ' · Valid through ' + formatDate(vehicle.data.valid_until)}</p></div><span className={'vehicle-review-status '+(vehicle.data.state==='approved'?'document-status-ready':'')}>{vehicle.data.state==='pending'?'Review pending':vehicle.data.state}</span></div>}
       <Failure value={vehicle.error?.message || command.failure}/>
-      {vehicle.data?.state === 'pending' ? <p>Your vehicle details are saved. You can offer rides while your review is pending.</p> :
+      {vehicle.data?.driver_suspended ? <p className="notice">Driving access is suspended. <Link className="text-link" to="/contact-us">Contact support</Link> for assistance.</p> : vehicle.data?.state === 'pending' ? <p>Your vehicle details are saved. You can offer rides while your review is pending.</p> :
         !vehicle.isPending && !vehicle.error && <form className="form-panel vehicle-details-form" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
@@ -34,7 +34,7 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
           <button className="primary" disabled={command.busy}>Save vehicle details</button>
         </form>}
       <div className="row-actions">
-        {(vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="primary" to="/offer/new">Offer a ride</Link>}
+        {!vehicle.data?.driver_suspended && (vehicle.data?.state === 'approved' || vehicle.data?.state === 'pending') && <Link className="primary" to="/offer/new">Offer a ride</Link>}
         <Link className="secondary" to="/journey/offer">Plan a ride and save a draft</Link>
       </div>
     </section>
@@ -53,7 +53,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
   const [retired, setRetired] = useState<{ cancelled: number; active: number } | null>(null);
   if (!data.actor) return <Navigate to="/auth?next=%2Fadmin%2Ftrips" replace/>;
   if (!canReview && !canOperate) return <><PageTitle title="Ride operations" description="An assigned staff role and current MFA are required."/><Link to="/profile">Open account settings</Link></>;
-  return <><PageTitle title="Ride operations" description="Review drivers and vehicles, and control real ride availability."/>
+  return <><PageTitle title="Ride operations" description="Review drivers and vehicles, and control real ride availability." action={data.actor.owner&&<Link className="secondary" to="/admin">Administration</Link>}/>
     <Failure value={command.failure || queue.error?.message || points.error?.message}/>
     {canOperate && <div className="community-grid section-space">
       <form className="panel form-panel" onSubmit={async event => {

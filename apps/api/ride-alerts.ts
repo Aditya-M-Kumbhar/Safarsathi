@@ -69,7 +69,7 @@ export async function scanRideAlerts(tx:DatabaseQuery,kind:'RideAlertScanTrip'|'
   const result=await tx.query<Candidate>(`SELECT a.*,t.id AS trip_id
     FROM ride_alerts a JOIN managed_trips t ON t.route_bounds && a.route_bounds AND t.departure<a.window_end AND t.arrival>=a.window_start
     JOIN managed_accounts passenger ON passenger.id=a.actor_id AND passenger.state='active'
-    JOIN managed_accounts driver ON driver.id=t.driver_id AND driver.state='active'
+    JOIN managed_accounts driver ON driver.id=t.driver_id AND driver.state='active' AND NOT driver.driver_suspended
     JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id AND v.revision=t.verification_revision
     JOIN meeting_points p ON p.id=t.pickup_id JOIN meeting_points d ON d.id=t.dropoff_id
     WHERE ${tripScan?'t.id=$1':'a.id=$1'} AND ($2::uuid IS NULL OR ${tripScan?'a.id':'t.id'}>$2)

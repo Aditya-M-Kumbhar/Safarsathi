@@ -43,6 +43,7 @@ const peakLoad = `COALESCE((SELECT max(used)::int FROM (
 const reservedSegments = `SELECT COALESCE(b.segment_start_mm,${fullRide.pickup}) AS pickup,
   COALESCE(b.segment_end_mm,${fullRide.dropoff}) AS dropoff,b.seats FROM managed_trip_bookings b`;
 const usableVehicle = `(v.state='pending' OR (v.state='approved' AND v.valid_until>t.arrival))`;
+const driverRatingColumns=`COALESCE(dr.rating_count,0)::int AS driver_rating_count,CASE WHEN dr.rating_count>0 THEN round(dr.rating_sum::numeric/dr.rating_count,1)::float8 END AS driver_rating`;
 const usableEndpoints = `(p.source='driver' OR p.approved_until>t.arrival) AND (d.source='driver' OR d.approved_until>t.arrival)`;
 const tripId = z.object({ id: z.uuid() }).strict();
 const minute = 60000;
@@ -71,13 +72,14 @@ export class ManagedTrips {
     const start = new Date(Math.max(from.getTime(), (await databaseTime(this.db)).getTime()));
     await this.checkOpen(this.db);
     const coordinates = (value: Endpoint) => typeof value === 'string' ? [null,null] : value.point;
-    return (await this.db.query(`SELECT ${listColumns},a.name AS driver,v.state AS verification,t.seats-${peakLoad} AS available
+    return (await this.db.query(`SELECT ${listColumns},a.name AS driver,v.state AS verification,t.seats-${peakLoad} AS available,${driverRatingColumns}
       ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
       JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
+      LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver'
       WHERE ($2::uuid=t.pickup_id OR (abs(p.lon-$6::float8)<=0.008 AND abs(p.lat-$7::float8)<=0.007))
       AND ($3::uuid=t.dropoff_id OR (abs(d.lon-$8::float8)<=0.008 AND abs(d.lat-$9::float8)<=0.007))
       AND t.departure >= $4 AND t.departure < $4::timestamptz+interval '1 day'
-      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active'
+      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active' AND NOT owner.driver_suspended
       AND ${usableVehicle} AND v.revision=t.verification_revision
       AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
         WHERE h.community_id=t.community_id AND h.actor_id=t.driver_id AND h.status='approved'))
@@ -165,12 +167,13 @@ export class ManagedTrips {
     const capacity = value.pins ? `t.route->'lines' AS lines,COALESCE((SELECT jsonb_agg(to_jsonb(s))
       FROM (${reservedSegments} WHERE b.trip_id=t.id AND b.state='confirmed') s),'[]'::jsonb) AS reserved` : `t.seats-${peakLoad} AS available`;
     const results = await this.db.query<{ lines?:Point[][]; reserved?:Segment[]; departure:Date; arrival:Date; id:string; seats:number; fare_minor:number }>(`SELECT ${listColumns},
-      a.name AS driver,v.state AS verification,${capacity}
+      a.name AS driver,v.state AS verification,${capacity},${driverRatingColumns}
       ${labels} JOIN managed_accounts owner ON owner.id=t.driver_id JOIN people a ON a.id=t.driver_id
       JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
+      LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver'
       WHERE ${value.pins ? `t.arrival >= $2 AND ${corridor}` : 't.departure >= $2'}
       AND t.departure < $3 AND t.departure>clock_timestamp()
-      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active'
+      AND t.state='published' AND t.driver_id<>$1 AND owner.state='active' AND NOT owner.driver_suspended
       AND ${usableVehicle} AND v.revision=t.verification_revision AND ${usableEndpoints}
       AND ($7::text IS NULL OR t.country_code=$7)
       AND (t.community_id IS NULL OR EXISTS (SELECT 1 FROM memberships h
@@ -272,12 +275,12 @@ export class ManagedTrips {
   }
 
   async view(actor: Actor, id: string) {
-    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification,
+    const details = (await this.db.query<Trip>(`SELECT t.*,p.label AS pickup,d.label AS dropoff,a.name AS driver,v.state AS verification,${driverRatingColumns},
       jsonb_build_array(p.lon,p.lat) AS pickup_point,jsonb_build_array(d.lon,d.lat) AS dropoff_point
        ${labels} JOIN people a ON a.id=t.driver_id JOIN managed_driver_vehicles v ON v.actor_id=t.driver_id
-       JOIN managed_accounts owner ON owner.id=t.driver_id WHERE t.id=$2 AND
+       JOIN managed_accounts owner ON owner.id=t.driver_id LEFT JOIN managed_rating_stats dr ON dr.actor_id=t.driver_id AND dr.role='driver' WHERE t.id=$2 AND
        (t.driver_id=$1 OR EXISTS (SELECT 1 FROM managed_trip_bookings b WHERE b.trip_id=t.id AND b.passenger_id=$1)
-        OR (t.state='published' AND t.departure>clock_timestamp() AND ${visible} AND owner.state='active'
+        OR (t.state='published' AND t.departure>clock_timestamp() AND ${visible} AND owner.state='active' AND NOT owner.driver_suspended
           AND v.revision=t.verification_revision AND ${usableVehicle} AND ${usableEndpoints}
           AND EXISTS (SELECT 1 FROM managed_market_policy m WHERE m.open)))`, [actor.id,id])).rows[0];
     if (!details) throw missing();
@@ -285,11 +288,14 @@ export class ManagedTrips {
     const bookings = (await this.db.query(`SELECT b.id,b.seats,b.state,b.picked_up_at,b.dropped_off_at,p.name,
       CASE WHEN $2 THEN b.meeting_segment-'requestedPins' ELSE b.meeting_segment END AS meeting_segment,
       b.segment_start_mm,b.segment_end_mm,
-      b.fare_minor,b.fare_ceiling_minor,b.fare_revision,b.fare_proposer,
+      b.fare_minor,b.fare_ceiling_minor,b.fare_revision,b.fare_proposer,rr.rating AS given_rating,
+      COALESCE(pr.rating_count,0)::int AS passenger_rating_count,CASE WHEN pr.rating_count>0 THEN round(pr.rating_sum::numeric/pr.rating_count,1)::float8 END AS passenger_rating,
       CASE WHEN $2 AND b.state='confirmed' AND contact_trip.state IN ('published','active')
         AND contact_trip.arrival>clock_timestamp()-interval '4 hours' AND passenger.state='active' THEN passenger.ride_phone END AS passenger_phone
       FROM managed_trip_bookings b JOIN managed_trips contact_trip ON contact_trip.id=b.trip_id
       JOIN people p ON p.id=b.passenger_id JOIN managed_accounts passenger ON passenger.id=b.passenger_id
+      LEFT JOIN managed_rating_stats pr ON pr.actor_id=b.passenger_id AND pr.role='passenger'
+      LEFT JOIN managed_ride_ratings rr ON rr.booking_id=b.id AND rr.rater_id=$3
       WHERE b.trip_id=$1 AND ($2 OR b.passenger_id=$3)
       ORDER BY b.id LIMIT 100`, [id,owner,actor.id])).rows;
     const confirmed = !owner && bookings.some(booking => ['confirmed','completed'].includes(String(booking.state)));
@@ -304,6 +310,7 @@ export class ManagedTrips {
     const itinerary=owner ? buildDriverItinerary({pickup:details.pickup_point as Point,dropoff:details.dropoff_point as Point,
       pickupLabel:String(pickup),dropoffLabel:String(dropoff),state,route:details.route,bookings:bookings as unknown as ManagedBooking[]}) : undefined;
     return { id, pickup, dropoff, departure, arrival, driver, seats, state, verification, fare_minor,currency,driver_id: details.driver_id, is_driver: owner,
+      driver_rating:details.driver_rating,driver_rating_count:details.driver_rating_count,
       country_code:details.country_code,bookings, ...vehicle, ...driverContact,
       ...(owner || confirmed ? { lines: details.route.lines,pickup_point:details.pickup_point,dropoff_point:details.dropoff_point,
         route_metres:details.route.metres,route_seconds:details.route.seconds } : {}),
@@ -629,9 +636,10 @@ export class ManagedTrips {
     return id;
   }
   private async validVehicle(tx: DatabaseQuery, actor: string, until: Date, seats: number) {
-    const vehicle = (await tx.query<Vehicle>(`SELECT v.state,v.revision,v.seat_limit,v.valid_until,v.registration_region
+    const vehicle = (await tx.query<Vehicle>(`SELECT v.state,v.revision,v.seat_limit,v.valid_until,v.registration_region,a.driver_suspended
       FROM managed_driver_vehicles v JOIN managed_accounts a ON a.id=v.actor_id
       WHERE v.actor_id=$1 AND a.state='active'`, [actor])).rows[0];
+    if(vehicle?.driver_suspended)throw blocked('Driver access has been suspended. Contact RideNSync support.');
     if (!vehicle || vehicle.seat_limit < seats || (vehicle.state !== 'pending' &&
       (vehicle.state !== 'approved' || !vehicle.valid_until || vehicle.valid_until <= until)))
       throw blocked('Submit current vehicle details that cover the requested seats and trip times.');

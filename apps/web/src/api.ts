@@ -43,3 +43,12 @@ export async function uploadDriverDocument(kind:string,file:Blob) {
   if(!response.ok) throw new ApiError(data.message||'The document could not be uploaded.',response.status);
   return data as {id:string};
 }
+
+export async function uploadSafetyEvidence(reportId:string,file:Blob){
+  const response=await fetch('/api/v1/safety/reports/'+reportId+'/evidence',{
+    method:'POST',headers:{'Content-Type':'application/octet-stream',...(csrfToken?{'X-CSRF-Token':csrfToken}:{})},body:file,
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new ApiError(data.message||'Evidence could not be uploaded.',response.status);
+  return data as {id:string};
+}

@@ -116,11 +116,12 @@ export function OwnerAdmin({data}:{data:Bootstrap}){
     catch(failure){setError((failure as Error).message);}finally{setBusy(false);}
   }
   return <><PageTitle title="Administration" description="Manage RideNSync operations and membership billing."/>
-    <section className="panel form-panel"><h2>Subscription payments</h2><p>{billing?.enabled?'Enabled for the marketplace':'Disabled — rides remain free to access'}</p>
+    <div className="admin-overview"><Link className="panel admin-nav-card" to="/admin/safety"><h2>Safety reports</h2><p>Review concerns, evidence and driver access.</p><span className="text-link">Open safety queue →</span></Link><Link className="panel admin-nav-card" to="/admin/trips"><h2>Drivers and vehicles</h2><p>Review documents and manage ride operations.</p><span className="text-link">Open operations →</span></Link></div>
+    <section className="panel form-panel section-space"><h2>Subscription payments</h2><p>{billing?.enabled?'Enabled for the marketplace':'Disabled — rides remain free to access'}</p>
       {!billing?.admin?.configured&&<p>Configure the live Razorpay keys and webhook secret to enable billing.</p>}
       <p>When enabled, members need a paid membership to publish or request new rides. Disabling payments stops new checkouts and queues cancellation of existing renewals.</p>
       {!!billing?.admin?.pendingCancellations&&<p role="status">Renewal cancellations pending: {billing.admin.pendingCancellations}</p>}
       <button className="primary" disabled={busy||!billing?.admin?.canManage||(!billing.enabled&&!billing.admin.configured)} onClick={()=>void toggle()}>{billing?.enabled?'Disable payments':'Enable payments'}</button><Failure value={error}/>
-    </section><section className="panel form-panel section-space"><h2>Operations</h2><Link className="secondary" to="/admin/trips">Ride and vehicle operations</Link><Link className="secondary" to="/admin/safety">Safety operations</Link></section>
+    </section>
     </>;
 }

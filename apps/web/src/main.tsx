@@ -12,6 +12,7 @@ import { Activity, BookingDetail, RideDetail } from './activity.tsx';
 import { RoadFinder } from './road.tsx';
 import { Safety, SafetyAdmin } from './safety.tsx';
 import { DriverVerification, ManagedOperations } from './driver.tsx';
+import { RideChat } from './ride-chat.tsx';
 import { ManagedRideDetail, ManagedRideForm, ManagedRideList, RideContact, SavedRideAlerts } from './managed-rides.tsx';
 import { AccountSecurity } from './security.tsx';
 import { Empty, Failure, PageTitle } from './ui.tsx';
@@ -144,7 +145,7 @@ function Privacy() {
       </section>
       <section><h2>Retention and your choices</h2>
         <p>When you search for a route and no matching ride is available, a private ride alert may retain your requested journey, travel date, seat count and sampled route for up to seven days or until the requested travel day ends, whichever comes first. You can view or stop active alerts in Profile. Matching alerts are removed when a corresponding booking is confirmed or completed. Notification history may remain in your inbox. Your browser may also remember recent alert selections to help refill an expired search on the same device, and you can clear that information through browser settings.</p>
-        <p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
+        <p>Ride chat is available to the driver and confirmed passengers until the ride ends. Administrators review concerns and privately submitted evidence. Ratings are collected from participants who completed their ride and displayed as aggregate scores.</p><p>Account, ride, booking, consent and safety records may be retained to operate the service, maintain journey history, resolve disputes and meet applicable obligations. Saved drafts and phone numbers can be removed in the app. You can disable device location and browser notifications from your browser settings and manage ride alerts in Profile.</p>
         <p>For requests to access, correct or delete your personal information, withdraw permission, or raise a privacy concern, email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a>. Include enough information for us to identify your account without sending passwords, verification codes or sensitive documents.</p>
       </section>
     </article></>;
@@ -205,6 +206,7 @@ function App() {
         <Route path="/my-rides" element={data.managed ? <ManagedRideList data={data}/> : <Activity data={data}/>}/>
         {data.managed && <>
           <Route path="/trip/:id" element={<ManagedRideDetail data={data}/>}/>
+          <Route path="/trip/:id/chat" element={<RideChat key={pathname} data={data}/>}/>
           <Route path="/driver" element={<DriverVerification data={data}/>}/>
           <Route path="/admin/trips" element={<ManagedOperations data={data}/>}/>
         </>}

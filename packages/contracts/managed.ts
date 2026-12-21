@@ -53,7 +53,7 @@ export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accura
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
-  documents_version?:number; valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
+  driver_suspended?:boolean; documents_version?:number; valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
 }
 export interface ItineraryAction { bookingId:string; name:string; seats:number; kind:'pickup'|'dropoff'; completed:boolean }
 export interface ItineraryStop { id:string; point:Point; label:string; progress:number; kind:'start'|'meeting'|'destination';
@@ -72,9 +72,11 @@ export interface ManagedTrip {
   driver_phone?: string;
   bookings?: ManagedBooking[];
   booking_state?: string; booking_id?: string;
+  driver_rating?:number|null; driver_rating_count?:number;
 }
 export interface ManagedBooking {
   id:string; name:string; seats:number; state:string; picked_up_at:string|null;
+  passenger_rating?:number|null; passenger_rating_count?:number; given_rating?:number|null;
   dropped_off_at?:string|null; meeting_segment?:RideMatch|null; passenger_phone?:string|null;
   fare_minor?:number; fare_ceiling_minor?:number; fare_revision?:number; fare_proposer?:'driver'|'passenger';
   segment_start_mm?:number|string|null; segment_end_mm?:number|string|null;

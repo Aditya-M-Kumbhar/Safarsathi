@@ -23,6 +23,7 @@ import { contributionForSegment, currencyDigits, formatContribution, maxMinor, t
 import { BrowserAlertControl } from './ride-notifications.tsx';
 import { BrandLoading } from './loading.tsx';
 import { MembershipLink } from './billing.tsx';
+import { RatingBadge, RatingControl } from './ride-chat.tsx';
 
 function SignIn() {
   const page = useLocation();
@@ -169,8 +170,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     </section>
   </>;
   if (!data.actor) return <SignIn/>;
-  const validVehicle = vehicle.data?.state === 'pending' || (vehicle.data?.state === 'approved' &&
-    !!vehicle.data.valid_until && Date.parse(vehicle.data.valid_until)>Date.now());
+  const validVehicle = !vehicle.data?.driver_suspended && (vehicle.data?.state === 'pending' || (vehicle.data?.state === 'approved' &&
+    !!vehicle.data.valid_until && Date.parse(vehicle.data.valid_until)>Date.now()));
   const { pickup, dropoff } = fields;
   const pins = [pickup.place,dropoff.place].flatMap(place => place ? [place.point] : []);
   const ready = pickup.place && dropoff.place && pickup.place.point.some((part,index) => part !== dropoff.place?.point[index]);
@@ -243,7 +244,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
     }}>
       <h1 className="planner-title">{offer ? "Offer a ride" : "Find a ride"}</h1>
       <nav className="trip-tabs" aria-label="Choose a journey action"><Link to="/find" className={!offer?"selected":""} aria-label="Find a ride">Find</Link><Link to="/offer/new" className={offer?"selected":""} aria-label="Offer a ride">Offer</Link></nav>
-      {offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
+      {offer && vehicle.data?.driver_suspended&&<p className="notice">Driver access is suspended. Contact RideNSync support.</p>}{offer && !validVehicle && <Link className="secondary" to="/driver">Driver and vehicle verification</Link>}
       {offer && vehicle.data?.state === 'pending' && <p>Vehicle details submitted. Riders will see that review is pending.</p>}
       <Failure value={vehicle.error?.message}/>
       <CountrySelect country={country} onChange={value=>{
@@ -291,7 +292,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
       {(results.rides.length ? results.rides : alternatives).map(trip => <article className="ride-row" key={trip.id}><div>
         {results.rides.length===0 && dayOffset(trip,travelDate)!==0 && <span className="date-offset">{dateDistanceLabel(dayOffset(trip,travelDate))}</span>}
         <h3>{trip.pickup} → {trip.dropoff}</h3>
-        <p>{trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
+        <p><RatingBadge value={trip.driver_rating} count={trip.driver_rating_count}/> · {trip.driver} · {trip.match?.estimatedPickup ? 'Estimated pickup ' + browserDate(trip.match.estimatedPickup) :
           browserDate(trip.departure)} · {trip.available} seats available · {seatPrice(trip.match?.fareMinor ?? trip.fare_minor ?? 0,trip.currency || 'INR')}</p>
         {trip.match && <p>{routePercentage(trip)!==undefined&&<strong className="route-match-indicator">About {routePercentage(trip)}% of your route · </strong>}
           {accessDistance(trip.match.sharedMetres)} on this ride · {accessDistance(trip.match.pickupDistance)} to pickup ·
@@ -342,14 +343,17 @@ export function ManagedRideList({ data }: { data: Bootstrap }) {
     <div className="list-stack">{trips.data?.map(trip => {
       const status=rideListStatus(trip);
       const {label,Icon}=rideStatuses[status];
-      return <Link className="ride-row my-ride-row" key={trip.id} to={'/trip/' + trip.id}>
+      return <div className="my-ride-entry" key={trip.id}><Link className="ride-row my-ride-row" to={'/trip/' + trip.id}>
         <div className="my-ride-main"><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {seatPrice(trip.fare_minor ?? 0,trip.currency || 'INR')}</p></div>
         <div className="my-ride-statuses">
           <span className={`ride-status ride-status-${status}`}><Icon size={16} aria-hidden="true"/>{label}</span>
           {trip.is_driver && <span className="ride-status ride-driver"><CarFront size={16} aria-hidden="true"/>Driver</span>}
         </div>
         <ChevronRight className="my-ride-chevron" size={18} aria-hidden="true"/>
-      </Link>;
+      </Link><div className="my-ride-entry-actions"><Link className="text-link" to={'/safety?ride='+trip.id}>Report concern</Link>
+        {['published','active'].includes(trip.state)&&(trip.is_driver||trip.booking_state==='confirmed'||trip.booking_state==='completed')&&<Link className="text-link" to={'/trip/'+trip.id+'/chat'}>Ride chat</Link>}
+        {(trip.state==='completed'||trip.booking_state==='completed')&&<Link className="text-link" to={'/trip/'+trip.id}>Rate ride</Link>}
+      </div></div>;
     })}</div>
   </>;
 }
@@ -542,8 +546,8 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
   const activeItinerary=trip.state==='active' && !!trip.itinerary;
   const nextStop=trip.itinerary?.stops.find(stop=>!stop.completed && (stop.kind!=='start'||stop.actions.some(action=>!action.completed)));
   const nextBookings=new Set(nextStop?.actions.filter(action=>!action.completed).map(action=>action.bookingId));
-  const bookingCard=(booking:ManagedBooking)=><article className="driver-booking-card" key={booking.id}><div className="driver-booking-heading"><div><h4>{booking.name}</h4><p>{booking.seats} {booking.seats===1?'seat':'seats'}</p></div><span className={'driver-booking-state '+(booking.state==='confirmed'?'confirmed':'')}>{booking.state==='confirmed'&&booking.picked_up_at?'On board':booking.state}</span></div>
-    <DriverPassengerJourney booking={booking} trip={trip} currency={currency}/>
+  const bookingCard=(booking:ManagedBooking)=><article className="driver-booking-card" key={booking.id}><div className="driver-booking-heading"><div><h4>{booking.name}</h4><RatingBadge value={booking.passenger_rating} count={booking.passenger_rating_count}/><p>{booking.seats} {booking.seats===1?'seat':'seats'}</p></div><span className={'driver-booking-state '+(booking.state==='confirmed'?'confirmed':'')}>{booking.state==='confirmed'&&booking.picked_up_at?'On board':booking.state}</span></div>
+    {booking.state==="completed"&&booking.picked_up_at&&<RatingControl bookingId={booking.id} existing={booking.given_rating} role="passenger"/>}<DriverPassengerJourney booking={booking} trip={trip} currency={currency}/>
     {paid && <FareNegotiation key={booking.fare_revision} booking={booking} currency={currency} driver scheduled={scheduled && !!data.managed?.open}/>}
     {booking.meeting_segment && ['pending','confirmed'].includes(booking.state) && <DriverMeetingPoints match={booking.meeting_segment}/>}
     {booking.passenger_phone && <a className="secondary driver-contact-action" href={'tel:' + booking.passenger_phone}>Call {booking.name}</a>}
@@ -564,7 +568,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
       {!trip.is_driver && ownBooking?.state==='confirmed' && ['published','active'].includes(trip.state) && <img
         className="driver-profile-photo" src={'/api/v1/managed/trips/'+trip.id+'/driver-photo'} alt="Driver’s submitted profile photo"
         width={72} height={72} loading="lazy" onError={event=>{event.currentTarget.hidden=true;}}/>}
-      <div><p>{trip.is_driver?`Full-route price · ${seatPrice(listed,currency)}`:`Driver ${trip.driver} · ${seatPrice(listed,currency)}`}</p>{trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}</div></div>
+      <div><p>{trip.is_driver?`Full-route price · ${seatPrice(listed,currency)}`:`Driver ${trip.driver} · ${seatPrice(listed,currency)}`}</p>{!trip.is_driver&&<RatingBadge value={trip.driver_rating} count={trip.driver_rating_count}/>} {trip.vehicle && <p>{trip.vehicle} · {trip.plate}</p>}</div></div>
       {trip.verification === 'pending' && <p className="notice">Driver and vehicle review pending</p>}
       <Failure value={command.failure}/>
       {trip.is_driver ? <>
@@ -591,7 +595,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
         }}>Finish ride</button>}
         <div className="driver-alert-settings"><BrowserAlertControl actor={data.actor.id}/></div>
       </> : <>
-        {ownBooking && <p role="status">Booking {ownBooking.state}</p>}
+        {ownBooking && <p role="status">Booking {ownBooking.state}</p>}{ownBooking?.state==="completed"&&ownBooking.picked_up_at&&<RatingControl bookingId={ownBooking.id} existing={ownBooking.given_rating} role="driver"/>}
         {paid && ownBooking && <FareNegotiation key={ownBooking.fare_revision} booking={ownBooking} currency={currency} driver={false}
           scheduled={scheduled && !!data.managed?.open}/>}
         {ownBooking?.dropped_off_at && <p>Dropped off at {browserDate(ownBooking.dropped_off_at)}</p>}
@@ -624,7 +628,7 @@ export function ManagedRideDetail({ data }: { data: Bootstrap }) {
           }}>Cancel seat request</button>}
       </>}
       <div className="row-actions ride-help-links"><Link className="text-link" to="/profile">Manage my ride phone number</Link>
-      <Link className="text-link" to={ownBooking ? '/safety?managedBooking=' + ownBooking.id : '/safety'}>Safety centre</Link></div>
+      <Link className="text-link" to={trip.is_driver||ownBooking?"/safety?ride="+trip.id:"/safety"}>Report concern</Link>{["published","active"].includes(trip.state)&&(trip.is_driver||ownBooking?.state==="confirmed"||(ownBooking?.state==="completed"&&ownBooking.picked_up_at))&&<Link className="secondary" to={"/trip/"+trip.id+"/chat"}>Ride chat</Link>}</div>
     </section>
     <LiveTracking key={trip.id} trip={trip} participant={!!trip.is_driver || ownBooking?.state === 'confirmed'} styleUrl={data.mapStyle}
       navigationPrompt={navigationPrompt} onNavigationPrompted={()=>setNavigationPrompt(false)}/>

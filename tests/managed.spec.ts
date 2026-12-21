@@ -528,3 +528,29 @@ test('driver sees the shorter passenger journey and the original segment price b
   for(const width of [1440,390,320]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);if(width===1440||width===390)await page.screenshot({path:testInfo.outputPath('driver-request-'+width+'.png'),fullPage:true});}
   await card.getByRole('button',{name:'Counteroffer'}).click();await card.getByLabel('New price per seat').fill('130');await card.getByRole('button',{name:'Send counteroffer'}).click();await expect(card.getByText('Waiting for a response')).toBeVisible();
 });
+
+test('ride chat and concern entry are usable on mobile',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const fixture=await (await page.request.get('/api/v1/bootstrap')).json();
+  await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true},support:{open:true,canReview:false,canConfigure:false},actor:{id:driverId,name:'Synthetic driver',verified:false}}}));
+  await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
+  await page.route('**/api/v1/managed/my-trips',route=>route.fulfill({json:[{id:tripId,pickup:'Pickup',dropoff:'Destination',departure:new Date(Date.now()+3600000).toISOString(),is_driver:true,state:'published',fare_minor:1000,seats:2}]}));
+  await page.route('**/api/v1/safety/reports/me',route=>route.fulfill({json:[]}));
+  const messages:{id:string;name:string;role:string;mine:boolean;body:string;created_at:string}[]=[];
+  await page.route('**/api/v1/managed/trips/'+tripId+'/chat',route=>{
+    if(route.request().method()==='POST'){messages.push({id:sharingId,name:'Synthetic driver',role:'driver',mine:true,body:route.request().postDataJSON().message,created_at:new Date().toISOString()});return route.fulfill({json:{id:sharingId}});}
+    return route.fulfill({json:{messages,more:false}});
+  });
+  await page.goto('/my-rides');
+  await page.getByRole('link',{name:'Ride chat'}).click();
+  await page.getByRole('textbox',{name:'Message'}).fill('I am near the bus stop.');
+  await page.getByRole('button',{name:'Send message'}).click();
+  await expect(page.getByText('I am near the bus stop.')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await page.goto('/my-rides');
+  await page.getByRole('link',{name:'Report concern'}).click();
+  await expect(page.getByLabel('Related ride')).toHaveValue(tripId);
+  await expect(page.getByLabel('What happened?')).toBeVisible();
+  await expect(page.getByLabel('Supporting evidence (optional)')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
