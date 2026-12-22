@@ -56,7 +56,8 @@ test('in-progress rides accept pickups ahead, cancel alternatives atomically and
   const active=await journeys.publish(driver,randomUUID(),{...details,departure:future(1)});
   const alternative=await journeys.publish(otherDriver,randomUUID(),{...details,departure:future(8)});
   t.after(async()=>{await db.query("UPDATE managed_trips SET state='cancelled' WHERE id=ANY($1::uuid[]) AND state IN ('published','active')",[[active.id,alternative.id]]);});
-  for(const account of [driver,passenger]){
+  await db.query("INSERT INTO billing_upi_orders(order_id,account_id,payment_id,paid_at,period_start,period_end) VALUES ($1,$2,$3,clock_timestamp(),clock_timestamp()-interval '1 day',clock_timestamp()+interval '39 days')",['order_'+driver.id,driver.id,'pay_'+driver.id]);
+  for(const account of [passenger]){
     const subscription='sub_'+randomUUID().replaceAll('-','');
     await db.query("INSERT INTO billing_subscriptions(provider_id,account_id,plan_id,state) VALUES ($1,$2,'plan_fixture','active')",[subscription,account.id]);
     await db.query("INSERT INTO billing_payments(payment_id,invoice_id,provider_id,amount_minor,currency,period_start,period_end,paid_at) VALUES ($1,$2,$3,3000,'INR',clock_timestamp()-interval '1 day',clock_timestamp()+interval '29 days',clock_timestamp())",['pay_'+subscription,'inv_'+subscription,subscription]);
@@ -69,6 +70,12 @@ test('in-progress rides accept pickups ahead, cancel alternatives atomically and
   const match=found.rides.find(ride=>ride.id===active.id);
   assert.equal(match?.state,'active');
   assert.ok(match&&'driver_member' in match&&match.driver_member===true);
+  await db.query('UPDATE billing_upi_orders SET refunded=true WHERE account_id=$1',[driver.id]);
+  const refunded=await journeys.search(passenger,{date,timeZone:'UTC',seats:1,pins,country:'in'});
+  assert.ok(!Array.isArray(refunded));
+  const refundedRide=refunded.rides.find(ride=>ride.id===active.id);
+  assert.ok(refundedRide&&'driver_member' in refundedRide&&refundedRide.driver_member===false);
+  await db.query('UPDATE billing_upi_orders SET refunded=false WHERE account_id=$1',[driver.id]);
   assert.ok(match&&'match' in match&&match.match.estimatedPickup&&Date.parse(match.match.estimatedPickup)>Date.now());
   await assert.rejects(cmd(passenger,'request',{id:active.id,seats:1,pins:{pickup:start,dropoff:end}}),{status:409});
   const plan=await journeys.meetingPlan(passenger,active.id,{requested:pins,seats:1});

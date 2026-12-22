@@ -44,8 +44,10 @@ const reservedSegments = `SELECT COALESCE(b.segment_start_mm,${fullRide.pickup})
   COALESCE(b.segment_end_mm,${fullRide.dropoff}) AS dropoff,b.seats FROM managed_trip_bookings b`;
 const usableVehicle = `(v.state='pending' OR (v.state='approved' AND v.valid_until>t.arrival))`;
 const driverRatingColumns=`COALESCE(dr.rating_count,0)::int AS driver_rating_count,CASE WHEN dr.rating_count>0 THEN round(dr.rating_sum::numeric/dr.rating_count,1)::float8 END AS driver_rating`;
-const paidMember=(actor:string)=>`EXISTS(SELECT 1 FROM billing_subscriptions bs JOIN billing_payments bp ON bp.provider_id=bs.provider_id
-  WHERE bs.account_id=${actor} AND NOT bp.refunded AND bp.period_start<=clock_timestamp() AND bp.period_end>clock_timestamp())`;
+const paidMember=(actor:string)=>`(EXISTS(SELECT 1 FROM billing_subscriptions bs JOIN billing_payments bp ON bp.provider_id=bs.provider_id
+  WHERE bs.account_id=${actor} AND NOT bp.refunded AND bp.period_start<=clock_timestamp() AND bp.period_end>clock_timestamp())
+  OR EXISTS(SELECT 1 FROM billing_upi_orders u WHERE u.account_id=${actor} AND u.payment_id IS NOT NULL
+    AND NOT u.refunded AND u.period_start<=clock_timestamp() AND u.period_end>clock_timestamp()))`;
 const driverBadges=`${paidMember('t.driver_id')} AS driver_member,(v.state='approved' AND v.valid_until>clock_timestamp() AND NOT owner.driver_suspended) AS driver_verified`;
 const usableEndpoints = `(p.source='driver' OR p.approved_until>t.arrival) AND (d.source='driver' OR d.approved_until>t.arrival)`;
 const tripId = z.object({ id: z.uuid() }).strict();
