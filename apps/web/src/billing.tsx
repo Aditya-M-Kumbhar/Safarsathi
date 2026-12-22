@@ -19,18 +19,18 @@ export function AboutUs(){return <><PageTitle title="About RideNSync" descriptio
 export function ContactUs(){return <><PageTitle title="Contact us" description="Get help with your RideNSync account or journey."/>
   <section className="panel form-panel"><h2>RideNSync support</h2><p>For account questions, payment enquiries, feedback or partnership requests, email our team with the relevant details.</p><a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a><Link className="text-link" to="/safety">Safety centre</Link></section></>;}
 
-function MembershipDescription(){return <><div className="membership-intro"><img src="/ridensync-icon.png" alt="" width="48" height="48"/><h2>RideNSync membership</h2></div><div className="membership-price"><strong>₹30</strong><span>per month<br/><b>About ₹1 a day</b></span></div>
-  <p>We want shared journeys to be affordable for everyone. Your small monthly contribution helps pay for maps, route matching and the technology that keeps RideNSync running. Thank you for helping us make everyday travel a little easier.</p>
-  <ul className="membership-benefits"><li><CheckCircle/>Request seats on matching rides</li><li><CheckCircle/>Publish your own rides</li><li><CheckCircle/>Cancel future renewals anytime</li></ul>
+function MembershipDescription(){return <><div className="membership-intro"><img src="/ridensync-icon.png" alt="" width="48" height="48"/><h2>RideNSync membership</h2></div><div className="membership-price"><strong>₹30</strong><span>membership<br/><b>About ₹1 a day</b></span></div>
+  <p>We want shared journeys to be affordable for everyone. Your small contribution helps pay for maps, route matching and the technology that keeps RideNSync running. Thank you for helping us make everyday travel a little easier.</p>
+  <ul className="membership-benefits"><li><CheckCircle/>Request seats on matching rides</li><li><CheckCircle/>Publish your own rides</li><li><CheckCircle/>Keep your membership on your terms</li></ul>
   <small>Search rides for free. Ride fares are agreed separately with your driver.</small>
   <div className="policy-links"><Link className="text-link" to="/cancellation-and-refund-policy">Cancellation and refunds</Link><Link className="text-link" to="/privacy">Privacy Policy</Link><Link className="text-link" to="/terms">Terms of Service</Link></div></>;}
 
-export function Pricing({enabled=false}:{enabled?:boolean}){return <><PageTitle title="Membership pricing" description="Simple monthly access to RideNSync."/>
-  <section className="panel form-panel membership-card"><MembershipDescription/><p>{enabled?'Renewed monthly after you authorise the payment. Cancel future renewals anytime.':'Paid memberships are planned. RideNSync is currently free to use.'}</p>
+export function Pricing({enabled=false}:{enabled?:boolean}){return <><PageTitle title="Membership pricing" description="Affordable access to RideNSync."/>
+  <section className="panel form-panel membership-card"><MembershipDescription/><p>{enabled?'One-time UPI gives 40 days of access. AutoPay, when offered, renews monthly.':'Paid memberships are planned. RideNSync is currently free to use.'}</p>
     {enabled&&<Link to="/subscription" className="primary wide">View membership <ArrowRight size={18}/></Link>}</section></>;}
 
 export function RefundPolicy(){return <><PageTitle title="Cancellation and Refund Policy" description="How RideNSync membership payments and cancellations work."/>
-  <article className="panel list-stack policy-document"><p>Last updated 21 December 2026 · <Link to="/legal">All legal policies</Link></p><section><h2>Ride cancellation</h2><p>Drivers and passengers should promptly cancel through My rides if their plans change. Booking updates are communicated through the platform. For money exchanged directly between participants, agree any repayment with the other party and contact support if there is a dispute. Mandatory legal remedies remain available.</p></section><section><h2>Monthly membership</h2><p>When paid membership is available, the price is ₹30 per month. The checkout displays the billing frequency and requests your authorisation for recurring payments. Ride fares are agreed separately with the driver.</p></section>
+  <article className="panel list-stack policy-document"><p>Last updated 21 December 2026 · <Link to="/legal">All legal policies</Link></p><section><h2>Ride cancellation</h2><p>Drivers and passengers should promptly cancel through My rides if their plans change. Booking updates are communicated through the platform. For money exchanged directly between participants, agree any repayment with the other party and contact support if there is a dispute. Mandatory legal remedies remain available.</p></section><section><h2>Monthly membership</h2><p>When paid membership is available, one-time UPI costs ₹30 for 40 days. AutoPay, when available, costs ₹30 monthly and requires your authorisation. Ride fares are agreed separately with the driver.</p></section>
   <section><h2>Cancel your subscription</h2><p>You can request cancellation from your membership page or through the payment mandate controls provided by your bank or UPI app. Cancellation stops future renewal charges. Access purchased through the current billing period remains available until that period ends.</p></section>
   <section><h2>Refund requests</h2><p>If a payment is duplicated, charged in error, or your paid membership is unavailable because of a service issue, contact our support team with the payment reference and details. We will review eligible refund requests and communicate the outcome. Refunds approved by RideNSync are returned through the original payment method where supported. Processing time depends on the payment provider and your bank.</p></section>
   <section><h2>Help with a payment</h2><p>Email <a className="text-link" href="mailto:ridensyncofficial@gmail.com">ridensyncofficial@gmail.com</a> with your RideNSync account details and payment reference. Keep your UPI PIN, card details and one-time passwords private.</p></section></article></>;}
@@ -39,8 +39,8 @@ export function SampleInvoice(){return <><PageTitle title="Sample invoice" descr
   <article className="panel list-stack policy-document invoice-document"><img src="/ridensync-wordmark.png" width="180" height="39" alt="RideNSync"/><p><strong>Sample only</strong> · No payment has been collected.</p><p>Invoice reference: SAMPLE-RNS-001<br/>Customer: Sample subscriber<br/>Service period: 1–31 January 2027</p>
     <div className="invoice-line"><strong>Monthly platform membership</strong><span>₹30.00</span></div><div className="invoice-line"><strong>Total</strong><strong>₹30.00</strong></div><p>Questions? ridensyncofficial@gmail.com</p><button className="secondary" onClick={()=>window.print()}>Print sample invoice</button><a className="text-link" href="/sample-invoice.pdf" download>Download PDF sample</a></article></>;}
 
-type CheckoutResponse={razorpay_payment_id:string;razorpay_subscription_id:string;razorpay_signature:string};
-type CheckoutOptions={key:string;subscription_id:string;name:string;description:string;image:string;theme:{color:string};handler:(response:CheckoutResponse)=>void;modal:{ondismiss:()=>void}};
+type CheckoutResponse={razorpay_payment_id:string;razorpay_subscription_id?:string;razorpay_order_id?:string;razorpay_signature:string};
+type CheckoutOptions={key:string;subscription_id?:string;order_id?:string;config?:object;name:string;description:string;image:string;theme:{color:string};handler:(response:CheckoutResponse)=>void;modal:{ondismiss:()=>void}};
 type CheckoutInstance={open():void;on(event:string,callback:()=>void):void};
 type CheckoutConstructor=new(options:CheckoutOptions)=>CheckoutInstance;
 const checkoutWindow=window as Window & {Razorpay?:CheckoutConstructor};
@@ -64,10 +64,10 @@ export function MembershipPrompt({next,onClose}:{next:MembershipReturn|null;onCl
   return <dialog ref={dialog} className="membership-dialog" aria-labelledby="membership-dialog-title" onClose={onClose} onClick={event=>{if(event.target===event.currentTarget)dialog.current?.close();}}>
     <div className="membership-dialog-body"><button className="membership-close" type="button" aria-label="Close membership offer" onClick={()=>dialog.current?.close()}><X size={22}/></button>
       <div className="membership-dialog-hero"><img src="/ridensync-icon.png" width="58" height="58" alt=""/><span>RideNSync membership</span>
-        <h2 id="membership-dialog-title">Help us keep RideNSync running</h2><div className="membership-dialog-price"><strong>₹30</strong><span>/ month</span></div><p>About ₹1 a day.</p></div>
+        <h2 id="membership-dialog-title">Help us keep RideNSync running</h2><div className="membership-dialog-price"><strong>₹30</strong><span>membership</span></div><p>About ₹1 a day.</p></div>
       <div className="membership-dialog-content"><p>We built RideNSync to make shared travel easier and more affordable. That small contribution helps us pay for the maps and infrastructure behind every journey, and keeps us improving the service for you.</p>
-        <ul className="membership-benefits"><li><CheckCircle/>Request seats and join matching rides</li><li><CheckCircle/>Offer your own journeys</li><li><CheckCircle/>Cancel future renewals anytime</li></ul>
-        <p className="membership-dialog-note"><ShieldCheck size={18}/> ₹30 billed monthly through Razorpay. Ride fares are separate.</p>
+        <ul className="membership-benefits"><li><CheckCircle/>Request seats and join matching rides</li><li><CheckCircle/>Offer your own journeys</li><li><CheckCircle/>Keep your membership on your terms</li></ul>
+        <p className="membership-dialog-note"><ShieldCheck size={18}/> Secure ₹30 payment through Razorpay. Ride fares are separate.</p>
         <Link className="primary wide membership-cta" to="/subscription" state={next}>Start subscription <ArrowRight size={19}/></Link>
         <button type="button" className="membership-later" onClick={()=>dialog.current?.close()}>Maybe later</button>
       </div></div>
@@ -85,10 +85,13 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
   const status=useQuery({queryKey:['billing-status',user?.id],queryFn:()=>api<BillingStatus>('billing/status'),enabled:!!user&&!!data.managed,initialData:data.billing??undefined,refetchInterval:query=>query.state.data?.subscription&&!['cancelled','completed','expired'].includes(query.state.data.subscription.state)&&!query.state.data.entitled?5000:false});
   const receipts=useQuery({queryKey:['billing-receipts',user?.id],queryFn:()=>api<BillingReceipt[]>('billing/receipts'),enabled:!!user&&!!data.managed});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[accepted,setAccepted]=useState(false);
+  const [method,setMethod]=useState<'upi'|'autopay'>('upi'),[community,setCommunity]=useState('');
   useEffect(()=>{if(status.data?.entitled&&!data.billing?.entitled)void client.invalidateQueries({queryKey:['bootstrap']});},[status.data?.entitled,data.billing?.entitled,client]);
   if(!user)return <Navigate to="/auth?next=%2Fsubscription" replace/>;
   if(!data.managed)return <Pricing/>;
   const billing=status.data;
+  const selectedMethod=billing?.paymentMode==='both'?method:billing?.paymentMode==='upi'?'upi':'autopay';
+  const expiresSoon=!!billing?.paidUntil&&new Date(billing.paidUntil).getTime()<=Date.now()+10*86400000;
   async function update(path:string,payload:unknown={}){
     setBusy(true);setError('');
     try{const next=await api<BillingStatus>('billing/'+path,payload);client.setQueryData(['billing-status',user!.id],next);await client.invalidateQueries({queryKey:['bootstrap']});await receipts.refetch();return next;}
@@ -100,20 +103,20 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
     setBusy(true);setError('');setNote('');
     try{
       await loadCheckout();
-      const checkout=await api<BillingCheckout>('billing/checkout',{accepted:true});
-      const instance=new checkoutWindow.Razorpay!({key:checkout.keyId,subscription_id:checkout.subscriptionId,name:'RideNSync',description:'₹30 monthly membership',
+      const checkout=await api<BillingCheckout>('billing/checkout',{accepted:true,method:selectedMethod,communityId:community||null});
+      const instance=new checkoutWindow.Razorpay!({key:checkout.keyId,...(checkout.orderId?{order_id:checkout.orderId,config:{display:{blocks:{upi:{name:'Pay by UPI',instruments:[{method:'upi'}]}},sequence:['block.upi'],preferences:{show_default_blocks:false}}}}:{subscription_id:checkout.subscriptionId}),name:'RideNSync',description:checkout.orderId?'40-day membership':'₹30 monthly membership',
         image:'/ridensync-icon.png',theme:{color:'#17134f'},modal:{ondismiss:()=>{setBusy(false);void status.refetch();}},
         handler:response=>{setNote('Checking your payment with Razorpay…');void update('refresh',response).then(result=>setNote(result?.entitled?'Your membership is active.':'We’re waiting for the confirmed payment. Refresh your payment status in a moment.'));}});
       instance.on('payment.failed',()=>{setError('Payment could not be completed. You can try again.');setBusy(false);});instance.open();
     }catch(failure){setError((failure as Error).message);setBusy(false);}
   }
-  const canStart=billing?.enabled&&!billing.entitled&&(!billing.subscription||['cancelled','completed','expired'].includes(billing.subscription.state)||(billing.subscription.state==='created'&&!billing.subscription.cancellationRequested));
+  const canStart=billing?.enabled&&!user.owner&&(selectedMethod==='upi'?(!billing.entitled||expiresSoon):!billing.entitled&&(!billing.subscription||['cancelled','completed','expired'].includes(billing.subscription.state)||(billing.subscription.state==='created'&&!billing.subscription.cancellationRequested)));
   return <><PageTitle title="Your membership" description="Manage your RideNSync subscription and payments."/><section className="panel form-panel membership-card">
     <MembershipDescription/>{billing?.entitled&&<p className="membership-active"><CheckCircle size={20}/> {user.owner?'Administrator access':`Active until ${billing.paidUntil?date(billing.paidUntil):'renewal'}`}</p>}
     {!billing?.enabled&&<p>RideNSync is currently free. New subscriptions are unavailable.</p>}
     {billing?.subscription&&<p>Subscription status: {billing.subscription.cancellationRequested?'Cancellation requested':billing.subscription.state}</p>}
-    {canStart&&<><label className="membership-consent"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> I authorise ₹30 monthly renewals and agree to the membership cancellation and refund terms.</label><button className="primary wide" disabled={busy||!accepted} onClick={()=>void start()}><CreditCard size={20}/> {busy?'Opening checkout…':'Continue to secure payment'}</button></>}
-    {billing?.subscription&&<div className="row-actions"><button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>
+    {billing?.enabled&&billing.paymentMode==='both'&&<label>Payment method<select value={method} onChange={event=>{setMethod(event.target.value as 'upi'|'autopay');setAccepted(false);}}><option value="upi">One-time UPI · 40 days</option><option value="autopay">AutoPay · monthly</option></select></label>}{canStart&&<><p>{selectedMethod==='upi'?'Pay ₹30 once for 40 days of access. Renew when you are ready.':'Pay ₹30 monthly with automatic renewal.'}</p>{data.communities.some(group=>group.status==='approved')&&<label>Support a community<select value={community} onChange={event=>setCommunity(event.target.value)}><option value="">No community</option>{data.communities.filter(group=>group.status==='approved').map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select><small>10% of this community-attributed payment supports its administrator, subject to applicable tax.</small></label>}<label className="membership-consent"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> {selectedMethod==='upi'?'I agree to a one-time ₹30 payment and the cancellation and refund terms.':'I authorise ₹30 monthly renewals and agree to the cancellation and refund terms.'}</label><button className="primary wide" disabled={busy||!accepted} onClick={()=>void start()}><CreditCard size={20}/> {busy?'Opening checkout…':'Continue to secure payment'}</button></>}
+    {billing?.enabled&&!billing.subscription&&<button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>}{billing?.subscription&&<div className="row-actions"><button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>
       {!billing.subscription.cancellationRequested&&!['cancelled','completed','expired'].includes(billing.subscription.state)&&<button className="secondary" disabled={busy} onClick={()=>{if(window.confirm('Cancel future membership renewals?'))void update('cancel');}}>Cancel renewal</button>}</div>}
     {note&&<p role="status">{note}</p>}<Failure value={error||status.error?.message}/>{resume&&billing?.entitled?<Link className="primary wide" to={resume.returnTo} state={resume.returnState}>Continue to your ride <ArrowRight size={18}/></Link>:<Link className="text-link" to="/">Return to RideNSync</Link>}
   </section>{!!receipts.data?.length&&<section className="panel list-stack section-space"><h2>Payment history</h2>{receipts.data.map(receipt=><Link key={receipt.paymentId} className="ride-row" to={'/subscription/receipt/'+receipt.paymentId}><Receipt size={24}/><div><strong>{money(receipt.amountMinor)}</strong><p>{date(receipt.paidAt)} · {receipt.refunded?'Refunded':'Paid'}</p></div><ArrowRight size={18}/></Link>)}</section>}</>;
@@ -138,12 +141,12 @@ export function OwnerAdmin({data}:{data:Bootstrap}){
   }
   return <><PageTitle title="Administration" description="Manage RideNSync operations and membership billing."/>
     <div className="admin-overview"><Link className="panel admin-nav-card" to="/admin/safety"><h2>Safety reports</h2><p>Review concerns, evidence and driver access.</p><span className="text-link">Open safety queue →</span></Link><Link className="panel admin-nav-card" to="/admin/trips"><h2>Drivers and vehicles</h2><p>Review documents and manage ride operations.</p><span className="text-link">Open operations →</span></Link></div>
-    <section className="panel form-panel section-space"><h2>Subscription payments</h2><p>{billing?.enabled?'Enabled for the marketplace':'Disabled — rides remain free to access'}</p>
+    <section className="panel form-panel section-space"><h2>Subscription payments</h2><label>Payment methods<select disabled={busy} value={billing?.paymentMode??'autopay'} onChange={async event=>{setBusy(true);setError('');try{await api('billing/methods',{mode:event.target.value});await client.invalidateQueries();}catch(failure){setError((failure as Error).message);}finally{setBusy(false);}}}><option value="upi">One-time UPI only</option><option value="autopay">AutoPay only</option><option value="both">UPI and AutoPay</option></select></label><p>{billing?.enabled?'Enabled for the marketplace':'Disabled — rides remain free to access'}</p>
       {!billing?.admin?.configured&&<p>Configure the live Razorpay keys and webhook secret to enable billing.</p>}
       <p>When enabled, members need a paid membership to publish or request new rides. Disabling payments stops new checkouts and queues cancellation of existing renewals.</p>
       {!!billing?.admin?.pendingCancellations&&<p role="status">Renewal cancellations pending: {billing.admin.pendingCancellations}</p>}
       <button className="primary" disabled={busy||!billing?.admin?.canManage||(!billing.enabled&&!billing.admin.configured)} onClick={()=>void toggle()}>{billing?.enabled?'Disable payments':'Enable payments'}</button><Failure value={error}/>
     </section>
-    <AdminEmail actor={data.actor.id}/>
+    <Link className="panel admin-nav-card section-space" to="/communities"><h2>Community administration</h2><p>Review members, appoint administrators and manage elections and payouts.</p></Link><AdminEmail actor={data.actor.id}/>
     </>;
 }

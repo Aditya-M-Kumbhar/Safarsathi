@@ -103,8 +103,8 @@ export class Market {
       LEFT JOIN memberships m ON m.community_id=c.id AND m.actor_id=$1 ORDER BY c.name`, [actorId || null])).rows;
   }
 
-  async members(actorId: string, communityId: string) {
-    await this.requireRole(this.db, actorId, communityId, ['owner','administrator','moderator']);
+  async members(actorId: string, communityId: string, platformOwner=false) {
+    if(!platformOwner)await this.requireRole(this.db, actorId, communityId, ['owner','administrator','moderator']);
     return (await this.db.query(`SELECT p.id,p.name,m.status,m.role FROM memberships m JOIN people p ON p.id=m.actor_id
       WHERE m.community_id=$1 ORDER BY p.name`, [communityId])).rows;
   }

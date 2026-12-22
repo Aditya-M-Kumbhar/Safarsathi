@@ -61,6 +61,7 @@ test('subscription switch, checkout, confirmed invoices, refunds and cancellatio
     await assert.rejects(billing.setEnabled(member,{enabled:true}),{status:403});
     await assert.rejects(billing.setEnabled({...member,assurance:'aal2'},{enabled:true}),{status:403});
     await assert.rejects(new Billing(db,null).setEnabled(admin,{enabled:true}),{status:503});
+    await billing.setMethods(admin,{mode:"autopay"});
     await billing.setEnabled(admin,{enabled:true});
     await assert.rejects(billing.requireMembership(member),{status:402});
     await billing.requireMembership(admin);

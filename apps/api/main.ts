@@ -1,3 +1,4 @@
+import { CommunityOperations } from './community-operations.ts';
 import 'reflect-metadata';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -49,6 +50,7 @@ const market = new Market(db, config.identity?.inviteKey || key);
 const drivers = new DriverOperations(db);
 const documents = config.identity ? new DriverDocuments(db,drivers,config.identity) : null;
 const traffic = new TrafficIntelligence(db,key,config.trafficGraph);
+const communityOperations=new CommunityOperations(db,config.identity?.encryptionKey??key);
 const billing = new Billing(db,config.payments?new Razorpay(config.payments):null,config.paymentsEnabled);
 const email = new EmailDelivery(db,config.email,config.origin,'emailBackfill' in config?config.emailBackfill:undefined);
 if(identity)await email.configureWorker();
@@ -241,6 +243,9 @@ class Api {
   @Post('billing/availability') billingAvailability(@Req() req: Request, @Res() res: Response) {
     return handle(res,async()=>{requireManaged();const result=await billing.setEnabled(await actor(req),req.body);void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'})));return result;});
   }
+  @Post('billing/methods') billingMethods(@Req() req: Request, @Res() res: Response) {
+    return handle(res,async()=>{requireManaged();const result=await billing.setMethods(await actor(req),req.body);void billing.process().catch(()=>console.error(JSON.stringify({operation:'billing_reconcile'})));return result;});
+  }
   @Get('me/rides') mine(@Req() req: Request, @Res() res: Response) { return handle(res, async () => market.mine((await actor(req)).id)); }
   @Get('me/road-drafts') drafts(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.roadDrafts((await actor(req)).id));
@@ -380,7 +385,13 @@ class Api {
     return handle(res, async () => market.viewRide((await actor(req)).id, z.uuid().parse(req.params.id)));
   }
   @Get('communities/:id/members') members(@Req() req: Request, @Res() res: Response) {
-    return handle(res, async () => market.members((await actor(req)).id, z.uuid().parse(req.params.id)));
+    return handle(res, async () => {const account=await actor(req);return market.members(account.id,z.uuid().parse(req.params.id),!!account.owner);});
+  }
+  @Get('communities/:id/operations') communityOperations(@Req() req: Request,@Res() res: Response){
+    return handle(res,async()=>{requireManaged();return communityOperations.read(await actor(req),z.uuid().parse(req.params.id));});
+  }
+  @Post('communities/:id/operations') communityAction(@Req() req: Request,@Res() res: Response){
+    return handle(res,async()=>{requireManaged();return communityOperations.write(await actor(req),z.uuid().parse(req.params.id),req.body);});
   }
   @Get('communities/:id/invites') invitations(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.invitations((await actor(req)).id, z.uuid().parse(req.params.id)));
@@ -587,6 +598,7 @@ function flushPush(){
 const pushDispatcher=setInterval(flushPush,3000);
 pushDispatcher.unref();
 const cleanup = setInterval(() => {
+  if(identity)void db.query("DELETE FROM community_chat WHERE created_at<now()-interval '30 days'").catch(()=>console.error(JSON.stringify({operation:'expire_community_chat'})));
   if(identity)void expireRideAlerts(db).catch(()=>console.error(JSON.stringify({operation:'expire_ride_alerts'})));
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")
     .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));

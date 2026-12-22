@@ -160,7 +160,7 @@ function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
-    <main className="wrap main" id="main-content">
+    <main className="wrap main" id="main-content">{data?.billing?.enabled&&data.billing.paymentMode!=='autopay'&&data.billing.entitled&&data.billing.paidUntil&&new Date(data.billing.paidUntil).getTime()<Date.now()+10*86400000&&(/^\/(rides|search|offer|booking)/.test(pathname)||pathname==='')&&<div className="notice">Your membership expires on {new Date(data.billing.paidUntil).toLocaleDateString('en-IN')}. <Link to="/subscription">Renew your access</Link> to continue booking and offering rides.</div>}
       {publicPage ?? (data ? <Routes>
         <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>

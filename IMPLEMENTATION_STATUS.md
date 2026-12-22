@@ -4,6 +4,11 @@
 
 On 15 December 2026, the hosted pilot was reachable and the ride marketplace was open. The [README’s documentation section](README.md#website-guide) covers dated discovery, driver-selected points, later vehicle review, optional contact sharing, route-segment reservations, physical pickup and drop-off, privacy controls, and test evidence through migration 010. The latest verified [CI run](https://github.com/Aditya-M-Kumbhar/Safarsathi/actions/runs/49478638343) includes disposable PostgreSQL, browser tests, and a Docker smoke test. The [requirements ledger](docs/requirements.csv) still tracks unmet release requirements.
 
+## Membership and community update
+
+- Migrations 026–027 add one-time ₹30 UPI payments with 40 days of membership, optional AutoPay, community-attributed collections, encrypted payout details, administrator-managed elections and community conversations. Payment verification and community permissions have synthetic integration coverage. Live payment collection and actual bank payouts require operational verification.
+- The welcome email queue and hosted wake schedule retain deferred first-login recipients, cap attempted sends at 299 in a rolling 24-hour window, and preserve durable welcome delivery state.
+
 ## Historical checkpoint
 
 Checkpoint dated 14 December 2026. The booking demo and managed sign-in and route planner have provider-contract and browser-test evidence.

@@ -38,7 +38,7 @@ test('membership checkout requires consent and waits for backend-confirmed acces
   await page.route('**/api/v1/billing/receipts',route=>route.fulfill({json:[]}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.route('https://checkout.razorpay.com/v1/checkout.js',route=>route.fulfill({contentType:'application/javascript',body:'window.Razorpay=class {constructor(options){this.options=options} on(){} open(){this.options.handler({razorpay_payment_id:"pay_example",razorpay_subscription_id:this.options.subscription_id,razorpay_signature:"synthetic"})}}'}));
-  await page.route('**/api/v1/billing/checkout',route=>{expect(route.request().postDataJSON()).toEqual({accepted:true});return route.fulfill({json:{keyId:'rzp_test_fixture',subscriptionId:'sub_example'}});});
+  await page.route('**/api/v1/billing/checkout',route=>{expect(route.request().postDataJSON()).toEqual({accepted:true,method:'autopay',communityId:null});return route.fulfill({json:{keyId:'rzp_test_fixture',subscriptionId:'sub_example'}});});
   await page.route('**/api/v1/billing/refresh',route=>{expect(route.request().postDataJSON().razorpay_subscription_id).toBe('sub_example');entitled=true;return route.fulfill({json:billing()});});
   await page.goto('/subscription');
   const pay=page.getByRole('button',{name:'Continue to secure payment'});
