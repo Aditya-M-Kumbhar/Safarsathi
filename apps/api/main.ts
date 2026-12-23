@@ -12,6 +12,9 @@ import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
 import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
+import { GoogleRoutesProvider } from './google-routes.ts';
+import { SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
+import { ValhallaRouterProvider } from './valhalla-router.ts';
 import { SafetyOperations } from './safety.ts';
 import { RideInteractions } from './ride-interactions.ts';
 import { SafetyEvidence } from './safety-evidence.ts';
@@ -35,6 +38,30 @@ const db = await openDatabase(config.databaseUrl, config.dataDir);
 await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
 const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
+const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
+const valhallaRouter = config.valhallaRoutingUrl ? new ValhallaRouterProvider({ url: config.valhallaRoutingUrl }) : null;
+const sharedRouteCache = new SharedRouteCache(512);
+function routingProvidersFor(actorId: string): RoutingProvider[] {
+  const byName: Record<'geoapify' | 'google' | 'valhalla', RoutingProvider | null> = {
+    geoapify: roads ? roads.asProvider(actorId) : null,
+    google: googleRoutes,
+    valhalla: valhallaRouter,
+  };
+  const order: ('geoapify' | 'google' | 'valhalla')[] = [
+    config.routingProvider,
+    ...(['geoapify', 'valhalla', 'google'] as const).filter(name => name !== config.routingProvider),
+  ];
+  return order.flatMap(name => byName[name] ? [byName[name]!] : []);
+}
+function smartRouterFor(actorId: string) {
+  const providers = routingProvidersFor(actorId);
+  if (!providers.length) throw new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is unavailable in this environment.');
+  return new SmartRouter({ providers, cache: sharedRouteCache });
+}
+function routePortFor(actorId: string, options: RouteRequestOptions = {}) {
+  return smartRouterFor(actorId).asPort(options);
+}
+const hasRoutingProvider = Boolean(roads || googleRoutes || valhallaRouter);
 const safety = new SafetyOperations(db);
 const interactions = new RideInteractions(db);
 const evidence = config.identity ? new SafetyEvidence(db,safety,config.identity) : null;
@@ -57,7 +84,7 @@ if(identity)await email.configureWorker();
 const browserPush = new BrowserPush(db);
 if(identity)await browserPush.initialize();
 if(identity)await billing.initialize();
-const managedTrips = new ManagedTrips(db, market, id => roadProvider().router(id), config.identity?.inviteKey || key,
+const managedTrips = new ManagedTrips(db, market, id => routePortFor(id), config.identity?.inviteKey || key,
   (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
 if (!identity) await market.seed();
 let closing=false;
@@ -142,7 +169,7 @@ class Api {
     return handle(res, async () => {
       const account = await currentActor(req);
       return { mode: config.mode, mapStyle: config.mapStyle, places: identity ? [] : places, bookingsOpen: !identity,
-        roadPreview: Boolean(config.geoKey), actor: account, support: await safety.settings(account),
+        roadPreview: hasRoutingProvider, actor: account, support: await safety.settings(account),
         managed: identity ? await drivers.settings(account) : null,
         billing: identity ? await billing.settings(account) : null,
         csrfToken: identity?.csrf(cookieValue(req, webCookie)),
@@ -418,8 +445,11 @@ class Api {
     return handle(res, async () => {
       const account = await currentActor(req);
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
-      const { origin, destination } = roadPreview.parse(req.body);
-      const result = await roadProvider().router(account?.id ?? 'guest:' + bucket).route([origin, destination], 'drive');
+      const { origin, destination, country, allowInternational } = roadPreview.parse(req.body);
+      const result = await smartRouterFor(account?.id ?? 'guest:' + bucket).route([origin, destination], 'drive', {
+        expectedCountry: country,
+        allowInternational,
+      });
       if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
       return result;
     });
@@ -443,7 +473,7 @@ class Api {
              (lon BETWEEN $3-0.005 AND $3+0.005 AND lat BETWEEN $4-0.005 AND $4+0.005)) ORDER BY id LIMIT 61`,
       [...passenger.origin, ...passenger.destination])).rows;
       if (!anchors.length) return { matches: [], partial: false, reason: 'NO_VETTED_MEETING_POINTS' };
-      const routing = roadProvider().router(account.id);
+      const routing = routePortFor(account.id);
       const baseline = await routing.route([driver.origin, driver.destination], 'drive');
       if (!baseline) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A driver route could not be found between those locations.');
       const result = await matchRoadJourney({ ...driver, departure, baseline, extraMetres: 600, extraSeconds: 300, maxWaitSeconds: 120 },

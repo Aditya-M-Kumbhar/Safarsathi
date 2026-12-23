@@ -4,6 +4,7 @@ import { metresBetween } from '../../packages/geo/geometry.ts';
 import { defaultGeoBudget } from './config.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
+import type { RouteCandidate, RouteRequestOptions, RoutingProvider } from './routing.ts';
 
 const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number(),
   country_code:z.string().optional() });
@@ -11,10 +12,10 @@ const placesSchema = z.object({ features: z.array(z.object({ properties })).max(
 const line = z.array(wgs84).min(2).max(150000);
 const totals = { distance: z.number().min(0).max(maxRoadMetres), time: z.number().min(0).max(maxRoadSeconds) };
 const routeSchema = z.object({ features: z.array(z.object({
-  geometry: z.object({ type: z.literal('MultiLineString'), coordinates: z.array(line).max(3) }),
+  geometry: z.object({ type: z.literal('MultiLineString'), coordinates: z.array(line).max(5) }),
   properties: z.object({ ...totals, mode: z.enum(['drive','walk']), distance_units: z.literal('meters'),
-    legs: z.array(z.object(totals)).max(3),
-    waypoints: z.array(z.object({ location: wgs84, original_index: z.number().int().min(0) })).max(4) }),
+    legs: z.array(z.object(totals)).max(5),
+    waypoints: z.array(z.object({ location: wgs84, original_index: z.number().int().min(0) })).max(6) }),
 })).max(4) });
 const quota = () => new DomainError(429, 'ROUTING_LIMIT', 'Route planning is busy. Try again shortly.');
 const upstreamUnavailable = () => new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is temporarily unavailable.');
@@ -29,7 +30,7 @@ export class Geoapify {
     await this.db.transaction(async tx => {
       const buckets = [
         ['day', "date_trunc('day', clock_timestamp(), 'UTC')", this.budget.daily],
-        ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 22],
+        ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 45],
         ...(actorId.startsWith('guest:') ? [
           ['autocomplete-day', "date_trunc('day', clock_timestamp(), 'UTC')", this.budget.guestDaily] as const,
           ['autocomplete-minute', "date_trunc('minute', clock_timestamp())", 90] as const,
@@ -92,32 +93,74 @@ export class Geoapify {
     return { route: (points, mode) => this.route(actorId, points, mode) };
   }
 
+  asProvider(actorId: string): RoutingProvider {
+    return {
+      name: 'geoapify',
+      supportsShortPreference: true,
+      supportsTraffic: false,
+      route: (points, mode, options) => this.routeCandidates(actorId, points, mode, options),
+    };
+  }
+
   private async route(actorId: string, points: Point[], mode: 'drive' | 'walk'): Promise<RoadRoute | null> {
-    if (points.length < 2 || points.length > 4 || points.some(point => !wgs84.safeParse(point).success)) return null;
+    const candidates = await this.routeCandidates(actorId, points, mode);
+    return candidates[0]?.route ?? null;
+  }
+
+  async routeCandidates(
+    actorId: string,
+    points: Point[],
+    mode: 'drive' | 'walk',
+    options: RouteRequestOptions = {},
+  ): Promise<RouteCandidate[]> {
+    const maxWaypoints = options.allowInternalWaypoints ? 6 : 4;
+    if (points.length < 2 || points.length > maxWaypoints || points.some(point => !wgs84.safeParse(point).success)) return [];
     const direct = points.slice(1).reduce((sum, point, index) => sum + metresBetween(points[index],point), 0);
-    if (direct > maxRoadMetres) return null;
+    if (direct > maxRoadMetres) return [];
     const cost = points.length + Math.floor(direct / 500000);
-    const raw = await this.request(actorId, '/v1/routing', {
+    const params: Record<string, string> = {
       waypoints: points.map(([lon, lat]) => `${lat},${lon}`).join('|'), mode, units: 'metric', format: 'geojson',
-    }, cost, direct >= 200000 ? 15000 : 3500);
-    if (raw === null) return null;
+    };
+    if (mode === 'drive' && options.preference === 'short') {
+      params.type = 'short';
+    }
+    const raw = await this.request(actorId, '/v1/routing', params, cost, direct >= 200000 ? 15000 : 3500);
+    if (raw === null) return [];
     const parsed = routeSchema.safeParse(raw);
     if (!parsed.success) throw upstreamUnavailable();
-    const feature = parsed.data.features[0];
-    if (!feature) return null;
-    const { properties: metrics, geometry } = feature;
-    const remaining = points.length - 1 + Math.floor(metrics.distance / 500000) - cost;
-    if (remaining > 0) await this.reserve(actorId,remaining);
+    const features = parsed.data.features;
+    if (!features.length) return [];
+    const maxDistance = Math.max(...features.map(item => item.properties.distance));
+    const remaining = points.length - 1 + Math.floor(maxDistance / 500000) - cost;
+    if (remaining > 0) await this.reserve(actorId, remaining);
     const snapLimit = mode === 'walk' ? 45 : direct >= 200000 ? 500 : 75;
-    if (metrics.mode !== mode || geometry.coordinates.length !== points.length - 1 || metrics.legs.length !== points.length - 1 ||
-        metrics.waypoints.length !== points.length || metrics.waypoints.some((waypoint, i) =>
-          waypoint.original_index !== i || metresBetween(waypoint.location, points[i]) > snapLimit)) return null;
-    if (geometry.coordinates.some((segment,i) => {
-      const start = segment[0], end = segment.at(-1)!;
-      return metresBetween(start,points[i])>snapLimit || metresBetween(end,points[i+1])>snapLimit ||
-        metresBetween(start,metrics.waypoints[i].location)>snapLimit || metresBetween(end,metrics.waypoints[i+1].location)>snapLimit;
-    })) return null;
-    return { metres: Math.ceil(metrics.distance), seconds: Math.ceil(metrics.time), lines: geometry.coordinates,
-      legs: metrics.legs.map(leg => ({ metres: Math.ceil(leg.distance), seconds: Math.ceil(leg.time) })) };
+    const variant = options.preference === 'short' ? 'short' : 'balanced';
+    const candidates: RouteCandidate[] = [];
+    for (const [featureIndex, feature] of features.entries()) {
+      const { properties: metrics, geometry } = feature;
+      if (metrics.mode !== mode || geometry.coordinates.length !== points.length - 1 || metrics.legs.length !== points.length - 1 ||
+          metrics.waypoints.length !== points.length || metrics.waypoints.some((waypoint, i) =>
+            waypoint.original_index !== i || metresBetween(waypoint.location, points[i]) > snapLimit)) {
+        continue;
+      }
+      if (geometry.coordinates.some((segment,i) => {
+        const start = segment[0], end = segment.at(-1)!;
+        return metresBetween(start,points[i])>snapLimit || metresBetween(end,points[i+1])>snapLimit ||
+          metresBetween(start,metrics.waypoints[i].location)>snapLimit || metresBetween(end,metrics.waypoints[i+1].location)>snapLimit;
+      })) {
+        continue;
+      }
+      candidates.push({
+        provider: 'geoapify',
+        variant: featureIndex === 0 ? variant : `${variant}-alt-${featureIndex}`,
+        route: {
+          metres: Math.ceil(metrics.distance),
+          seconds: Math.ceil(metrics.time),
+          lines: geometry.coordinates,
+          legs: metrics.legs.map(leg => ({ metres: Math.ceil(leg.distance), seconds: Math.ceil(leg.time) })),
+        },
+      });
+    }
+    return candidates;
   }
 }

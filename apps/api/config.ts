@@ -69,10 +69,29 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if(valhalla&&(!['http:','https:'].includes(valhalla.protocol)||valhalla.username||valhalla.password||valhalla.search||valhalla.hash||!env.VALHALLA_GRAPH_VERSION||!/^[a-zA-Z0-9._-]{1,50}$/.test(env.VALHALLA_GRAPH_VERSION)))
     throw new Error('VALHALLA_URL requires a valid service URL and VALHALLA_GRAPH_VERSION.');
   const trafficGraph=valhalla?{url:valhalla.href.endsWith('/')?valhalla.href:valhalla.href+'/',graph:env.VALHALLA_GRAPH_VERSION!}:undefined;
+  const routingProvider = (env.ROUTING_PROVIDER || 'geoapify') as 'geoapify' | 'google' | 'valhalla';
+  if (!['geoapify', 'google', 'valhalla'].includes(routingProvider)) {
+    throw new Error('ROUTING_PROVIDER must be geoapify, google or valhalla.');
+  }
+  if (env.GOOGLE_ROUTES_TRAFFIC && !['true', 'false'].includes(env.GOOGLE_ROUTES_TRAFFIC)) {
+    throw new Error('GOOGLE_ROUTES_TRAFFIC must be true or false.');
+  }
+  const googleRoutes = env.GOOGLE_ROUTES_API_KEY
+    ? { apiKey: env.GOOGLE_ROUTES_API_KEY, trafficAware: env.GOOGLE_ROUTES_TRAFFIC === 'true' }
+    : undefined;
+  const valhallaRoutingRaw = env.VALHALLA_ROUTING_URL ? new URL(env.VALHALLA_ROUTING_URL) : undefined;
+  if (valhallaRoutingRaw && (!['http:', 'https:'].includes(valhallaRoutingRaw.protocol) || valhallaRoutingRaw.username || valhallaRoutingRaw.password || valhallaRoutingRaw.search || valhallaRoutingRaw.hash)) {
+    throw new Error('VALHALLA_ROUTING_URL must be a valid HTTP or HTTPS URL.');
+  }
+  const valhallaRoutingUrl = valhallaRoutingRaw
+    ? (valhallaRoutingRaw.href.endsWith('/') ? valhallaRoutingRaw.href : valhallaRoutingRaw.href + '/')
+    : undefined;
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget,trafficGraph,payments,paymentsEnabled,email };
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget, trafficGraph,
+    routingProvider, googleRoutes, valhallaRoutingUrl,
+    payments,paymentsEnabled,email };
   if (fixture) return { ...base, identity: null };
 
   function required(key: string) {

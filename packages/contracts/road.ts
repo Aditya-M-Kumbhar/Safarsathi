@@ -6,7 +6,12 @@ export const maxRoadMetres = 7500000;
 export const maxRoadSeconds = 7 * 86400;
 export const roadPlace = z.object({ id: z.string().min(1).max(512), label: z.string().trim().min(1).max(300), point: wgs84 });
 export type RoadPlace = z.infer<typeof roadPlace>;
-export const roadPreview = z.object({ origin: wgs84, destination: wgs84 }).strict()
+export const roadPreview = z.object({
+  origin: wgs84,
+  destination: wgs84,
+  country: z.string().regex(/^[a-z]{2}$/).optional(),
+  allowInternational: z.boolean().optional(),
+}).strict()
   .refine(value => value.origin.some((part, index) => part !== value.destination[index]), 'Choose two different locations.');
 export const roadDraftInput = z.object({ origin: roadPlace.strict(), destination: roadPlace.strict(),
   departure: z.iso.datetime({ offset: true }), seats: z.number().int().min(1).max(6) }).strict()
