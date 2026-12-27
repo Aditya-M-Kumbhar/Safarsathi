@@ -635,7 +635,7 @@ const cleanup = setInterval(() => {
   void db.query("DELETE FROM traffic_observations WHERE observed_at < clock_timestamp()-interval '30 minutes'")
     .catch(() => console.error(JSON.stringify({operation:'delete_expired_traffic_observations'})));
   void db.query('DELETE FROM route_cache WHERE expires_at < clock_timestamp()')
-    .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_route_cache' })));
+    .catch(() => { /* route_cache migration 028 may not be applied yet on zero-downtime deploys. */ });
 }, 60000);
 cleanup.unref();
 flushOutbox();
