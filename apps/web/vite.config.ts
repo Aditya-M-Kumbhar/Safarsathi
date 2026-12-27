@@ -15,19 +15,20 @@ function publicPages():Plugin {
     async closeBundle(){
       const index=await readFile(resolve(outputDir,'index.html'),'utf8');
       const home=index
-        .replace('<title>RideNSync — Share your journey</title>','<title>RideNSync — Find and offer carpool rides</title>')
-        .replace(/<meta name="description" content="[^"]*"\s*\/?\s*>/,'<meta name="description" content="RideNSync connects drivers and passengers for shared carpool journeys. Search matching routes, offer spare seats and coordinate rides.">')
+        .replace('<title>RideNSync — Share your journey</title>','<title>RideNSync — Community Carpooling &amp; Shared Route Rides</title>')
+        .replace(/<meta name="description" content="[^"]*"\s*\/?\s*>/,'<meta name="description" content="RideNSync is a community-focused carpooling platform—match along your exact road route, share commutes and intercity trips with verified members, and save together.">')
         .replace('</head>',[
+          '<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">',
           '<link rel="canonical" href="https://ridensync.in/">',
           '<meta property="og:site_name" content="RideNSync">',
-          '<meta property="og:title" content="RideNSync — Find and offer carpool rides">',
-          '<meta property="og:description" content="Find matching carpool rides, offer spare seats and coordinate shared journeys.">',
+          '<meta property="og:title" content="RideNSync — Community Carpooling &amp; Shared Route Rides">',
+          '<meta property="og:description" content="Share daily commutes and intercity journeys with trusted communities. Intelligent route-overlap matching, verified members, and fair seat sharing.">',
           '<meta property="og:url" content="https://ridensync.in/">',
           '<meta property="og:image" content="https://ridensync.in/ridensync.png">',
           '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"RideNSync","url":"https://ridensync.in/"}</script>',
           '</head>'
         ].join('\n'))
-        .replace('</body>','<noscript><main class="wrap main"><h1>RideNSync</h1><p>Find matching carpool rides, offer spare seats and coordinate shared journeys. Enable JavaScript to use the journey planner.</p><p><a href="/about-us">About RideNSync</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="/contact-us">Contact us</a></p></main></noscript></body>');
+        .replace('</body>','<noscript><main class="wrap main"><h1>RideNSync — Community Carpooling</h1><p>Share daily commutes and intercity journeys with verified community members along your exact road route. Enable JavaScript to find or offer a ride.</p><p><a href="/about-us">About RideNSync</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="/contact-us">Contact us</a></p></main></noscript></body>');
       await writeFile(resolve(outputDir,'home.html'),home);
       const page=renderToStaticMarkup(createElement(StaticRouter,{location:'/privacy'},
         createElement('div',{id:'root'},

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { maxRoadMetres, maxRoadSeconds, wgs84, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
 import { countryMap } from '../../packages/geo/countries.ts';
 import { analyzeRouteBorders, countryAt, type RouteBorderAnalysis } from '../../packages/geo/borders.ts';
+import { simplifyRoute } from '../../packages/geo/simplify.ts';
+import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
 
 export type RoutePreference = 'balanced' | 'short';
@@ -32,13 +34,60 @@ export interface RoutingProvider {
   route(points: Point[], mode: 'drive' | 'walk', options?: RouteRequestOptions): Promise<RouteCandidate[]>;
 }
 
+export interface RoutePersistence {
+  get(key: string): Promise<{ route: RoadRoute; ttlMs: number } | null>;
+  set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number): Promise<void>;
+}
+
+/** PostgreSQL-backed L2 route cache that survives restarts and stretches free API quotas. */
+export function postgresRoutePersistence(db: Database, log: (entry: Record<string, unknown>) => void = entry => console.warn(JSON.stringify(entry))): RoutePersistence {
+  return {
+    async get(key: string) {
+      try {
+        const result = await db.query<{ route: RoadRoute; remaining_ms: number }>(
+          `SELECT route, GREATEST(0, EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) * 1000)::float8 AS remaining_ms
+           FROM route_cache WHERE cache_key = $1 AND expires_at > clock_timestamp()`,
+          [key],
+        );
+        const row = result.rows[0];
+        if (!row || row.remaining_ms <= 0) return null;
+        return { route: row.route, ttlMs: row.remaining_ms };
+      } catch (error) {
+        log({ operation: 'route_cache_read_failed', error: (error as Error).name });
+        return null;
+      }
+    },
+    async set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number) {
+      try {
+        const seconds = Math.max(1, Math.floor(ttlMs / 1000));
+        await db.query(
+          `INSERT INTO route_cache(cache_key, provider, mode, route, expires_at)
+           VALUES ($1, $2, $3, $4::jsonb, clock_timestamp() + ($5::int * interval '1 second'))
+           ON CONFLICT (cache_key) DO UPDATE SET
+             provider = EXCLUDED.provider,
+             mode = EXCLUDED.mode,
+             route = EXCLUDED.route,
+             expires_at = EXCLUDED.expires_at,
+             created_at = now()`,
+          [key, provider, mode, JSON.stringify(route), seconds],
+        );
+      } catch (error) {
+        log({ operation: 'route_cache_write_failed', error: (error as Error).name });
+      }
+    },
+  };
+}
+
 export class SharedRouteCache {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<RoadRoute | null>>();
+  private readonly pendingWrites = new Set<Promise<void>>();
   private readonly maxEntries: number;
+  private readonly persistence?: RoutePersistence;
 
-  constructor(maxEntries = 512) {
+  constructor(maxEntries = 512, persistence?: RoutePersistence) {
     this.maxEntries = maxEntries;
+    this.persistence = persistence;
   }
 
   get(key: string): { hit: true; value: RoadRoute | null } | { hit: false } {
@@ -53,6 +102,14 @@ export class SharedRouteCache {
     return { hit: true, value: entry.value };
   }
 
+  async getPersistent(key: string, maxMemoryTtlMs: number): Promise<RoadRoute | null> {
+    if (!this.persistence) return null;
+    const stored = await this.persistence.get(key);
+    if (!stored || !isValidGeometry(stored.route)) return null;
+    this.set(key, stored.route, Math.min(maxMemoryTtlMs, stored.ttlMs));
+    return stored.route;
+  }
+
   set(key: string, value: RoadRoute | null, ttlMs: number) {
     if (ttlMs <= 0) return;
     if (this.cache.size >= this.maxEntries) {
@@ -60,6 +117,19 @@ export class SharedRouteCache {
       if (oldest !== undefined) this.cache.delete(oldest);
     }
     this.cache.set(key, { expires: Date.now() + ttlMs, value });
+  }
+
+  persist(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number) {
+    if (!this.persistence || ttlMs <= 0) return;
+    // Fire-and-forget so L2 write latency never slows down the routing response.
+    const write = this.persistence.set(key, provider, mode, route, ttlMs).finally(() => {
+      this.pendingWrites.delete(write);
+    });
+    this.pendingWrites.add(write);
+  }
+
+  async flush() {
+    await Promise.allSettled([...this.pendingWrites]);
   }
 
   getInflight(key: string) {
@@ -85,6 +155,8 @@ export interface SmartRouterOptions {
   cacheTtlDriveMs?: number;
   cacheTtlTrafficMs?: number;
   cacheTtlWalkMs?: number;
+  persistentTtlDriveMs?: number;
+  persistentTtlWalkMs?: number;
   maxCacheEntries?: number;
   log?: (entry: Record<string, unknown>) => void;
 }
@@ -225,7 +297,8 @@ function routeCacheKey(
   mode: 'drive' | 'walk',
   options: RouteRequestOptions,
 ) {
-  const precision = mode === 'walk' ? 6 : 5;
+  // ~11 m grid for driving previews boosts cache hits for near-identical taps; ~1.1 m for walking.
+  const precision = mode === 'walk' ? 5 : 4;
   const coords = points.map(([lon, lat]) => `${roundCoord(lon, precision)},${roundCoord(lat, precision)}`).join('|');
   const flags = [
     providerOrder,
@@ -262,6 +335,8 @@ export class SmartRouter {
   private readonly driveTtl: number;
   private readonly trafficTtl: number;
   private readonly walkTtl: number;
+  private readonly persistentDriveTtl: number;
+  private readonly persistentWalkTtl: number;
   private readonly log: (entry: Record<string, unknown>) => void;
 
   constructor(options: SmartRouterOptions) {
@@ -270,9 +345,11 @@ export class SmartRouter {
     }
     this.providers = options.providers;
     this.store = options.cache ?? new SharedRouteCache(options.maxCacheEntries ?? 512);
-    this.driveTtl = options.cacheTtlDriveMs ?? 10 * 60_000;
+    this.driveTtl = options.cacheTtlDriveMs ?? 30 * 60_000;
     this.trafficTtl = options.cacheTtlTrafficMs ?? 2 * 60_000;
-    this.walkTtl = options.cacheTtlWalkMs ?? 2 * 60_000;
+    this.walkTtl = options.cacheTtlWalkMs ?? 10 * 60_000;
+    this.persistentDriveTtl = options.persistentTtlDriveMs ?? 14 * 86_400_000;
+    this.persistentWalkTtl = options.persistentTtlWalkMs ?? 7 * 86_400_000;
     this.log = options.log ?? (entry => console.warn(JSON.stringify(entry)));
   }
 
@@ -300,17 +377,24 @@ export class SmartRouter {
     const existing = this.store.getInflight(key);
     if (existing) return existing;
 
-    const pending = this.resolve(points, mode, options)
-      .then(result => {
-        if (result.route) {
-          const ttl = mode === 'walk' ? this.walkTtl : result.trafficAware ? this.trafficTtl : this.driveTtl;
-          this.store.set(key, result.route, ttl);
-        }
-        return result.route;
-      })
-      .finally(() => {
-        this.store.deleteInflight(key);
-      });
+    const memoryTtl = mode === 'walk' ? this.walkTtl : this.driveTtl;
+    const pending = (async () => {
+      const persisted = await this.store.getPersistent(key, memoryTtl);
+      if (persisted) return persisted;
+
+      const result = await this.resolve(points, mode, options);
+      if (!result.route) return null;
+
+      // Simplify geometry strictly AFTER border validation succeeded on full raw geometry.
+      const optimized = simplifyRoute(result.route, mode);
+      const l1Ttl = mode === 'walk' ? this.walkTtl : result.trafficAware ? this.trafficTtl : this.driveTtl;
+      const l2Ttl = mode === 'walk' ? this.persistentWalkTtl : result.trafficAware ? this.trafficTtl : this.persistentDriveTtl;
+      this.store.set(key, optimized, l1Ttl);
+      this.store.persist(key, result.provider, mode, optimized, l2Ttl);
+      return optimized;
+    })().finally(() => {
+      this.store.deleteInflight(key);
+    });
 
     this.store.setInflight(key, pending);
     return pending;
@@ -363,7 +447,7 @@ export class SmartRouter {
     points: Point[],
     mode: 'drive' | 'walk',
     options: RouteRequestOptions,
-  ): Promise<{ route: RoadRoute | null; trafficAware: boolean }> {
+  ): Promise<{ route: RoadRoute | null; trafficAware: boolean; provider: string }> {
     const origin = points[0];
     const destination = points.at(-1)!;
     let sawBorderRejection: RouteBorderAnalysis | undefined;
@@ -380,7 +464,7 @@ export class SmartRouter {
         }
         const picked = this.pickValid(candidates, origin, destination, options);
         if (picked.valid) {
-          return { route: picked.valid.route, trafficAware: Boolean(provider.supportsTraffic) };
+          return { route: picked.valid.route, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
         }
         if (picked.rejected) {
           sawBorderRejection = picked.rejected.analysis;
@@ -399,7 +483,7 @@ export class SmartRouter {
           if (mode === 'drive' && hasCorridorHint) {
             const recovered = await this.tryDomesticCorridors(provider, points, picked.rejected.candidate.route, options, picked.rejected.analysis);
             if (recovered) {
-              return { route: recovered, trafficAware: Boolean(provider.supportsTraffic) };
+              return { route: recovered, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
             }
           }
 
@@ -409,7 +493,7 @@ export class SmartRouter {
               const shortCandidates = await provider.route(points, mode, { ...options, preference: 'short' });
               const shortPicked = this.pickValid(shortCandidates, origin, destination, options);
               if (shortPicked.valid) {
-                return { route: shortPicked.valid.route, trafficAware: Boolean(provider.supportsTraffic) };
+                return { route: shortPicked.valid.route, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
               }
             } catch (error) {
               this.log({
@@ -424,7 +508,7 @@ export class SmartRouter {
           if (mode === 'drive' && !hasCorridorHint) {
             const recovered = await this.tryDomesticCorridors(provider, points, picked.rejected.candidate.route, options, picked.rejected.analysis);
             if (recovered) {
-              return { route: recovered, trafficAware: Boolean(provider.supportsTraffic) };
+              return { route: recovered, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
             }
           }
         }
@@ -456,7 +540,7 @@ export class SmartRouter {
     }
 
     if (!anyProviderResponded && lastError) throw lastError;
-    return { route: null, trafficAware: false };
+    return { route: null, trafficAware: false, provider: this.providers[0].name };
   }
 
   private async tryDomesticCorridors(

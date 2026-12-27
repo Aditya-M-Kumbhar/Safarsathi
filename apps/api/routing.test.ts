@@ -2,10 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Point, RoadRoute } from '../../packages/contracts/road.ts';
 import { analyzeRouteBorders, countryAt } from '../../packages/geo/borders.ts';
+import { simplifyLine, simplifyRoute } from '../../packages/geo/simplify.ts';
 import { configuration } from './config.ts';
+import { migrate, openDatabase } from './db.ts';
 import { GoogleRoutesProvider } from './google-routes.ts';
 import { DomainError } from './market.ts';
-import { collapseRouteLegs, decodePolyline, SharedRouteCache, SmartRouter, type RoutingProvider } from './routing.ts';
+import { collapseRouteLegs, decodePolyline, postgresRoutePersistence, SharedRouteCache, SmartRouter, type RoutingProvider } from './routing.ts';
 import { ValhallaRouterProvider } from './valhalla-router.ts';
 
 const IIT_GUWAHATI: Point = [91.6951, 26.1878];
@@ -308,4 +310,72 @@ test('Google Routes v2 and Valhalla adapters decode polylines, preserve domestic
   assert.equal(cfg.routingProvider, 'google');
   assert.equal(cfg.googleRoutes?.trafficAware, true);
   assert.throws(() => configuration({ ROUTING_PROVIDER: 'unknown' }), /ROUTING_PROVIDER/);
+});
+
+test('RDP route simplification shrinks collinear geometry while keeping endpoints, curves and walking routes intact', () => {
+  const straightWithBend: Point[] = [];
+  for (let i = 0; i <= 100; i++) straightWithBend.push([73.8 + i * 0.001, 18.5]);
+  straightWithBend[50] = [73.85, 18.505]; // ~556 m bend must be preserved
+  const simplified = simplifyLine(straightWithBend, 20);
+  assert.deepEqual(simplified[0], straightWithBend[0]);
+  assert.deepEqual(simplified.at(-1), straightWithBend.at(-1));
+  assert.ok(simplified.length < 10);
+  assert.ok(simplified.some(point => point[1] === 18.505));
+
+  const walkRoute: RoadRoute = { metres: 400, seconds: 300, legs: [{ metres: 400, seconds: 300 }], lines: [straightWithBend] };
+  assert.equal(simplifyRoute(walkRoute, 'walk').lines[0].length, straightWithBend.length);
+
+  const driveRoute: RoadRoute = { metres: 120_000, seconds: 7200, legs: [{ metres: 120_000, seconds: 7200 }], lines: [straightWithBend] };
+  const simplifiedDrive = simplifyRoute(driveRoute, 'drive');
+  assert.equal(simplifiedDrive.metres, 120_000);
+  assert.equal(simplifiedDrive.seconds, 7200);
+  assert.ok(simplifiedDrive.lines[0].length < straightWithBend.length);
+});
+
+test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geometry and ignores expired entries', async () => {
+  const db = await openDatabase();
+  await migrate(db);
+  try {
+    let calls = 0;
+    const provider: RoutingProvider = {
+      name: 'geoapify',
+      async route() {
+        calls++;
+        const pts: Point[] = [];
+        for (let i = 0; i <= 50; i++) pts.push([73.8567 + (72.8777 - 73.8567) * (i / 50), 18.5204 + (19.0760 - 18.5204) * (i / 50)]);
+        return [{
+          provider: 'geoapify',
+          variant: 'balanced',
+          route: { metres: 141_600, seconds: 6_200, legs: [{ metres: 141_600, seconds: 6_200 }], lines: [pts] },
+        }];
+      },
+    };
+    const persistence = postgresRoutePersistence(db, () => {});
+    const cacheA = new SharedRouteCache(16, persistence);
+    const routerA = new SmartRouter({ providers: [provider], cache: cacheA, log: () => {} });
+    const first = await routerA.route([PUNE, MUMBAI], 'drive');
+    assert.ok(first);
+    assert.equal(calls, 1);
+    assert.ok(first.lines[0].length < 51);
+
+    await cacheA.flush();
+
+    // Simulate a server restart with a brand-new empty L1 memory cache.
+    const cacheB = new SharedRouteCache(16, persistence);
+    const routerB = new SmartRouter({ providers: [provider], cache: cacheB, log: () => {} });
+    const second = await routerB.route([PUNE, MUMBAI], 'drive');
+    assert.equal(second?.metres, 141_600);
+    assert.equal(calls, 1);
+
+    // Expired L2 rows are ignored and re-fetched.
+    await db.query("UPDATE route_cache SET expires_at = clock_timestamp() - interval '1 minute'");
+    const cacheC = new SharedRouteCache(16, persistence);
+    const routerC = new SmartRouter({ providers: [provider], cache: cacheC, log: () => {} });
+    const third = await routerC.route([PUNE, MUMBAI], 'drive');
+    assert.equal(third?.metres, 141_600);
+    assert.equal(calls, 2);
+    await cacheC.flush();
+  } finally {
+    await db.close();
+  }
 });

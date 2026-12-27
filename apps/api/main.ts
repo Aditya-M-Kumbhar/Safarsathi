@@ -13,7 +13,7 @@ import { Market, DomainError } from './market.ts';
 import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
 import { GoogleRoutesProvider } from './google-routes.ts';
-import { SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
+import { postgresRoutePersistence, SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
 import { ValhallaRouterProvider } from './valhalla-router.ts';
 import { SafetyOperations } from './safety.ts';
 import { RideInteractions } from './ride-interactions.ts';
@@ -40,7 +40,7 @@ const identity = config.identity ? new ManagedIdentity(db, config.identity, conf
 const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
 const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
 const valhallaRouter = config.valhallaRoutingUrl ? new ValhallaRouterProvider({ url: config.valhallaRoutingUrl }) : null;
-const sharedRouteCache = new SharedRouteCache(512);
+const sharedRouteCache = new SharedRouteCache(512, postgresRoutePersistence(db));
 function routingProvidersFor(actorId: string): RoutingProvider[] {
   const byName: Record<'geoapify' | 'google' | 'valhalla', RoutingProvider | null> = {
     geoapify: roads ? roads.asProvider(actorId) : null,
@@ -634,6 +634,8 @@ const cleanup = setInterval(() => {
     .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_trip_locations' })));
   void db.query("DELETE FROM traffic_observations WHERE observed_at < clock_timestamp()-interval '30 minutes'")
     .catch(() => console.error(JSON.stringify({operation:'delete_expired_traffic_observations'})));
+  void db.query('DELETE FROM route_cache WHERE expires_at < clock_timestamp()')
+    .catch(() => console.error(JSON.stringify({ operation: 'delete_expired_route_cache' })));
 }, 60000);
 cleanup.unref();
 flushOutbox();
