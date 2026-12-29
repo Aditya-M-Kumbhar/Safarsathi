@@ -102,7 +102,7 @@ function Profile({ data }: { data: Bootstrap }) {
     <div className="profile-options">
     {data.mode === 'development' && <Link className="secondary" to="/auth?next=%2Fprofile">Switch demo account</Link>}
     {data.managed && <><Link className="secondary" to="/driver">Driver and vehicle verification</Link><Link className="secondary" to="/driver">Manage driver profile photo</Link></>}
-    {data.actor.owner&&<Link className="primary" to="/admin">Administration</Link>}
+    {data.actor.owner&&<Link className="primary" to="/admin" target="_blank" rel="noopener">Administration</Link>}
     {(data.billing?.enabled||data.billing?.subscription)&&<Link className="secondary" to="/subscription">Manage membership</Link>}
     {(data.managed?.canReview || data.managed?.canOperate) && <Link className="secondary" to="/admin/trips">Ride operations</Link>}
     </div><button className="secondary profile-signout" onClick={async () => {
@@ -186,7 +186,8 @@ function App() {
         <Route path="/communities/:id/admin" element={<CommunityDetail data={data} admin/>}/>
         <Route path="/community/create" element={<NewCommunity data={data}/>}/>
         <Route path="/profile" element={<Profile data={data}/>}/>
-        <Route path="/admin" element={<OwnerAdmin data={data}/>}/>
+        {["/admin","/admin/email","/admin/billing","/admin/communities"].map(path=><Route key={path} path={path} element={<OwnerAdmin data={data}/>}/>)}
+        <Route path="/admin/drivers" element={<ManagedOperations data={data}/>}/>
         <Route path="/subscription" element={<SubscriptionPage data={data}/>}/>
         <Route path="/subscription/receipt/:id" element={<ReceiptPage data={data}/>}/>
         <Route path="/auth" element={<Auth managed={data.mode !== 'development'}/>}/>

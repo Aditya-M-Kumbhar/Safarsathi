@@ -243,6 +243,8 @@ test('SmartRouter cache deduplicates concurrent requests and isolates parameters
     assert.ok(route);
   }
   assert.equal(calls, 8);
+  await first.route([[PUNE[0]+0.00003,PUNE[1]],MUMBAI],'drive');
+  assert.equal(calls,9);
 });
 
 test('Google Routes v2 and Valhalla adapters decode polylines, preserve domestic penalties and expose alternatives', async () => {
@@ -284,7 +286,7 @@ test('Google Routes v2 and Valhalla adapters decode polylines, preserve domestic
       return Response.json({
         trip: {
           summary: { length: 148.5, time: 9120 },
-          legs: [{ summary: { length: 148.5, time: 9120 }, shape: encodePolyline(sampleLine, 6) }],
+          legs: [{ summary: { length: 148.5, time: 9120 }, shape: encodePolyline([PUNE,[73.32,19.25],MUMBAI], 6) }],
         },
       });
     },
@@ -377,5 +379,26 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
     await cacheC.flush();
   } finally {
     await db.close();
+  }
+});
+
+test('Valhalla balances ETA and distance and honors short preference',async()=>{
+  const trip=(length:number,time:number)=>({summary:{length,time},legs:[{summary:{length,time},shape:encodePolyline([PUNE,[73.32,length>160?19.39:length>145?19.26:19.2],MUMBAI],6)}]});
+  const router=new ValhallaRouterProvider({url:'http://fixture.local',transport:async()=>Response.json({
+    trip:trip(170,7300),alternates:[{trip:trip(150,7400)},{trip:trip(142,9200)}]
+  })});
+  assert.equal((await router.route([PUNE,MUMBAI],'drive'))[0].route.metres,150000);
+  assert.equal((await router.route([PUNE,MUMBAI],'drive',{preference:'short'}))[0].route.metres,142000);
+});
+
+test('Valhalla rejects implausible lengths and keeps close choices stable across provider reordering',async()=>{
+  const trip=(length:number,time:number,lat:number)=>({summary:{length,time},legs:[{summary:{length,time},shape:encodePolyline([PUNE,[73.32,lat],MUMBAI],6)}]});
+  const a=trip(148,7400,19.24),b=trip(150,7350,19.26);
+  for(const pair of [[a,b],[b,a]]){
+    const router=new ValhallaRouterProvider({url:'http://fixture.local',transport:async()=>Response.json({
+      trip:trip(35,1400,19.25),alternates:pair.map(trip=>({trip}))
+    })});
+    const candidates=await router.route([PUNE,MUMBAI],'drive');
+    assert.deepEqual(candidates.map(x=>x.route.metres),[148000,150000]);
   }
 });

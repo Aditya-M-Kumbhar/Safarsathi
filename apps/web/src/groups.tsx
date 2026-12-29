@@ -1,6 +1,7 @@
+import {Application,Proof} from './operations.tsx';
 import { CommunityRules, CommunityWorkspace } from './community-workspace.tsx';
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Compass, House as Home, Users as UsersRound } from '@phosphor-icons/react';
 import type { Membership } from '../../../packages/contracts/index.ts';
@@ -47,12 +48,15 @@ export function CommunityDirectory({ data }: { data: Bootstrap }) {
 }
 export function CommunityDetail({ data, admin = false }: { data: Bootstrap; admin?: boolean }) {
   const { id } = useParams();
+  const [params]=useSearchParams();
+  const [search,setSearch]=useState('');
+  const section=params.get('section')||'members';
   const group = data.communities.find(value => value.id === id);
   const approved = group?.status === 'approved';
   const owner = approved && group?.role === 'owner';
   const canInvite = owner || (approved && group?.role === 'administrator');
   const canReview = !!data.actor?.owner || canInvite || (approved && group?.role === 'moderator');
-  const members = useQuery({ queryKey: ['members', data.actor?.id, id], enabled: (admin || !!data.actor?.owner) && canReview, queryFn: () => api<{ id: string; name: string; role: string; status: string }[]>(`communities/${id}/members`) });
+  const members = useQuery({ queryKey: ['members', data.actor?.id, id], enabled: (admin || !!data.actor?.owner) && canReview, queryFn: () => api<{ id: string; name: string; role: string; status: string; proof?:boolean }[]>(`communities/${id}/members`) });
   const invitations = useQuery({ queryKey: ['invites', data.actor?.id, id], enabled: admin && canInvite,
     queryFn: () => api<{ id: string; expires: string; remaining: number; revoked: boolean }[]>(`communities/${id}/invites`) });
   const cmd = useCommand();
@@ -61,14 +65,20 @@ export function CommunityDetail({ data, admin = false }: { data: Bootstrap; admi
   if (!group || (admin && !canReview)) return <Empty title="Community unavailable" icon={<UsersRound/>}>Return to the community directory to browse groups.</Empty>;
   return <><Link className="text-link" to={admin ? '/communities/' + id : '/communities'}><ArrowLeft size={17}/> {admin ? group.name : 'All communities'}</Link>
     <PageTitle title={admin ? 'Manage members' : group.name} description={group.description}/>
-    {admin ? <div className="list-stack"><section className="panel"><h2>Membership requests</h2>
+    {admin&&<><h2>{group.name}</h2><p>Administrator · {members.data?.find(m=>m.role==='owner')?.name||'—'}</p>
+      {data.actor?.owner&&<Link className="text-link" to="/admin/communities">Platform communities</Link>}
+      <div className="ops-metrics">{['pending','approved','suspended'].map(status=><span key={status}>{members.data?.filter(m=>m.status===status).length??'—'}<small>{status}</small></span>)}</div>
+      <nav className="ops-nav">{['members',...(canInvite?['invitations']:[]),...(data.managed&&(approved||data.actor?.owner)?['conversation','elections',...(owner||data.actor?.owner?['earnings']:[])]:[])].map(name=><Link className={section===name?'active':''} key={name} to={'?section='+name}>{name[0].toUpperCase()+name.slice(1)}</Link>)}</nav></>}
+    {admin ? <div className="list-stack">{section==='members'&&<section className="panel"><h2>Membership requests</h2>
       {members.isPending && <p>Loading members…</p>}<Failure value={members.error?.message}/>
       {members.data && !members.data.some(member => member.status === 'pending') && <p>No pending requests.</p>}
-      {members.data?.filter(member => member.status === 'pending').map(member => <div className="membership-row" key={member.id}><span>{member.name}</span>
-        {(canInvite || group.role==='moderator')&&<div className="row-actions"><button className="primary" disabled={cmd.busy} onClick={() => void cmd.run('community/approve', { id, member: member.id })}>Approve</button>
+      {members.data?.filter(member => member.status === 'pending').map(member => <div className="membership-row" key={member.id}><span>{member.name}{member.proof&&id?<Proof group={id} member={member.id}/>:<small> · No proof attached</small>}</span>
+        {(data.actor?.owner||canInvite || group.role==='moderator')&&<div className="row-actions"><button className="primary" disabled={cmd.busy} onClick={() => void cmd.run('community/approve', { id, member: member.id })}>Approve</button>
           <button className="secondary" disabled={cmd.busy} onClick={() => void cmd.run('community/reject', { id, member: member.id })}>Decline</button></div>}</div>)}
-      <h3>Approved members</h3>{members.data?.filter(member => member.status === 'approved').map(member => <div className="membership-row" key={member.id}>
+      <h3>Approved members</h3><label>Find a member<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>{members.data?.filter(member => member.status === 'approved'&&member.name.toLowerCase().includes(search.toLowerCase())).map(member => <div className="membership-row" key={member.id}>
         <span>{member.name} · {member.role}</span>
+        {member.proof&&id&&<Proof group={id} member={member.id}/>}
+        {data.actor?.owner&&!owner&&member.role!=='owner'&&<button className="secondary" disabled={cmd.busy} onClick={()=>{if(window.confirm('Remove community access for '+member.name+'?'))void cmd.run('community/suspend',{id,member:member.id});}}>Remove access</button>}
         {owner && member.role !== 'owner' && <div className="row-actions">
           <label>Change role <select aria-label={'Role for ' + member.name} value={member.role} disabled={cmd.busy}
             onChange={event => void cmd.run('community/role', { id, member: member.id, role: event.target.value })}>
@@ -87,10 +97,10 @@ export function CommunityDetail({ data, admin = false }: { data: Bootstrap; admi
       {(owner||data.actor?.owner) && members.data?.some(member => member.status === 'suspended') && <>
         <h3>Suspended members</h3>{members.data.filter(member => member.status === 'suspended').map(member =>
           <div className="membership-row" key={member.id}><span>{member.name}</span>
-            {owner&&<button className="secondary" disabled={cmd.busy} onClick={() => void cmd.run('community/restore', { id, member: member.id })}>Restore access</button>}
+            {(owner||data.actor?.owner)&&<button className="secondary" disabled={cmd.busy} onClick={() => void cmd.run('community/restore', { id, member: member.id })}>Restore access</button>}
           </div>)}
       </>}
-    </section>{canInvite && <><section className="panel form-panel"><h2>Invite someone</h2><label>Maximum uses<input type="number" min="1" max="20" value={uses} onChange={event => setUses(Number(event.target.value))}/></label>
+    </section>}{section==='invitations'&&canInvite && <><section className="panel form-panel"><h2>Invite someone</h2><label>Maximum uses<input type="number" min="1" max="20" value={uses} onChange={event => setUses(Number(event.target.value))}/></label>
       <button className="primary" disabled={cmd.busy || uses < 1 || uses > 20 || !Number.isInteger(uses)} onClick={async () => {
         const result = await cmd.run<{ code: string }>('community/invite', { id, uses }); if (result) setInvite(result.code);
       }}>Create invitation</button>{invite && <p className="notice">Copy this code to share it. It expires in 7 days. <strong>{invite}</strong></p>}</section>
@@ -107,12 +117,12 @@ export function CommunityDetail({ data, admin = false }: { data: Bootstrap; admi
         : group.status === 'approved' ? <p className="inline-info"><Check size={17}/> Approved member</p>
         : group.status === 'pending' ? <p className="notice">Your membership request is pending.</p>
         : group.status === 'suspended' ? <p className="notice">Your access to this community is suspended.</p>
-        : data.actor ? <button className="primary" disabled={cmd.busy} onClick={() => void cmd.run('community/join', { id })}>Request membership</button>
+        : data.managed&&data.actor?<Application key={id} busy={cmd.busy} submit={proof=>void cmd.run('community/join',{id,proof})}/>: data.actor ? <button className="primary" disabled={cmd.busy} onClick={() => void cmd.run('community/join', { id })}>Request membership</button>
         : <Link className="primary" to={`/auth?next=${encodeURIComponent('/communities/' + id)}`}>Sign in to join</Link>}
       {approved && !owner && <div className="section-space"><button className="secondary" disabled={cmd.busy} onClick={() => {
         if (window.confirm('Leave this community?')) void cmd.run('community/leave', { id });
       }}>Leave community</button></div>}
-    </section>}{data.managed&&data.actor&&id&&(approved||data.actor.owner)&&<CommunityWorkspace id={id} actor={data.actor.id} owner={!!owner} platform={!!data.actor.owner} members={members.data}/>}<Failure value={cmd.failure}/></>;
+    </section>}{data.managed&&data.actor&&id&&(approved||data.actor.owner)&&<CommunityWorkspace key={id} section={admin?section:'public'} id={id} actor={data.actor.id} owner={!!owner} platform={!!data.actor.owner} members={members.data}/>}<Failure value={cmd.failure}/></>;
 }
 export function NewCommunity({ data }: { data: Bootstrap }) {
   const cmd = useCommand();

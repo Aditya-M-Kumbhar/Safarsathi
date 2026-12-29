@@ -49,14 +49,14 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.vehicle_type,v.documents_version,a.driver_suspended
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.vehicle_type,v.documents_version,v.licence_name,v.stage_one_passed,a.driver_suspended
       FROM managed_driver_vehicles v JOIN managed_accounts a ON a.id=v.actor_id WHERE v.actor_id=$1`, [actor])).rows[0] || null;
   }
   async queue(actor: Actor) {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');
-    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.documents_version,p.name
+    return (await this.db.query(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.documents_version,v.licence_name,CASE WHEN v.screening='Checking' AND v.screening_started<now()-interval '3 minutes' THEN 'Manual review · Check interrupted' ELSE v.screening END AS screening,p.name
       FROM managed_driver_vehicles v JOIN people p ON p.id=v.actor_id
-      ORDER BY (v.state='pending') DESC,(v.state='approved') DESC,v.review_after LIMIT 100`)).rows;
+      ORDER BY (v.state='pending') DESC,(v.state='approved') DESC,v.review_after,v.actor_id`)).rows;
   }
   async submit(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     const value = vehicleInput.parse(payload);
@@ -68,17 +68,17 @@ export class DriverOperations {
       throw blocked('Complete or cancel your scheduled rides before updating your vehicle.');
     if (await this.plateUsed(tx,value.plate,value.registrationRegion,actor.id,['approved','pending']))
       throw blocked('This registration is already in use in that region.');
-    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,registration_region,state,vehicle_type) VALUES ($1,$2,$3,$4,$5,'pending',$6)
+    await tx.query(`INSERT INTO managed_driver_vehicles(actor_id,vehicle,plate,seat_limit,registration_region,state,vehicle_type,licence_name) VALUES ($1,$2,$3,$4,$5,'pending',$6,$7)
       ON CONFLICT (actor_id) DO UPDATE SET vehicle=EXCLUDED.vehicle,plate=EXCLUDED.plate,
       seat_limit=EXCLUDED.seat_limit,registration_region=EXCLUDED.registration_region,state='pending',vehicle_type=EXCLUDED.vehicle_type,revision=managed_driver_vehicles.revision+1,
-      review_after=clock_timestamp(),reviewer_id=NULL,evidence_ref=NULL,licence_until=NULL,
-      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats,value.registrationRegion,value.vehicleType ?? null]);
+      licence_name=EXCLUDED.licence_name,screening=NULL,review_after=clock_timestamp(),reviewer_id=NULL,evidence_ref=NULL,licence_until=NULL,
+      registration_until=NULL,insurance_until=NULL,valid_until=NULL`, [actor.id,value.vehicle,value.plate,value.seats,value.registrationRegion,value.vehicleType ?? null,value.licenceName??actor.name]);
     return { id: actor.id };
   }
   async review(tx: DatabaseQuery, actor: Actor, payload: unknown) {
     await this.requireRole(tx, actor, 'vehicle_reviewer');
     const value = verificationDecision.parse(payload);
-    if (value.id === actor.id) throw forbidden();
+    if (!actor.owner || value.id === actor.id) throw forbidden();
     const target = (await tx.query<{ state: string; revision: number; plate: string; registration_region:string; documents_version:number }>(
       'SELECT state,revision,plate,registration_region,documents_version FROM managed_driver_vehicles WHERE actor_id=$1 FOR UPDATE', [value.id])).rows[0];
     if (!target || target.revision !== value.revision || target.state !== (value.decision === 'revoked' ? 'approved' : 'pending'))

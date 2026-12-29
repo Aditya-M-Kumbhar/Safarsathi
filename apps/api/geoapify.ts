@@ -4,7 +4,7 @@ import { metresBetween } from '../../packages/geo/geometry.ts';
 import { defaultGeoBudget } from './config.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
-import type { RouteCandidate, RouteRequestOptions, RoutingProvider } from './routing.ts';
+import {rankDriveRoutes, type RouteCandidate, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
 
 const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number(),
   country_code:z.string().optional() });
@@ -161,6 +161,7 @@ export class Geoapify {
         },
       });
     }
+    if(mode==='drive')rankDriveRoutes(candidates,points,options);
     return candidates;
   }
 }

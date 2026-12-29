@@ -1,3 +1,4 @@
+import {metresBetween} from '../../packages/geo/geometry.ts';
 import { z } from 'zod';
 import { maxRoadMetres, maxRoadSeconds, wgs84, type Point, type RoadRoute, type RoutingPort } from '../../packages/contracts/road.ts';
 import { countryMap } from '../../packages/geo/countries.ts';
@@ -205,7 +206,7 @@ export function decodePolyline(encoded: string, precision = 5): Point[] {
     let result = 0;
     let byte: number;
     do {
-      if (index >= encoded.length) return coordinates;
+      if (index >= encoded.length) return [];
       byte = encoded.charCodeAt(index++) - 63;
       result |= (byte & 0x1f) << shift;
       shift += 5;
@@ -215,7 +216,7 @@ export function decodePolyline(encoded: string, precision = 5): Point[] {
     shift = 0;
     result = 0;
     do {
-      if (index >= encoded.length) return coordinates;
+      if (index >= encoded.length) return [];
       byte = encoded.charCodeAt(index++) - 63;
       result |= (byte & 0x1f) << shift;
       shift += 5;
@@ -297,8 +298,7 @@ function routeCacheKey(
   mode: 'drive' | 'walk',
   options: RouteRequestOptions,
 ) {
-  // ~11 m grid for driving previews boosts cache hits for near-identical taps; ~1.1 m for walking.
-  const precision = mode === 'walk' ? 5 : 4;
+  const precision = 6;
   const coords = points.map(([lon, lat]) => `${roundCoord(lon, precision)},${roundCoord(lat, precision)}`).join('|');
   const flags = [
     providerOrder,
@@ -369,7 +369,7 @@ export class SmartRouter {
     if (points.length < 2 || points.length > 4 || points.some(point => !wgs84.safeParse(point).success)) {
       return null;
     }
-    const providerOrder = this.providers.map(provider => provider.name).join(',');
+    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v3').join(',');
     const key = routeCacheKey(providerOrder, points, mode, options);
     const cached = this.store.get(key);
     if (cached.hit) return cached.value;
@@ -629,3 +629,17 @@ export class SmartRouter {
 
 export const providerNameSchema = z.enum(['geoapify', 'google', 'valhalla']);
 export type RoutingProviderName = z.infer<typeof providerNameSchema>;
+
+export function rankDriveRoutes(results:RouteCandidate[],points:Point[],options:RouteRequestOptions,penalties=new Map<RoadRoute,number>()){
+  if(results.length<2)return;
+  const score=({route}:RouteCandidate)=>{
+    const snap=route.lines.reduce((sum,line,i)=>sum+metresBetween(line[0],points[i])+metresBetween(line.at(-1)!,points[i+1]),0);
+    if(options.preference==='short')return route.metres+snap;
+    return route.seconds+route.metres*0.012+snap*0.6+(penalties.get(route)??0);
+  };
+  const best=Math.min(...results.map(score));
+  const tolerance=options.preference==='short'?0:Math.min(45,best*0.015);
+  const rank=(c:RouteCandidate)=>score(c)<=best+tolerance?best:score(c);
+  results.sort((a,b)=>rank(a)-rank(b)||a.route.metres-b.route.metres||score(a)-score(b)||
+    JSON.stringify(a.route.lines).localeCompare(JSON.stringify(b.route.lines),'en'));
+}

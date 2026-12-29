@@ -352,9 +352,9 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await assert.rejects(drivers.queue(reviewerBase),{ status:403 });
   const decision = { id:application.id,revision:1,decision:'approved',evidence:'Synthetic paper check',licence:expiry,registration:expiry,insurance:expiry };
   await assert.rejects(cmd(reviewerBase,'review-vehicle',decision,tx => drivers.review(tx,reviewerBase,decision)),{ status:403 });
-  await cmd(reviewer,'review-vehicle',decision,tx => drivers.review(tx,reviewer,decision));
+  await cmd(reviewer,'review-vehicle',decision,tx => drivers.review(tx,{...reviewer,owner:true},decision));
   assert.equal((await drivers.vehicle(owner.id))?.state,'approved');
-  await assert.rejects(cmd(reviewer,'review-vehicle',decision,tx => drivers.review(tx,reviewer,decision)),{ status:409 });
+  await assert.rejects(cmd(reviewer,'review-vehicle',decision,tx => drivers.review(tx,{...reviewer,owner:true},decision)),{ status:409 });
   const launch = { open:true,reference:'Synthetic approved pilot scope' };
   const picked = { pickup:{ label:'Synthetic pickup',point:[73.83,18.53] },
     dropoff:{ label:'Synthetic destination',point:[73.85,18.54] },departure:future(3),seats:1,community:null };
@@ -409,11 +409,11 @@ test('managed driver review, publication, concurrent bookings and private tracki
   await trips.saveContact(outsider,{ phone:null });
   assert.equal((await trips.view(rider,pendingTrip.id)).bookings[0].passenger_phone,null);
   const reviewLater = { ...decision,id:rider.id };
-  await cmd(reviewer,'review-vehicle',reviewLater,tx => drivers.review(tx,reviewer,reviewLater));
+  await cmd(reviewer,'review-vehicle',reviewLater,tx => drivers.review(tx,{...reviewer,owner:true},reviewLater));
   assert.equal((await trips.view(outsider,pendingTrip.id)).verification,'approved');
   assert.equal((await trips.view(outsider,pendingTrip.id)).plate,secondVehicle.plate);
   const rejectLater = { id:rider.id,revision:2,decision:'revoked',reason:'Synthetic later revocation' };
-  await cmd(reviewer,'review-vehicle',rejectLater,tx => drivers.review(tx,reviewer,rejectLater));
+  await cmd(reviewer,'review-vehicle',rejectLater,tx => drivers.review(tx,{...reviewer,owner:true},rejectLater));
   assert.equal((await trips.view(outsider,pendingTrip.id)).state,'cancelled');
   assert.equal((await trips.view(outsider,pendingTrip.id)).driver_phone,undefined);
   const pause = { ...launch,open:false };
@@ -505,7 +505,7 @@ test('managed driver review, publication, concurrent bookings and private tracki
   assert.ok((await notifications(db,owner.id)).some(item => item.kind==='ManagedTripCancelled' && item.target_id===affected.id));
   assert.equal((await drivers.settings(ops)).open,true);
   const revoke = { id:owner.id,revision:2,decision:'revoked',reason:'Synthetic verification revoked' };
-  await cmd(reviewer,'review-vehicle',revoke,tx => drivers.review(tx,reviewer,revoke));
+  await cmd(reviewer,'review-vehicle',revoke,tx => drivers.review(tx,{...reviewer,owner:true},revoke));
   assert.equal((await trips.view(owner,privateTrip.id)).state,'cancelled');
   await assert.rejects(trips.publish(owner,randomUUID(),payload),{ status:409 });
   const lastRetirement = { ...retirement,id:stops[0].id };

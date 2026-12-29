@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type { ManagedVehicle, MeetingPlace } from '../../../packages/contracts/managed.ts';
 import { api, type Bootstrap } from './api.ts';
@@ -9,8 +9,9 @@ import { AdminEmail } from './admin-email.tsx';
 
 export function DriverVerification({ data }: { data: Bootstrap }) {
   const command = useCommand();
+  const [notice,setNotice]=useState('');
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: !!data.actor,
-    queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
+    refetchInterval:15000,queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
   if (!data.actor) return <Navigate to="/auth?next=%2Fdriver" replace/>;
   return <div className="driver-verification-page"><PageTitle title="Driver and vehicle details" description="Manage your vehicle and documents for review."/>
     <section className="panel form-panel vehicle-summary">
@@ -23,9 +24,10 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
         !vehicle.isPending && !vehicle.error && <form className="form-panel vehicle-details-form" onSubmit={async event => {
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
-          await command.run('managed/submit-vehicle',{ vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),vehicleType:fields.get('vehicleType'),
+          await command.run('managed/submit-vehicle',{ licenceName:fields.get('licenceName'),vehicle:fields.get('vehicle'),registrationRegion:fields.get('region'),vehicleType:fields.get('vehicleType'),
             plate:String(fields.get('plate')).trim().replace(/\s+/g,' ').toUpperCase(),seats:Number(fields.get('seats')) });
         }}>
+          <label>Full name as printed on driving licence<input name="licenceName" required minLength={2} maxLength={120} defaultValue={vehicle.data?.licence_name??data.actor.name}/></label>
           <label>Vehicle make, model and colour<input name="vehicle" required minLength={3} maxLength={80}/></label>
           <label>Vehicle type<select name="vehicleType" defaultValue={vehicle.data?.vehicle_type ?? 'car'}><option value="car">Car</option><option value="motorcycle">Motorcycle or scooter</option></select></label>
           <label>Registration plate<input name="plate" required maxLength={20} autoComplete="off"/></label>
@@ -40,21 +42,28 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
       </div>
     </section>
     {vehicle.data && <DriverDocumentPanel actor={data.actor.id} canUpload={['pending','approved'].includes(vehicle.data.state)}/>}
+    {vehicle.data?.state==='pending'&&vehicle.data.stage_one_passed&&<p className="notice success" role="status">Stage 1 passed. Stage 2 is awaiting final administrator review.</p>}
+    {vehicle.data?.state==='pending'&&!vehicle.data.stage_one_passed&&<section className="panel form-panel section-space"><h2>Optional document comparison</h2>
+      <p>After uploading both images, you can allow automated licence text and face comparison with your entered licence name and photo. PDFs need manual review. An administrator makes the final decision either way.</p>
+      <button className="secondary" onClick={async()=>{try{await api('managed/compare',{consent:true});setNotice('Submitted. You can leave this page.');}catch(e){setNotice((e as Error).message);}}}>I consent and submit for comparison</button><p role="status">{notice}</p></section>}
   </div>;
 }
 
 export function ManagedOperations({ data }: { data: Bootstrap }) {
   const command = useCommand();
   const canReview = !!data.managed?.canReview;
-  const canOperate = !!data.managed?.canOperate;
+  const directory=useLocation().pathname==='/admin/drivers';
+  const [expanded,setExpanded]=useState('');
+  const [filter,setFilter]=useState(''),[status,setStatus]=useState('');
+  const canOperate = !!data.managed?.canOperate&&!directory;
   const queue = useQuery({ queryKey: ['managed-verification-queue',data.actor?.id], enabled: canReview,
-    queryFn: () => api<ManagedVehicle[]>('managed/verification-queue') });
+    refetchInterval:30000,queryFn: () => api<(ManagedVehicle&{screening?:string})[]>('managed/verification-queue') });
   const points = useQuery({ queryKey: ['managed-meeting-points'], enabled: canOperate,
     queryFn: () => api<MeetingPlace[]>('managed/points') });
   const [retired, setRetired] = useState<{ cancelled: number; active: number } | null>(null);
   if (!data.actor) return <Navigate to="/auth?next=%2Fadmin%2Ftrips" replace/>;
   if (!canReview && !canOperate) return <><PageTitle title="Ride operations" description="An assigned staff role and current MFA are required."/><Link to="/profile">Open account settings</Link></>;
-  return <><PageTitle title="Ride operations" description="Review drivers and vehicles, and control real ride availability." action={data.actor.owner&&<Link className="secondary" to="/admin">Administration</Link>}/>
+  return <><PageTitle title={directory?"Driver directory":"Ride operations"} description="Review drivers and vehicles, and control real ride availability." action={data.actor.owner&&<Link className="secondary" to="/admin">Administration</Link>}/>
     <Failure value={command.failure || queue.error?.message || points.error?.message}/>
     {canOperate && <div className="community-grid section-space">
       <form className="panel form-panel" onSubmit={async event => {
@@ -110,10 +119,14 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
     {canReview && <section className="list-stack section-space"><h2>Driver and vehicle queue</h2>
       {queue.isPending && <p role="status">Loading review queue…</p>}
       {queue.data?.length === 0 && <p>No review records.</p>}
-      {queue.data?.map(vehicle => <section className="panel form-panel review-vehicle-card" key={vehicle.actor_id + vehicle.revision}>
+      <div className="ops-metrics">{['pending','approved','rejected','revoked'].map(state=><span key={state}>{queue.data?.filter(v=>v.state===state).length??'—'}<small>{state}</small></span>)}</div>
+      <div className="panel form-panel"><label>Driver, vehicle or plate<input type="search" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+      <label>Review status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All drivers</option>{['pending','approved','rejected','revoked','Flagged','Checks passed'].map(s=><option key={s}>{s}</option>)}</select></label></div>
+      {queue.data?.filter(v=>(!status||v.state===status||v.screening?.startsWith(status))&&[v.name,v.vehicle,v.plate].join(' ').toLowerCase().includes(filter.toLowerCase().trim())).map(vehicle => <details open={expanded===vehicle.actor_id} onToggle={event=>{const open=event.currentTarget.open;setExpanded(previous=>open?vehicle.actor_id:previous===vehicle.actor_id?'':previous);}} className="panel ops-review review-vehicle-card" key={vehicle.actor_id + vehicle.revision + ":" + vehicle.documents_version}><summary>
         <div className="vehicle-summary-info"><div><h3>{vehicle.name} · {vehicle.vehicle}</h3><p>{vehicle.plate} {vehicle.registration_region} · {vehicle.seat_limit} seats</p></div><span className={'vehicle-review-status '+(vehicle.state==='approved'?'document-status-ready':'')}>{vehicle.state==='pending'?'Review pending':vehicle.state}</span></div>
+        <p>Licence name · {vehicle.licence_name||'Not supplied'}</p><small>{vehicle.screening||'Manual review · No comparison submitted'}</small></summary>{expanded===vehicle.actor_id&&<div className="form-panel">
         {vehicle.state==='approved'&&<ReviewerDocuments actor={vehicle.actor_id} revision={vehicle.documents_version} reviewing={false}/>}
-        {vehicle.state === 'pending' && <form className="form-panel review-approval-form" onSubmit={async event => {
+        {data.actor?.owner&&vehicle.state === 'pending' && <form className="form-panel review-approval-form" onSubmit={async event => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           await command.run('managed/review-vehicle',{ decision:'approved',id:vehicle.actor_id,revision:vehicle.revision,
@@ -126,9 +139,9 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
           <div className="review-expiry-fields"><label>Licence expiry<input type="date" name="licence" required/></label>
           <label>Registration expiry<input type="date" name="registration" required/></label>
           <label>Insurance expiry<input type="date" name="insurance" required/></label></div>
-          <button className="primary" disabled={command.busy}>Approve verification</button>
+          <button className="primary" disabled={command.busy}>Stage 2 · Approve verification</button>
         </form>}
-        {(vehicle.state==='pending'||vehicle.state==='approved')&&<form className="form-panel review-rejection-form" onSubmit={async event => {
+        {data.actor?.owner&&(vehicle.state==='pending'||vehicle.state==='approved')&&<form className="form-panel review-rejection-form" onSubmit={async event => {
           event.preventDefault();
           const reason = new FormData(event.currentTarget).get('reason');
           if (vehicle.state !== 'approved' || window.confirm('Revoke this vehicle and cancel its open rides?')) {
@@ -140,7 +153,7 @@ export function ManagedOperations({ data }: { data: Bootstrap }) {
           <button className="secondary" disabled={command.busy}>{vehicle.state === 'pending' ? 'Reject verification' : 'Revoke verification'}</button>
         </form>}
         {data.actor?.owner&&<AdminEmail actor={data.actor.id} driverId={vehicle.actor_id}/>}
-      </section>)}
+      </div>}</details>)}
     </section>}
   </>;
 }

@@ -1,3 +1,4 @@
+import {screen} from './screening.ts';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
@@ -23,7 +24,7 @@ export function documentType(bytes: Buffer, kind?: Kind) {
 export class DriverDocuments {
   private readonly key:Buffer;
   constructor(private readonly db:Database, private readonly drivers:DriverOperations,
-    private readonly settings:{url:string;publishableKey:string;encryptionKey:string},private readonly request=fetch) {
+    private readonly settings:{url:string;publishableKey:string;encryptionKey:string},private readonly request=fetch,private readonly compareImages=screen) {
     this.key=createHmac('sha256',Buffer.from(settings.encryptionKey,'hex')).update('ridensync-driver-documents-v1').digest();
   }
   private path(row:DocumentRow) { return `${row.actor_id}/${row.id}`; }
@@ -57,6 +58,46 @@ export class DriverDocuments {
     await this.authorize(session,target);
     return (await this.db.query('SELECT id,kind,content_type,byte_size,state,created_at FROM driver_documents WHERE actor_id=$1 AND state IN (\'ready\',\'removing\',\'uploading\') ORDER BY created_at DESC',[target])).rows;
   }
+  private running=0;
+  async compare(session:Session){
+    const actor=session.account.id;
+    const attempt=randomUUID();
+    if(this.running>=1)throw blocked('Comparison busy. Try again shortly.');
+    this.running++;
+    try{
+    const row=(await this.db.query<{revision:number;documents_version:number;licence_name:string|null;licence:string;photo:string}>(`UPDATE managed_driver_vehicles v SET screening_id=$2,stage_one_passed=false,screening='Checking',screening_started=clock_timestamp()
+      FROM driver_documents l,driver_documents p
+      WHERE v.actor_id=$1 AND v.state='pending' AND (v.screening IS NULL OR (v.screening='Checking' AND v.screening_started<now()-interval '3 minutes'))
+      AND l.actor_id=v.actor_id AND l.kind='licence' AND l.state='ready'
+      AND p.actor_id=v.actor_id AND p.kind='photo' AND p.state='ready'
+      RETURNING v.revision,v.documents_version,v.licence_name,l.id AS licence,p.id AS photo`,[actor,attempt])).rows[0];
+    if(!row)throw blocked('Upload a licence and photo for a pending application. Each version can be checked once.');
+    void (async()=>{
+      let passed=false;
+      let result='Manual review · Comparison unavailable. Inspect licence and photo.';
+      try{
+        const licence=await this.file(session,row.licence);
+        if(licence.type==='application/pdf')result='Manual review · Open the PDF and compare name and portrait.';
+        else if(!row.licence_name)result='Manual review · No licence name entered.';
+        else {
+          const outcome=await this.compareImages(row.licence_name,licence.bytes,(await this.file(session,row.photo)).bytes);
+          result=outcome.detail;
+          passed=outcome.passed;
+        }
+      }catch{
+        result='Manual review · Comparison failed. Inspect licence and photo.';
+      }
+      await this.db.transaction(async tx=>{
+        const saved=await tx.query(`UPDATE managed_driver_vehicles SET screening=$4,stage_one_passed=$5
+          WHERE actor_id=$1 AND revision=$2 AND documents_version=$3 AND state='pending'
+          AND screening_id=$6 AND screening='Checking' RETURNING actor_id`,[actor,row.revision,row.documents_version,result,passed,attempt]);
+        if(passed&&saved.rows.length)await tx.query("INSERT INTO outbox(id,type,payload) VALUES($1,'ManagedDriverStageOnePassed',$2)",
+          [attempt,JSON.stringify({attempt,actorId:actor})]);
+      });
+    })().catch(()=>console.warn('Screening result could not be saved')).finally(()=>{this.running--;});
+    return {queued:true};
+    }catch(error){this.running--;throw error;}
+  }
   async upload(session:Session,rawKind:unknown,consent:unknown,bytes:Buffer) {
     const kind=kindSchema.parse(rawKind), actor=session.account.id;
     if(consent!=='true') throw new DomainError(400,'INVALID_INPUT','Confirm permission to use this file for verification.');
@@ -76,7 +117,7 @@ export class DriverDocuments {
         await tx.query('SELECT actor_id FROM managed_driver_vehicles WHERE actor_id=$1 FOR UPDATE',[actor]);
         const ready=await tx.query("UPDATE driver_documents SET state='ready' WHERE id=$1 AND state='uploading' RETURNING id",[row.id]);
         if(!ready.rows.length) throw blocked('The upload was withdrawn.');
-        await tx.query('UPDATE managed_driver_vehicles SET documents_version=documents_version+1 WHERE actor_id=$1',[actor]);
+        await tx.query('UPDATE managed_driver_vehicles SET screening=NULL,documents_version=documents_version+1 WHERE actor_id=$1',[actor]);
       });
     } catch(error) {
       await this.db.query("UPDATE driver_documents SET state='removing' WHERE id=$1 AND state='uploading'",[row.id]);
@@ -95,7 +136,7 @@ export class DriverDocuments {
     await this.db.transaction(async tx=>{
       await tx.query('SELECT actor_id FROM managed_driver_vehicles WHERE actor_id=$1 FOR UPDATE',[row.actor_id]);
       const changed=await tx.query("UPDATE driver_documents SET state='removing' WHERE id=$1 AND state IN ('ready','uploading') RETURNING id",[id]);
-      if(changed.rows.length) await tx.query('UPDATE managed_driver_vehicles SET documents_version=documents_version+1 WHERE actor_id=$1',[row.actor_id]);
+      if(changed.rows.length) await tx.query('UPDATE managed_driver_vehicles SET screening=NULL,documents_version=documents_version+1 WHERE actor_id=$1',[row.actor_id]);
     });
     await this.storage(session,row,'DELETE');
     await this.db.query("UPDATE driver_documents SET state='removed' WHERE id=$1 AND state='removing'",[id]);

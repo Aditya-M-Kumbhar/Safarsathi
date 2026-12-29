@@ -1,3 +1,4 @@
+import {Directory} from './operations.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
@@ -85,7 +86,7 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
   const status=useQuery({queryKey:['billing-status',user?.id],queryFn:()=>api<BillingStatus>('billing/status'),enabled:!!user&&!!data.managed,initialData:data.billing??undefined,refetchInterval:query=>query.state.data?.subscription&&!['cancelled','completed','expired'].includes(query.state.data.subscription.state)&&!query.state.data.entitled?5000:false});
   const receipts=useQuery({queryKey:['billing-receipts',user?.id],queryFn:()=>api<BillingReceipt[]>('billing/receipts'),enabled:!!user&&!!data.managed});
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[accepted,setAccepted]=useState(false);
-  const [method,setMethod]=useState<'upi'|'autopay'>('upi'),[community,setCommunity]=useState('');
+  const [method,setMethod]=useState<'upi'|'autopay'>('upi');
   useEffect(()=>{if(status.data?.entitled&&!data.billing?.entitled)void client.invalidateQueries({queryKey:['bootstrap']});},[status.data?.entitled,data.billing?.entitled,client]);
   if(!user)return <Navigate to="/auth?next=%2Fsubscription" replace/>;
   if(!data.managed)return <Pricing/>;
@@ -103,7 +104,7 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
     setBusy(true);setError('');setNote('');
     try{
       await loadCheckout();
-      const checkout=await api<BillingCheckout>('billing/checkout',{accepted:true,method:selectedMethod,communityId:community||null});
+      const checkout=await api<BillingCheckout>('billing/checkout',{accepted:true,method:selectedMethod,communityId:null});
       const instance=new checkoutWindow.Razorpay!({key:checkout.keyId,...(checkout.orderId?{order_id:checkout.orderId,config:{display:{blocks:{upi:{name:'Pay by UPI',instruments:[{method:'upi'}]}},sequence:['block.upi'],preferences:{show_default_blocks:false}}}}:{subscription_id:checkout.subscriptionId}),name:'RideNSync',description:checkout.orderId?'40-day membership':'₹30 monthly membership',
         image:'/ridensync-icon.png',theme:{color:'#17134f'},modal:{ondismiss:()=>{setBusy(false);void status.refetch();}},
         handler:response=>{setNote('Checking your payment with Razorpay…');void update('refresh',response).then(result=>setNote(result?.entitled?'Your membership is active.':'We’re waiting for the confirmed payment. Refresh your payment status in a moment.'));}});
@@ -115,7 +116,7 @@ export function SubscriptionPage({data}:{data:Bootstrap}){
     <MembershipDescription/>{billing?.entitled&&<p className="membership-active"><CheckCircle size={20}/> {user.owner?'Administrator access':`Active until ${billing.paidUntil?date(billing.paidUntil):'renewal'}`}</p>}
     {!billing?.enabled&&<p>RideNSync is currently free. New subscriptions are unavailable.</p>}
     {billing?.subscription&&<p>Subscription status: {billing.subscription.cancellationRequested?'Cancellation requested':billing.subscription.state}</p>}
-    {billing?.enabled&&billing.paymentMode==='both'&&<label>Payment method<select value={method} onChange={event=>{setMethod(event.target.value as 'upi'|'autopay');setAccepted(false);}}><option value="upi">One-time UPI · 40 days</option><option value="autopay">AutoPay · monthly</option></select></label>}{canStart&&<><p>{selectedMethod==='upi'?'Pay ₹30 once for 40 days of access. Renew when you are ready.':'Pay ₹30 monthly with automatic renewal.'}</p>{data.communities.some(group=>group.status==='approved')&&<label>Support a community<select value={community} onChange={event=>setCommunity(event.target.value)}><option value="">No community</option>{data.communities.filter(group=>group.status==='approved').map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select><small>10% of this community-attributed payment supports its administrator, subject to applicable tax.</small></label>}<label className="membership-consent"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> {selectedMethod==='upi'?'I agree to a one-time ₹30 payment and the cancellation and refund terms.':'I authorise ₹30 monthly renewals and agree to the cancellation and refund terms.'}</label><button className="primary wide" disabled={busy||!accepted} onClick={()=>void start()}><CreditCard size={20}/> {busy?'Opening checkout…':'Continue to secure payment'}</button></>}
+    {billing?.enabled&&billing.paymentMode==='both'&&<label>Payment method<select value={method} onChange={event=>{setMethod(event.target.value as 'upi'|'autopay');setAccepted(false);}}><option value="upi">One-time UPI · 40 days</option><option value="autopay">AutoPay · monthly</option></select></label>}{canStart&&<><p>{selectedMethod==='upi'?'Pay ₹30 once for 40 days of access. Renew when you are ready.':'Pay ₹30 monthly with automatic renewal.'}</p><small>Your fee is allocated by completed rides in the previous 30 days. General rides and periods without rides are shared equally across approved communities.</small><label className="membership-consent"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/> {selectedMethod==='upi'?'I agree to a one-time ₹30 payment and the cancellation and refund terms.':'I authorise ₹30 monthly renewals and agree to the cancellation and refund terms.'}</label><button className="primary wide" disabled={busy||!accepted} onClick={()=>void start()}><CreditCard size={20}/> {busy?'Opening checkout…':'Continue to secure payment'}</button></>}
     {billing?.enabled&&!billing.subscription&&<button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>}{billing?.subscription&&<div className="row-actions"><button className="secondary" disabled={busy} onClick={()=>void update('refresh')}>Refresh payment status</button>
       {!billing.subscription.cancellationRequested&&!['cancelled','completed','expired'].includes(billing.subscription.state)&&<button className="secondary" disabled={busy} onClick={()=>{if(window.confirm('Cancel future membership renewals?'))void update('cancel');}}>Cancel renewal</button>}</div>}
     {note&&<p role="status">{note}</p>}<Failure value={error||status.error?.message}/>{resume&&billing?.entitled?<Link className="primary wide" to={resume.returnTo} state={resume.returnState}>Continue to your ride <ArrowRight size={18}/></Link>:<Link className="text-link" to="/">Return to RideNSync</Link>}
@@ -130,6 +131,7 @@ export function ReceiptPage({data}:{data:Bootstrap}){
 }
 
 export function OwnerAdmin({data}:{data:Bootstrap}){
+  const {pathname}=useLocation();
   const client=useQueryClient();const [busy,setBusy]=useState(false),[error,setError]=useState('');
   if(!data.actor)return <Navigate to="/auth?next=%2Fadmin" replace/>;
   if(!data.actor.owner)return <><PageTitle title="Administration" description="This workspace is restricted to RideNSync administrators."/><Link to="/">Return home</Link></>;
@@ -140,13 +142,23 @@ export function OwnerAdmin({data}:{data:Bootstrap}){
     catch(failure){setError((failure as Error).message);}finally{setBusy(false);}
   }
   return <><PageTitle title="Administration" description="Manage RideNSync operations and membership billing."/>
-    <div className="admin-overview"><Link className="panel admin-nav-card" to="/admin/safety"><h2>Safety reports</h2><p>Review concerns, evidence and driver access.</p><span className="text-link">Open safety queue →</span></Link><Link className="panel admin-nav-card" to="/admin/trips"><h2>Drivers and vehicles</h2><p>Review documents and manage ride operations.</p><span className="text-link">Open operations →</span></Link></div>
+    {pathname!=='/admin'&&<Link className="text-link" to="/admin">← All operations</Link>}
+    {pathname==='/admin'&&<div className="community-grid section-space">{[
+      ['drivers','Drivers and vehicles','Inspect documents, review screening flags and decide applications.'],
+      ['communities','Community administration','Manage members, administrators, elections and payouts.'],
+      ['safety','Safety reports','Investigate concerns and manage driver access.'],
+      ['trips','Ride operations','Manage meeting points and marketplace access.'],
+      ['billing','Subscription payments','Manage payment methods and renewals.'],
+      ['email','Messages','Compose email and check delivery capacity.']
+    ].map(([path,title,detail],i)=><Link key={path} className="panel ops-card" to={'/admin/'+path}><small>0{i+1}　↗</small><h2>{title}</h2><p>{detail}</p></Link>)}</div>}
+    {pathname==='/admin/communities'&&<Directory actor={data.actor.id}/>}
+    {pathname==='/admin/billing'&&
     <section className="panel form-panel section-space"><h2>Subscription payments</h2><label>Payment methods<select disabled={busy} value={billing?.paymentMode??'autopay'} onChange={async event=>{setBusy(true);setError('');try{await api('billing/methods',{mode:event.target.value});await client.invalidateQueries();}catch(failure){setError((failure as Error).message);}finally{setBusy(false);}}}><option value="upi">One-time UPI only</option><option value="autopay">AutoPay only</option><option value="both">UPI and AutoPay</option></select></label><p>{billing?.enabled?'Enabled for the marketplace':'Disabled — rides remain free to access'}</p>
       {!billing?.admin?.configured&&<p>Configure the live Razorpay keys and webhook secret to enable billing.</p>}
       <p>When enabled, members need a paid membership to publish or request new rides. Disabling payments stops new checkouts and queues cancellation of existing renewals.</p>
       {!!billing?.admin?.pendingCancellations&&<p role="status">Renewal cancellations pending: {billing.admin.pendingCancellations}</p>}
       <button className="primary" disabled={busy||!billing?.admin?.canManage||(!billing.enabled&&!billing.admin.configured)} onClick={()=>void toggle()}>{billing?.enabled?'Disable payments':'Enable payments'}</button><Failure value={error}/>
-    </section>
-    <Link className="panel admin-nav-card section-space" to="/communities"><h2>Community administration</h2><p>Review members, appoint administrators and manage elections and payouts.</p></Link><AdminEmail actor={data.actor.id}/>
+    </section>}
+    {pathname==='/admin/email'&&<AdminEmail actor={data.actor.id}/>}
     </>;
 }

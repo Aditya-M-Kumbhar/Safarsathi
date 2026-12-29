@@ -8,7 +8,7 @@ export const minorAmount = z.number().int().min(0).max(maxMinor);
 export const contributionInput = z.object({ currency:z.string().refine(value => currencies.includes(value)),
   costMinor:minorAmount.optional(), seatMinor:minorAmount }).strict();
 
-export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
+export const vehicleInput = z.object({ licenceName:z.string().trim().min(2).max(120).optional(), vehicle: z.string().trim().min(3).max(80),
   plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
   registrationRegion:z.string().trim().toUpperCase().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/).default('IN'),
   seats: z.number().int().min(1).max(6),vehicleType:z.enum(['car','motorcycle']).optional() }).strict();
@@ -52,6 +52,7 @@ export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accura
 
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
+  licence_name?:string|null; stage_one_passed?:boolean;
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
   driver_suspended?:boolean; documents_version?:number; valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
 }

@@ -1,5 +1,13 @@
 # RideNSync implementation status
 
+## Administration and routing • local changes
+
+Apply migrations 029 and 030 in order after 028 before deploying the new API. The platform owner dashboard at `/admin` links to the driver directory, communities, safety, ride operations, billing and email. Community owners use `/communities/:id/admin`. See [administration rollout](docs/runbooks/administration.md) for assumptions, runtime dependencies and limitations.
+
+Fixture evidence covers private membership review, access removal, payment allocation, withholding settings, restricted bank access, elections, document revision changes, simulated screening outcomes and Valhalla ranking. Local mobile-width Chrome checks used simulated API responses. Live OCR and face performance, payout reconciliation, route accuracy, pilot access and production rollout remain unverified.
+
+Stage 1 is opt-in and advisory. Only a current pass produces a driver notification. Only platform owners can make the final decision. Local tests used a simulated comparator and delivery queue. No live model accuracy, real push delivery or Google Maps parity has been established.
+
 ## Current checkpoint
 
 On 15 December 2026, the hosted pilot was reachable and the ride marketplace was open. The [README’s documentation section](README.md#website-guide) covers dated discovery, driver-selected points, later vehicle review, optional contact sharing, route-segment reservations, physical pickup and drop-off, privacy controls, and test evidence through migration 010. The latest verified [CI run](https://github.com/Aditya-M-Kumbhar/Safarsathi/actions/runs/49478638343) includes disposable PostgreSQL, browser tests, and a Docker smoke test. The [requirements ledger](docs/requirements.csv) still tracks unmet release requirements.

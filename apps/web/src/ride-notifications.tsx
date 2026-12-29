@@ -8,6 +8,7 @@ import { api } from './api.ts';
 export type RideNotification = {event_id:string;kind:string;target_id:string;created_at:string;read_at:string|null};
 
 export const notificationText: Record<string,string> = {
+  ManagedDriverStageOnePassed:'Stage 1 passed. Your driver application is awaiting final administrator review in Stage 2.',
   PassengerRequestOpened:'A passenger requested a seat',
   BookingConfirmed:'A booking was confirmed',
   BookingCancelled:'A booking was cancelled',
@@ -33,11 +34,13 @@ export const notificationText: Record<string,string> = {
 };
 
 export function notificationDestination(item:RideNotification) {
+  if(item.kind==='ManagedDriverStageOnePassed')return '/driver';
   if(item.kind==='ManagedRideAlertFound')return '/find?alert='+item.target_id;
   if(item.kind==='ManagedRideAlertExpired')return '/find?notice=alert-expired&renew='+item.target_id;
   return '/trip/'+item.target_id+(item.kind==='ManagedRideChatMessage'?'/chat':'');
 }
 export function notificationAction(item:RideNotification) {
+  if(item.kind==='ManagedDriverStageOnePassed')return 'View application';
   return item.kind==='ManagedRideChatMessage'?'Open chat':item.kind==='ManagedRideAlertFound'?'View matching rides':item.kind==='ManagedRideAlertExpired'?'Search again':'Open ride';
 }
 
@@ -208,7 +211,7 @@ export function RideAlerts({ actor }: { actor:string }) {
     const previous=seen.current;
     const known=new Set([...(previous || []),...remembered]);
     const fresh=notifications.data.filter(item=>item.kind.startsWith('Managed') && !item.read_at && !known.has(item.event_id)&&
-      (!!previous||!!remembered.length||item.kind.startsWith('ManagedRideAlert')));
+      (!!previous||!!remembered.length||item.kind==='ManagedDriverStageOnePassed'||item.kind.startsWith('ManagedRideAlert')));
     for (const item of notifications.data) known.add(item.event_id);
     seen.current=new Set([...known].slice(-100));
     try { localStorage.setItem(key,JSON.stringify([...seen.current])); } catch { /* Storage is optional. */ }

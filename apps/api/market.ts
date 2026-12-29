@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { type Actor, type Ride, rideInput, searchInput, communityInput } from '../../packages/contracts/index.ts';
 import { places, fixtureEdges, passenger, driver, community } from '../../packages/test-fixtures/index.ts';
@@ -99,13 +99,26 @@ export class Market {
   }
 
   async communities(actorId?: string) {
-    return (await this.db.query(`SELECT c.*, m.role, m.status FROM communities c
+    return (await this.db.query(`SELECT c.id,c.name,c.category,c.description, m.role, m.status FROM communities c
       LEFT JOIN memberships m ON m.community_id=c.id AND m.actor_id=$1 ORDER BY c.name`, [actorId || null])).rows;
+  }
+
+  private proofKey(){return createHmac('sha256',this.inviteKey).update('community-proof-v1').digest();}
+  async proof(actor:Actor,id:string,member:string){
+    if(!actor.owner)await this.requireRole(this.db,actor.id,id,['owner','administrator','moderator']);
+    const row=(await this.db.query<{sealed:string}>('SELECT sealed FROM community_proofs WHERE community_id=$1 AND actor_id=$2',[id,member])).rows[0];
+    if(!row)return null;
+    const data=Buffer.from(row.sealed,'base64');
+    const cipher=createDecipheriv('aes-256-gcm',this.proofKey(),data.subarray(0,12));
+    cipher.setAAD(Buffer.from(id+member));
+    cipher.setAuthTag(data.subarray(-16));
+    await this.db.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actor.id,'membership_proof_read',member,id]);
+    return JSON.parse(Buffer.concat([cipher.update(data.subarray(12,-16)),cipher.final()]).toString());
   }
 
   async members(actorId: string, communityId: string, platformOwner=false) {
     if(!platformOwner)await this.requireRole(this.db, actorId, communityId, ['owner','administrator','moderator']);
-    return (await this.db.query(`SELECT p.id,p.name,m.status,m.role FROM memberships m JOIN people p ON p.id=m.actor_id
+    return (await this.db.query(`SELECT p.id,p.name,m.status,m.role,EXISTS(SELECT FROM community_proofs f WHERE f.community_id=m.community_id AND f.actor_id=m.actor_id) AS proof FROM memberships m JOIN people p ON p.id=m.actor_id
       WHERE m.community_id=$1 ORDER BY p.name`, [communityId])).rows;
   }
 
@@ -154,15 +167,21 @@ export class Market {
         case 'community/approve':
         case 'community/reject':
         case 'community/invite': {
-          const fields = z.object({ id: z.uuid(), member: z.uuid().optional(), uses: z.number().int().min(1).max(20).optional() }).strict().parse(payload);
+          const fields = z.object({ proof:z.object({code:z.string().trim().max(100),image:z.string().max(700000).regex(/^(?:data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*)?$/)}).refine(x=>x.code||x.image).optional(), id: z.uuid(), member: z.uuid().optional(), uses: z.number().int().min(1).max(20).optional() }).strict().parse(payload);
           const id = fields.id;
           if (!(await tx.query('SELECT 1 FROM communities WHERE id=$1', [id])).rows.length) missing();
           if (action === 'community/join') {
             if ((await this.member(tx, actor.id, id))?.status === 'suspended') denied();
-            await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','pending') ON CONFLICT DO NOTHING", [id, actor.id]);
+            const added=await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','pending') ON CONFLICT DO NOTHING RETURNING actor_id", [id, actor.id]);
+            if(fields.proof&&added.rows.length){
+              const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',this.proofKey(),iv);
+              cipher.setAAD(Buffer.from(id+actor.id));
+              const sealed=Buffer.concat([iv,cipher.update(JSON.stringify(fields.proof)),cipher.final(),cipher.getAuthTag()]);
+              await tx.query('INSERT INTO community_proofs(community_id,actor_id,sealed) VALUES($1,$2,$3)',[id,actor.id,sealed.toString('base64')]);
+            }
             return { id };
           }
-          await this.requireRole(tx, actor.id, id, action === 'community/invite' ? ['owner','administrator'] : ['owner','administrator','moderator']);
+          if(!actor.owner||action==='community/invite')await this.requireRole(tx, actor.id, id, action === 'community/invite' ? ['owner','administrator'] : ['owner','administrator','moderator']);
           if (action === 'community/approve' || action === 'community/reject') {
             if (!fields.member) invalid('Choose a membership request.');
             const sql = action === 'community/approve'
@@ -259,7 +278,7 @@ export class Market {
   private async updateMembership(db: DatabaseQuery, actor: Actor, action: string,
     fields: { id: string; member: string; role?: 'member' | 'moderator' | 'administrator' }) {
     const { id, member, role } = fields;
-    await this.requireRole(db, actor.id, id, ['owner']);
+    if(!actor.owner||!['community/suspend','community/restore'].includes(action))await this.requireRole(db, actor.id, id, ['owner']);
     const target = await this.member(db, member, id);
     if (actor.id === member || !target || target.role === 'owner') denied();
     if (action === 'community/transfer-owner') {

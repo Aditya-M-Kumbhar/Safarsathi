@@ -307,6 +307,13 @@ class Api {
   @Post('managed/contact') saveManagedContact(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.saveContact(await actor(req),req.body); });
   }
+  @Post('managed/compare') compareDocuments(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{
+      z.object({consent:z.literal(true)}).parse(req.body);
+      const session=await documentSession(req);
+      return documents!.compare(session);
+    });
+  }
   @Get('managed/verification-queue') vehicleQueue(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.queue(await actor(req)); });
   }
@@ -411,8 +418,18 @@ class Api {
   @Get('rides/:id') ride(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.viewRide((await actor(req)).id, z.uuid().parse(req.params.id)));
   }
+  @Get('communities/:id/proofs/:member') proof(@Req() req:Request,@Res() res:Response){
+    res.set('Cache-Control','no-store');
+    return handle(res,async()=>market.proof(await actor(req),z.uuid().parse(req.params.id),z.uuid().parse(req.params.member)));
+  }
   @Get('communities/:id/members') members(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {const account=await actor(req);return market.members(account.id,z.uuid().parse(req.params.id),!!account.owner);});
+  }
+  @Get('admin/communities/:id/bank/:member') payoutDetails(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>communityOperations.bank(await actor(req),z.uuid().parse(req.params.id),z.uuid().parse(req.params.member)));
+  }
+  @Get('admin/communities') directory(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>communityOperations.directory(await actor(req)));
   }
   @Get('communities/:id/operations') communityOperations(@Req() req: Request,@Res() res: Response){
     return handle(res,async()=>{requireManaged();return communityOperations.read(await actor(req),z.uuid().parse(req.params.id));});
@@ -505,6 +522,8 @@ class Api {
         });
       }
       if (!['community','invite','road-draft'].includes(String(req.params.domain))) requireFixtureTrips();
+      if(identity&&req.params.domain==='community'&&req.params.action==='join'&&!req.body?.proof)
+        throw new DomainError(400,'INVALID_INPUT','Attach a membership code or image.');
       return market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
         req.params.domain + '/' + req.params.action, req.body);
     });
@@ -557,6 +576,7 @@ server.post('/api/v1/managed/documents/upload',express.raw({type:'application/oc
 server.post('/api/v1/safety/reports/:id/evidence',express.raw({type:'application/octet-stream',limit:'5mb'}),(req,res)=>{
   void handle(res,async()=>evidence!.upload(await documentSession(req),z.uuid().parse(req.params.id),req.body));
 });
+server.use('/api/v1/commands/community/join',express.json({limit:'700kb'}));
 server.use(express.json({ limit: '24kb' }));
 server.use((error: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
   if (!error.status) return next(error);

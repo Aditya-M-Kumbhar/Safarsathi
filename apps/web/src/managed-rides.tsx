@@ -290,7 +290,7 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
         onClick={() => void searchDay(0)}>Show all rides for this date</button>}
       <Link className="text-link" to="/journey">Journey planner</Link>
       <Link className="text-link" to="/about-us">About us</Link>
-      {data.actor?.owner&&<Link className="text-link" to="/admin">Administration</Link>}
+      {data.actor?.owner&&<Link className="text-link" to="/admin" target="_blank" rel="noopener">Administration</Link>}
       {offer && <Link className="text-link" to="/journey/offer">Save a private journey draft</Link>}
       <Failure value={error || command.failure}/>
     </form>

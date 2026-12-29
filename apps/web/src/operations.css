@@ -1,0 +1,16 @@
+.ops-nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 24px;padding:8px;background:#edf2f7;border-radius:16px}
+.ops-nav a{padding:10px 16px;border-radius:10px;color:#334962;font-weight:650;text-decoration:none;font-size:.92rem}
+.ops-nav a.active,.ops-nav a:hover{background:#102b49;color:white}
+.ops-line{display:grid;grid-template-columns:2fr repeat(3,1fr);align-items:center;gap:14px;padding:18px 12px;border-top:1px solid #dae3ea;text-decoration:none;color:#143253;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ops-line small,.ops-metrics small{display:block;color:#53677e;margin:4px 0}
+a.ops-line:hover{background:#edf5fa;border-radius:12px}
+.ops-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:12px;margin:14px 0}
+.ops-metrics span{background:#f1f6fa;border-radius:12px;padding:15px;font-size:1.2rem;font-weight:700;color:#102b49}
+.ops-metrics small{font-size:.8rem;font-weight:500}
+.ops-card{display:block;text-decoration:none;color:#132f50;border-top:4px solid #dba629}
+.ops-card:hover{box-shadow:0 8px 20px #102b4914}
+.ops-card small{letter-spacing:.08em;color:#53677e}
+.ops-card h2{margin:12px 0 6px}
+.ops-review summary{cursor:pointer;list-style:revert;padding:8px}
+.ops-review[open] summary{border-bottom:1px solid #d9e4eb;margin-bottom:16px}
+@media(max-width:720px){.ops-line{grid-template-columns:1fr 1fr}.ops-nav a{flex:1;text-align:center;padding:10px}.ops-review summary{padding:0}}
