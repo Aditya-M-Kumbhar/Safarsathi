@@ -348,17 +348,20 @@ function rideListStatus(trip:ManagedTrip):keyof typeof rideStatuses {
 }
 
 export function ManagedRideList({ data }: { data: Bootstrap }) {
+  const reroute=useCommand();
   const trips = useQuery({ queryKey: ['managed-mine',data.actor?.id], enabled: !!data.actor,
-    queryFn: () => api<ManagedTrip[]>('managed/my-trips'), refetchInterval: 15000 });
+    queryFn: () => api<(ManagedTrip&{advice?:{label:string;gain:number;metres:number}})[]>('managed/my-trips'), refetchInterval: 15000 });
   if (!data.actor) return <SignIn/>;
   return <><PageTitle title="My rides" description="Manage trips and seat requests." action={<Link className="primary" to="/offer/new">Offer a ride</Link>}/>
     <Failure value={trips.error?.message}/>
     {trips.isPending && <BrandLoading label="Loading rides…"/>}
     {trips.data?.length === 0 && <p>Your published rides and seat requests will appear here.</p>}
-    <div className="list-stack">{trips.data?.map(trip => {
+    <Failure value={reroute.failure}/><div className="list-stack">{trips.data?.map(trip => {
       const status=rideListStatus(trip);
       const {label,Icon}=rideStatuses[status];
-      return <div className="my-ride-entry" key={trip.id}><Link className="ride-row my-ride-row" to={'/trip/' + trip.id}>
+      return <div className="my-ride-entry" key={trip.id}>{trip.is_driver&&trip.advice&&<section className="notice"><strong>{trip.advice.label} · +{trip.advice.gain} potential riders</strong>
+          <p>{(trip.advice.metres/1000).toFixed(1)} km · Same estimated arrival minute ({new Date(trip.arrival).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}). Based on active ride searches. No guaranteed bookings.</p>
+          <button className="secondary" disabled={reroute.busy} onClick={()=>{if(window.confirm('Switch this ride to the suggested route?'))void reroute.run('managed/switch-route',{id:trip.id});}}>Switch route</button></section>}<Link className="ride-row my-ride-row" to={'/trip/' + trip.id}>
         <div className="my-ride-main"><h3>{trip.pickup} → {trip.dropoff}</h3><p>{browserDate(trip.departure)} · {seatPrice(trip.fare_minor ?? 0,trip.currency || 'INR')}</p></div>
         <div className="my-ride-statuses">
           <span className={`ride-status ride-status-${status}`}><Icon size={16} aria-hidden="true"/>{label}</span>

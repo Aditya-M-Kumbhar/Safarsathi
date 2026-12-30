@@ -56,14 +56,22 @@ export function registrationCheck(plate:string,vehicle:string,lines:Line[]):Resu
   if(plates.size!==1||clean(plate).length<4)return 'uncertain';
   if(!plates.has(clean(plate)))return 'flag';
   if(models.size!==1||makes.size>1)return 'uncertain';
-  const model=[...models][0],make=[...makes][0];
-  const entered=clean(vehicle.replace(/\b(white|black|grey|gray|red|blue|silver|green|yellow|brown|orange)\s*$/i,''));
-  if(!entered||model.length<2)return 'uncertain';
-  if(make){
-    if(!entered.startsWith(make))return 'uncertain';
-    return entered===make+model||entered===model?'match':'flag';
-  }
-  return entered===model&&model.length>=5?'match':'uncertain';
+  const normalizeMake=(v:string)=>v.replace(/(?:MOTORSPASSENGERVEHICLES(?:LIMITED|LTD)|MOTORSLIMITED|MOTORSLTD|MOTORS|LIMITED|LTD)$/,'');
+  const make=normalizeMake([...makes][0]??'');
+  const words=(v:string):string[]=>v.toUpperCase().match(/[A-Z0-9]+/g)??[];
+  const entered=words(vehicle.replace(/\b(white|black|grey|gray|red|blue|silver|green|yellow|brown|orange)\s*$/i,''));
+  if(!entered.length)return 'uncertain';
+  const readable=lines.filter(l=>l.confidence>=85).map(l=>l.text.match(/^\s*(?:maker['’]?s?\s+(?:class|model)|model(?:\s+name)?|make\s*\/\s*model|vehicle\s+model)\s*[:.-]?\s*(.+)$/i)?.[1]).find(Boolean);
+  if(!readable)return 'uncertain';
+  const parts=words(readable);
+  const prefix=(tokens:string[],target:string)=>tokens.some((_,i)=>tokens.slice(0,i+1).join('')===target);
+  if(make&&!prefix(entered,make))return 'uncertain';
+  const full=entered.join('');
+  if(make&&full===make)return 'uncertain';
+  if(!make&&entered.length<2)return 'uncertain';
+  const printed=make&&!prefix(parts,make)?[make,...parts]:parts;
+  if(prefix(printed,full))return 'match';
+  return make&&parts.length?'flag':'uncertain';
 }
 
 export async function screen(name:string,licence:Buffer,photo:Buffer,rc?:{bytes:Buffer;plate:string;vehicle:string}):Promise<Screening>{
@@ -72,7 +80,7 @@ export async function screen(name:string,licence:Buffer,photo:Buffer,rc?:{bytes:
   if(!python)return {passed:false,detail:'Manual review · Automated comparison is offline.'};
   const result=await new Promise<string>((resolve,reject)=>{
     const proc=execFile(python,['-I',fileURLToPath(new URL('./screening.py',import.meta.url))],
-      {timeout:85000,maxBuffer:65536,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,OMP_THREAD_LIMIT:'1',OPENBLAS_NUM_THREADS:'1'}},
+      {timeout:145000,maxBuffer:65536,windowsHide:true,env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,OMP_THREAD_LIMIT:'1',OPENBLAS_NUM_THREADS:'1'}},
       (err,out)=>err?reject(err):resolve(out));
     proc.stdin?.on('error',reject);
     proc.stdin?.end(JSON.stringify([licence.toString('base64'),photo.toString('base64'),...(rc?[rc.bytes.toString('base64')]:[])]));

@@ -52,12 +52,39 @@ def face(image):
     return face_recognition.face_encodings(pixels, boxes, num_jitters=1)[0], None
 
 
+def registration(encoded):
+    raw = base64.b64decode(encoded, validate=True)
+    if not raw.startswith(b"%PDF-"):
+        return list(lines(read(encoded)))
+    import pypdfium2 as pdf
+    results = []
+    with pdf.PdfDocument(raw) as document:
+        if not 1 <= len(document) <= 4:
+            return []
+        for index in range(len(document)):
+            page = document[index]
+            scale = min(4, 2400 / max(page.get_size()))
+            bitmap = page.render(scale=scale)
+            image = bitmap.to_pil().convert("RGB")
+            bitmap.close()
+            page.close()
+            results.extend(lines(image))
+            if len(document) == 1:
+                w, h = image.size
+                for box in ((0, 0, w, h // 2), (0, h // 2, w, h)) if h >= w else ((0, 0, w // 2, h), (w // 2, 0, w, h)):
+                    results.extend(lines(image.crop(box)))
+    return results
+
+
 inputs = json.load(sys.stdin)
 licence, photo = map(read, inputs[:2])
 observations = list(lines(licence))
 a, first = face(licence)
 b, second = face(photo)
 distance = None if first or second else float(np.linalg.norm(a - b))
-rc = list(lines(read(inputs[2]))) if len(inputs) == 3 else []
+try:
+    rc = registration(inputs[2]) if len(inputs) == 3 else []
+except Exception:
+    rc = []
 print(json.dumps({"registration": rc, "lines": observations, "distance": distance,
                   "issue": first or second or ("duplicate" if distance < 0.01 else None)}))

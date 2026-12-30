@@ -24,5 +24,6 @@ export interface RoadRoute {
   lines: Point[][];
 }
 export interface RoutingPort {
+  alternative?(route:RoadRoute):RoadRoute|undefined;
   route(points: Point[], mode: 'drive' | 'walk'): Promise<RoadRoute | null>;
 }

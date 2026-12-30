@@ -1,3 +1,4 @@
+import {plan,demand} from './route-advice.ts';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
@@ -230,7 +231,10 @@ export class ManagedTrips {
   }
 
   async mine(actor: Actor) {
-    return (await this.db.query(`SELECT ${listColumns},t.driver_id=$1 AS is_driver,b.state AS booking_state,b.id AS booking_id
+    return (await this.db.query(`SELECT ${listColumns},t.driver_id=$1 AS is_driver,
+      (SELECT json_build_object('label',a.label,'gain',a.gain,'metres',a.alternative->'metres') FROM route_advice a
+       WHERE a.trip_id=t.id AND t.driver_id=$1 AND t.state='published' AND t.departure>now() AND a.gain>0
+       AND a.checked_at>now()-interval '2 minutes' AND NOT EXISTS(SELECT FROM managed_trip_bookings WHERE trip_id=t.id)) AS advice,b.state AS booking_state,b.id AS booking_id
       ${labels} LEFT JOIN managed_trip_bookings b ON b.trip_id=t.id AND b.passenger_id=$1
       WHERE t.driver_id=$1 OR b.id IS NOT NULL ORDER BY t.departure DESC,t.id LIMIT 60`, [actor.id])).rows;
   }
@@ -352,7 +356,7 @@ export class ManagedTrips {
     if (value.country && (!withinCountryExtent(value.country,pickup) || !withinCountryExtent(value.country,dropoff)))
       throw blocked('Choose pickup and drop-off locations within the selected country.');
     if (pickup.every((item,index) => item === dropoff[index])) throw blocked('Choose two different locations.');
-    const route = await this.router(actor.id).route([pickup,dropoff],'drive');
+    const {route,other,label}=await plan(this.db,this.router(actor.id),pickup,dropoff,departure);
     if (!route || route.metres < 1 || route.metres > maxRoadMetres || route.seconds < 1 || route.seconds > maxRoadSeconds)
       throw blocked('A supported road route could not be found.');
     const arrival = new Date(departure.getTime()+route.seconds*1000);
@@ -375,12 +379,35 @@ export class ManagedTrips {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [id,actor.id,vehicle.revision,pickupId,dropoffId,departure,arrival,value.seats,JSON.stringify(route),value.community,
         contribution.currency,contribution.costMinor ?? 0,contribution.seatMinor,country]);
+      if(other)await tx.query('INSERT INTO route_advice(trip_id,alternative,label) VALUES($1,$2,$3)',[id,JSON.stringify(other),label]);
       await enqueueRideAlertScan(tx,id);
       return { id };
     });
   }
 
   async command(tx: DatabaseQuery, actor: Actor, action: string, payload: unknown) {
+    if(action==='switch-route'){
+      const {id}=z.object({id:z.uuid()}).strict().parse(payload);
+      await this.checkOpen(tx);
+      const trip=await this.trip(tx,id);
+      if(trip.driver_id!==actor.id)throw forbidden();
+      await this.accessCommunity(tx,actor.id,trip.community_id);
+      const option=(await tx.query<{alternative:RoadRoute}>('SELECT alternative FROM route_advice WHERE trip_id=$1 AND gain>0 FOR UPDATE',[id])).rows[0];
+      if(!option||trip.state!=='published'||trip.departure<=await databaseTime(tx)||
+        (await tx.query('SELECT 1 FROM managed_trip_bookings WHERE trip_id=$1',[id])).rows.length||
+        await demand(tx,{...trip,trip_id:id,alternative:option.alternative,notified:true,country_code:typeof trip.country_code==='string'?trip.country_code:null})<=0)
+        throw blocked('The route suggestion is no longer available.');
+      const arrival=new Date(+trip.departure+option.alternative.seconds*1000);
+      if(Math.floor(+arrival/60000)!==Math.floor(+trip.arrival/60000))throw blocked('Arrival changed.');
+      await this.checkOverlap(tx,actor.id,trip.departure,arrival,id);
+      await this.validVehicle(tx,actor.id,arrival,trip.seats);
+      await this.point(tx,trip.pickup_id,arrival);
+      await this.point(tx,trip.dropoff_id,arrival);
+      await tx.query('UPDATE managed_trips SET route=$2,arrival=$3 WHERE id=$1',[id,JSON.stringify(option.alternative),arrival]);
+      await tx.query('DELETE FROM route_advice WHERE trip_id=$1',[id]);
+      await enqueueRideAlertScan(tx,id);
+      return {id};
+    }
     if (action === 'request') {
       await this.membershipGuard?.(actor,tx);
       const value = z.object({ id: z.uuid(), seats: z.number().int().min(1).max(6), pins:ridePins.optional(),requestedPins:ridePins.optional(),

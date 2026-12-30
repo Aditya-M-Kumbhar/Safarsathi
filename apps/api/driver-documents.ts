@@ -82,7 +82,7 @@ export class DriverDocuments {
         else if(!row.licence_name)result='Manual review · No licence name entered.';
         else {
           const doc=row.rc?await this.file(session,row.rc):null;
-          const rc=doc&&doc.type!=='application/pdf'?{bytes:doc.bytes,plate:row.plate,vehicle:row.vehicle}:undefined;
+          const rc=doc?{bytes:doc.bytes,plate:row.plate,vehicle:row.vehicle}:undefined;
           const outcome=await this.compareImages(row.licence_name,licence.bytes,(await this.file(session,row.photo)).bytes,rc);
           rcResult=rc?outcome.rcResult??'unavailable':'unavailable';
           result=outcome.detail;

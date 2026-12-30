@@ -1,3 +1,4 @@
+import {plan,refreshAdvice,aggregateTraffic} from './route-advice.ts';
 import { CommunityOperations } from './community-operations.ts';
 import 'reflect-metadata';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -84,7 +85,7 @@ if(identity)await email.configureWorker();
 const browserPush = new BrowserPush(db);
 if(identity)await browserPush.initialize();
 if(identity)await billing.initialize();
-const managedTrips = new ManagedTrips(db, market, id => routePortFor(id), config.identity?.inviteKey || key,
+const managedTrips = new ManagedTrips(db, market, id => routePortFor(id,{allowInternalWaypoints:true}), config.identity?.inviteKey || key,
   (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
 if (!identity) await market.seed();
 let closing=false;
@@ -466,10 +467,7 @@ class Api {
       const account = await currentActor(req);
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
       const { origin, destination, country, allowInternational } = roadPreview.parse(req.body);
-      const result = await smartRouterFor(account?.id ?? 'guest:' + bucket).route([origin, destination], 'drive', {
-        expectedCountry: country,
-        allowInternational,
-      });
+      const {route:result}=await plan(db,routePortFor(account?.id??'guest:'+bucket,{expectedCountry:country,allowInternational,allowInternalWaypoints:true}),origin,destination,new Date());
       if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
       return result;
     });
@@ -651,6 +649,8 @@ function flushPush(){
 const pushDispatcher=setInterval(flushPush,3000);
 pushDispatcher.unref();
 const cleanup = setInterval(() => {
+  if(identity)void refreshAdvice(db).catch(()=>console.error('Route advice refresh failed'));
+  if(identity)void aggregateTraffic(db).catch(()=>console.error('Traffic aggregation failed'));
   if(identity)void db.query("DELETE FROM community_chat WHERE created_at<now()-interval '30 days'").catch(()=>console.error(JSON.stringify({operation:'expire_community_chat'})));
   if(identity)void expireRideAlerts(db).catch(()=>console.error(JSON.stringify({operation:'expire_ride_alerts'})));
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")

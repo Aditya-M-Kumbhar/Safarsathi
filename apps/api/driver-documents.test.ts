@@ -112,6 +112,10 @@ test('only a current Stage 1 pass notifies its driver, with no automatic approva
 
 test('RC comparison separates mismatches from unreadable documents',()=>{
   const lines=['Regn. No: MH 12 AB 1234','Maker: Tata','Model: Altroz'].map(text=>({text,confidence:95}));
+  const trim=['Registration No: MH12AB1234','Maker: Tata Motors Passenger Vehicles Limited','Model: Nexon Pure Plus Petrol CNG'].map(text=>({text,confidence:95}));
+  assert.equal(registrationCheck('MH12AB1234','Tata Nexon',trim),'match');
+  assert.equal(registrationCheck('MH12AB1234','Tata Nex',trim),'flag');
+  assert.equal(registrationCheck('MH12AB1234','Tata',trim),'uncertain');
   assert.equal(registrationCheck('MH12-AB-1234','Tata Altroz white',lines),'match');
   assert.equal(registrationCheck('MH12AB1235','Tata Altroz',lines),'flag');
   assert.equal(registrationCheck('MH12AB1234','Tata Tiago',lines),'flag');

@@ -48,7 +48,7 @@ export function DriverVerification({ data }: { data: Bootstrap }) {
     {vehicle.data && <DriverDocumentPanel actor={data.actor.id} canUpload={['pending','approved','rejected'].includes(vehicle.data.state)}/>}
     {vehicle.data?.state==='pending'&&vehicle.data.stage_one_passed&&<p className="notice success" role="status">Stage 1 passed. Stage 2 is awaiting final administrator review.</p>}
     {vehicle.data?.state==='pending'&&!vehicle.data.stage_one_passed&&<section className="panel form-panel section-space"><h2>Optional document comparison</h2>
-      <p>Upload your licence, RC and portrait. With your consent we compare your name, face, registration number and vehicle make and model. PDFs need manual review. An administrator makes the final decision either way.</p>
+      <p>Upload your licence, RC and portrait. With your consent we compare your name, face, registration number and vehicle make and model. Licence PDFs need manual review. RC PDFs support up to four pages. An administrator makes the final decision either way.</p>
       <button className="secondary" onClick={async()=>{try{await api('managed/compare',{consent:true});setNotice('Submitted. You can leave this page.');}catch(e){setNotice((e as Error).message);}}}>I consent and submit for comparison</button><p role="status">{notice}</p></section>}
   </div>;
 }

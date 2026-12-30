@@ -1,5 +1,11 @@
 # RideNSync implementation status
 
+## Route advice and RC PDF support
+
+Migration 033 is needed after 032. Preview and publication compare the default route with a Pune city corridor candidate on northern PCMC to Baramati searches. Heuristic via points and timing tolerances require field validation. A driver can accept a same-minute alternative on a newly published ride with no bookings when more active saved searches match. This does not reroute existing rides retroactively. Only in-memory alternate provider candidates are available outside the corridor. Speed history uses directed corridor medians from at least three probes per sample and three matching days over eight weeks. It does not import vendor traffic or train on user documents.
+
+RC screening renders up to four PDF pages and checks full pages and single-page halves. Synthetic text checks cover model trim suffixes. Test real layouts and resource requirements before relying on this feature.
+
 ## RC checks and reapplication • local only
 
 Apply migration 032 after 031. Stage 1 requires matching RC details as well as licence and portrait. Unsupported documents stay in manual review. Reapplication feedback is private to the driver, preserved across revisions and sent only after an owner decision. No earlier internal audit reasons are exposed. RC parsing has synthetic text coverage only.

@@ -632,3 +632,33 @@ test('ride chat, mutual ratings, private concern evidence and driver suspension 
   await safety.setDriverAccess(ops,report.id,{suspended:false,reason:'Synthetic resolution'});
   assert.equal((await drivers.vehicle(driver.id))?.driver_suspended,false);
 });
+
+test('same-minute route opportunity is driver-only and switching requires driver consent',async()=>{
+  const {refreshAdvice,viaPoints,plan}=await import('./route-advice.ts');
+  const a:Point=[73.8,18.68],b:Point=[74.58,18.15];
+  assert.equal(viaPoints(a,b).length,6);
+  const city=await plan(db,router,a,b,new Date());
+  assert.equal(city.route?.lines[0].length,6);
+  const driver={id:randomUUID(),name:'Synthetic advice driver',verified:false};
+  const rider={id:randomUUID(),name:'Synthetic advice rider',verified:false};
+  for(const item of [driver,rider]){
+    await db.query('INSERT INTO people(id,name) VALUES($1,$2)',[item.id,item.name]);
+    await db.query('INSERT INTO managed_accounts(id) VALUES($1)',[item.id]);
+  }
+  await db.query('UPDATE managed_market_policy SET open=true WHERE singleton');
+  await db.transaction(tx=>drivers.submit(tx,driver,{vehicle:'Synthetic car',plate:'ADV1234',seats:2}));
+  const pickup:Point=[76.1,20.4],dropoff:Point=[76.3,20.4],mid:Point=[76.2,20.48];
+  const departure=future(55);
+  await trips.search(rider,{date:departure.slice(0,10),timeZone:'UTC',seats:1,pins:{pickup:mid,dropoff},remember:true,country:'in',alertLabels:{pickup:'Test via',dropoff:'Test end'}});
+  const option={...router,alternative:(r:import('../../packages/contracts/road.ts').RoadRoute)=>({...r,lines:[[pickup,mid,dropoff]]})};
+  const service=new ManagedTrips(db,market,()=>option,'fixture-key');
+  const {id}=await service.publish(driver,randomUUID(),{pickup:{label:'Test start',point:pickup},dropoff:{label:'Test end',point:dropoff},departure,seats:2,community:null,country:'in'});
+  await refreshAdvice(db);
+  await dispatchNotifications(db,100);
+  assert.ok((await service.mine(driver))[0].advice);
+  assert.ok((await notifications(db,driver.id)).some(r=>r.kind==='ManagedRouteOpportunity'));
+  await assert.rejects(db.transaction(tx=>service.command(tx,rider,'switch-route',{id})),{status:403});
+  await db.transaction(tx=>service.command(tx,driver,'switch-route',{id}));
+  assert.equal((await service.mine(driver))[0].advice,null);
+  assert.deepEqual((await db.query("SELECT route->'lines' AS lines FROM managed_trips WHERE id=$1",[id])).rows[0].lines,[[pickup,mid,dropoff]]);
+});

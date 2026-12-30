@@ -80,6 +80,7 @@ export function postgresRoutePersistence(db: Database, log: (entry: Record<strin
 }
 
 export class SharedRouteCache {
+  readonly alternatives=new WeakMap<RoadRoute,RoadRoute>();
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<RoadRoute | null>>();
   private readonly pendingWrites = new Set<Promise<void>>();
@@ -356,6 +357,7 @@ export class SmartRouter {
   /** Returns a `RoutingPort` bound to a specific actor/caller (for per-actor provider budgets). */
   asPort(options: RouteRequestOptions = {}): RoutingPort {
     return {
+      alternative:route=>this.store.alternatives.get(route),
       route: (points, mode) => this.route(points, mode, options),
     };
   }
@@ -366,7 +368,7 @@ export class SmartRouter {
   }
 
   async route(points: Point[], mode: 'drive' | 'walk', options: RouteRequestOptions = {}): Promise<RoadRoute | null> {
-    if (points.length < 2 || points.length > 4 || points.some(point => !wgs84.safeParse(point).success)) {
+    if (points.length < 2 || points.length > (options.allowInternalWaypoints?6:4) || points.some(point => !wgs84.safeParse(point).success)) {
       return null;
     }
     const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v3').join(',');
@@ -387,6 +389,8 @@ export class SmartRouter {
 
       // Simplify geometry strictly AFTER border validation succeeded on full raw geometry.
       const optimized = simplifyRoute(result.route, mode);
+      const alternative=this.store.alternatives.get(result.route);
+      if(alternative)this.store.alternatives.set(optimized,alternative);
       const l1Ttl = mode === 'walk' ? this.walkTtl : result.trafficAware ? this.trafficTtl : this.driveTtl;
       const l2Ttl = mode === 'walk' ? this.persistentWalkTtl : result.trafficAware ? this.trafficTtl : this.persistentDriveTtl;
       this.store.set(key, optimized, l1Ttl);
@@ -464,6 +468,11 @@ export class SmartRouter {
         }
         const picked = this.pickValid(candidates, origin, destination, options);
         if (picked.valid) {
+          if(mode==='drive'&&points.length===2&&candidates.length>1){
+            const chosen=picked.valid.route;
+            const next=this.pickValid(candidates.filter(c=>c.route!==chosen&&Math.abs(c.route.seconds-chosen.seconds)<60&&c.route.metres<=chosen.metres*1.05),origin,destination,options);
+            if(next.valid)this.store.alternatives.set(chosen,simplifyRoute(next.valid.route,mode));
+          }
           return { route: picked.valid.route, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
         }
         if (picked.rejected) {
