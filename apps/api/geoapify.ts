@@ -24,10 +24,14 @@ export type GeoBudget = { daily: number; guestDaily: number; primaryDaily?: numb
 
 export class Geoapify {
   private running = 0;
-  private primaryPauseUntil = 0;
-  private fallbackPauseUntil = 0;
-  constructor(private readonly db: Database, private readonly key: string, private readonly transport = fetch,
-    private readonly budget: GeoBudget = defaultGeoBudget, private readonly fallbackKey?: string) {}
+  private readonly keys: string[];
+  private readonly pausedUntil: number[];
+  constructor(private readonly db: Database, key: string, private readonly transport = fetch,
+    private readonly budget: GeoBudget = defaultGeoBudget, fallbackKeys: string | string[] = []) {
+    const extras = Array.isArray(fallbackKeys) ? fallbackKeys : fallbackKeys ? [fallbackKeys] : [];
+    this.keys = [key, ...extras];
+    this.pausedUntil = this.keys.map(() => 0);
+  }
 
   private async reserve(actorId: string, cost: number): Promise<number> {
     return this.db.transaction(async tx => {
@@ -59,47 +63,36 @@ export class Geoapify {
   }
 
   private async request(actorId: string, endpoint: string, params: Record<string, string>, cost: number, timeout = 3500) {
-    const now = Date.now();
-    const primaryPaused = now < this.primaryPauseUntil;
-    const fallbackPaused = !this.fallbackKey || now < this.fallbackPauseUntil;
-    if (primaryPaused && fallbackPaused) throw upstreamUnavailable();
+    if (this.pausedUntil.every(until => Date.now() < until)) throw upstreamUnavailable();
     if (this.running >= 3) throw quota();
     this.running++;
     try {
       const dayUsed = await this.reserve(actorId, cost);
-      const primaryLimit = this.budget.primaryDaily ?? defaultGeoBudget.primaryDaily;
-      const useFallbackFirst = Boolean(this.fallbackKey) && (dayUsed > primaryLimit || primaryPaused);
-      let usingFallback = useFallbackFirst;
-      let reply: Response;
-      try {
-        reply = await this.fetchWithKey(usingFallback ? this.fallbackKey! : this.key, endpoint, params, timeout);
-      } catch {
-        if (usingFallback) this.fallbackPauseUntil = Date.now() + 5000;
-        else this.primaryPauseUntil = Date.now() + 5000;
-        throw upstreamUnavailable();
-      }
-      if (!usingFallback && this.fallbackKey && [401, 402, 403, 429].includes(reply.status)) {
-        this.primaryPauseUntil = Date.now() + (reply.status === 429 ? 30000 : 300000);
-        if (Date.now() >= this.fallbackPauseUntil) {
-          usingFallback = true;
-          try {
-            reply = await this.fetchWithKey(this.fallbackKey, endpoint, params, timeout);
-          } catch {
-            this.fallbackPauseUntil = Date.now() + 5000;
-            throw upstreamUnavailable();
-          }
+      const perKeyLimit = this.budget.primaryDaily ?? defaultGeoBudget.primaryDaily;
+      const startIndex = Math.min(this.keys.length - 1, Math.floor(Math.max(0, dayUsed - 1) / perKeyLimit));
+      for (let i = startIndex; i < this.keys.length; i++) {
+        if (Date.now() < this.pausedUntil[i]) continue;
+        let reply: Response;
+        try {
+          reply = await this.fetchWithKey(this.keys[i], endpoint, params, timeout);
+        } catch {
+          this.pausedUntil[i] = Date.now() + 5000;
+          throw upstreamUnavailable();
         }
+        if ([401, 402, 403, 429].includes(reply.status)) {
+          this.pausedUntil[i] = Date.now() + (reply.status === 429 ? 30000 : 300000);
+          continue;
+        }
+        if (reply.status === 400 || reply.status === 404 || reply.status === 422) {
+          if (endpoint === '/v1/routing') return null;
+        }
+        if (!reply.ok) {
+          this.pausedUntil[i] = Date.now() + 5000;
+          throw upstreamUnavailable();
+        }
+        try { return await reply.json() as unknown; } catch { throw upstreamUnavailable(); }
       }
-      if (reply.status === 400 || reply.status === 404 || reply.status === 422) {
-        if (endpoint === '/v1/routing') return null;
-      }
-      if (!reply.ok) {
-        const pauseMs = reply.status === 429 ? 30000 : 5000;
-        if (usingFallback) this.fallbackPauseUntil = Date.now() + pauseMs;
-        else this.primaryPauseUntil = Date.now() + pauseMs;
-        throw upstreamUnavailable();
-      }
-      try { return await reply.json() as unknown; } catch { throw upstreamUnavailable(); }
+      throw upstreamUnavailable();
     } finally { this.running--; }
   }
 
