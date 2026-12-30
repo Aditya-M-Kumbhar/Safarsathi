@@ -1,0 +1,180 @@
+{
+  "services": {
+    "valhalla-in": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "in"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/asia/india-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-in:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8101:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "valhalla-us": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "us"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/north-america/us-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-us:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8102:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "valhalla-ca": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "ca"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/north-america/canada-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-ca:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8103:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "valhalla-gb": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "gb"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/europe/united-kingdom-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-gb:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8104:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "valhalla-au": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "au"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-au:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8105:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    },
+    "valhalla-de": {
+      "image": "${VALHALLA_IMAGE:?Set VALHALLA_IMAGE to a reviewed ghcr.io/valhalla/valhalla-scripted digest}",
+      "profiles": [
+        "de"
+      ],
+      "environment": {
+        "tile_urls": "https://download.geofabrik.de/europe/germany-latest.osm.pbf",
+        "server_threads": "2",
+        "build_admins": "True",
+        "build_time_zones": "True",
+        "build_tar": "True",
+        "use_tiles_ignore_pbf": "True"
+      },
+      "volumes": [
+        "graph-de:/custom_files"
+      ],
+      "ports": [
+        "127.0.0.1:8106:8002"
+      ],
+      "restart": "on-failure:3",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
+    }
+  },
+  "volumes": {
+    "graph-in": {},
+    "graph-us": {},
+    "graph-ca": {},
+    "graph-gb": {},
+    "graph-au": {},
+    "graph-de": {}
+  }
+}

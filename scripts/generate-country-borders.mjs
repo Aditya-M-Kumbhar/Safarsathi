@@ -59,19 +59,33 @@ function packFeature(entry, precision, minArea) {
 }
 
 const out = {};
+const extra = {};
+function add(code,packed) {
+  if(!packed)return;
+  if(!out[code]){out[code]=packed;return;}
+  // Retain the earlier geometry when Natural Earth reuses an ISO code.
+  (extra[code]??=[]).push(out[code]);
+  out[code]=packed;
+}
 for (const entry of features50) {
   const code = ccn3ToCca2.get(entry.id) || (entry.properties?.name === 'Kosovo' ? 'xk' : null);
   if (!code || highResolution.has(code)) continue;
   const packed = packFeature(entry, 1000, 0.002);
-  if (packed) out[code] = packed;
+  add(code,packed);
 }
 for (const entry of features10) {
   const code = ccn3ToCca2.get(entry.id);
   if (!code || !highResolution.has(code)) continue;
   const packed = packFeature(entry, 10000, 0.0005);
-  if (packed) out[code] = packed;
+  add(code,packed);
 }
 
+// Small coastal islands can disappear at 50m resolution, including Manhattan.
+const usa=features10.find(entry=>entry.id==='840');
+const islands=usa.geometry.coordinates.filter(poly=>poly[0].every(([x,y])=>x>-74.5&&x<-71&&y>40.4&&y<41.4));
+const coast=packFeature({geometry:{type:'MultiPolygon',coordinates:islands}},10000,0.0005);
+if(coast)(extra.us??=[]).push(coast);
+writeFileSync('packages/geo/country-supplements.json',JSON.stringify(extra)+'\n');
 const sorted = Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
 writeFileSync('packages/geo/country-borders.json', JSON.stringify(sorted) + '\n');
 console.log(`Wrote packages/geo/country-borders.json (${Object.keys(sorted).length} countries)`);

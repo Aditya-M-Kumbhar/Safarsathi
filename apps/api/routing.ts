@@ -32,6 +32,7 @@ export interface RoutingProvider {
   readonly name: string;
   readonly supportsShortPreference?: boolean;
   readonly supportsTraffic?: boolean;
+  preferredFor?(points:Point[]):boolean;
   route(points: Point[], mode: 'drive' | 'walk', options?: RouteRequestOptions): Promise<RouteCandidate[]>;
 }
 
@@ -373,7 +374,9 @@ export class SmartRouter {
     if (points.length < 2 || points.length > (options.allowInternalWaypoints?6:4) || points.some(point => !wgs84.safeParse(point).success)) {
       return null;
     }
-    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v5').join(',');
+    const preferred=this.providers.find(p=>p.preferredFor?.(points));
+    const ordered=preferred?[preferred,...this.providers.filter(p=>p!==preferred)]:this.providers;
+    const providerOrder = (preferred?'regional-v1:':'')+ordered.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v5').join(',');
     const key = routeCacheKey(providerOrder, points, mode, options);
     const cached = this.store.get(key);
     if (cached.hit) return cached.value;
@@ -386,17 +389,18 @@ export class SmartRouter {
       const persisted = await this.store.getPersistent(key, memoryTtl);
       if (persisted) return persisted;
 
-      const result = await this.resolve(points, mode, options);
+      const result = await this.resolve(points, mode, options,ordered);
       if (!result.route) return null;
 
       // Simplify geometry strictly AFTER border validation succeeded on full raw geometry.
       const optimized = simplifyRoute(result.route, mode);
       const alternative=this.store.alternatives.get(result.route);
       if(alternative)this.store.alternatives.set(optimized,alternative);
-      const l1Ttl = mode === 'walk' ? this.walkTtl : result.trafficAware ? this.trafficTtl : this.driveTtl;
+      const fallback=preferred&&preferred.name!==result.provider;
+      const l1Ttl = fallback?60_000:mode === 'walk' ? this.walkTtl : result.trafficAware ? this.trafficTtl : this.driveTtl;
       const l2Ttl = mode === 'walk' ? this.persistentWalkTtl : result.trafficAware ? this.trafficTtl : this.persistentDriveTtl;
       this.store.set(key, optimized, l1Ttl);
-      this.store.persist(key, result.provider, mode, optimized, l2Ttl);
+      if(!fallback)this.store.persist(key, result.provider, mode, optimized, l2Ttl);
       return optimized;
     })().finally(() => {
       this.store.deleteInflight(key);
@@ -453,6 +457,7 @@ export class SmartRouter {
     points: Point[],
     mode: 'drive' | 'walk',
     options: RouteRequestOptions,
+    providers:readonly RoutingProvider[],
   ): Promise<{ route: RoadRoute | null; trafficAware: boolean; provider: string }> {
     const origin = points[0];
     const destination = points.at(-1)!;
@@ -460,8 +465,8 @@ export class SmartRouter {
     let lastError: unknown;
     let anyProviderResponded = false;
 
-    for (let providerIndex = 0; providerIndex < this.providers.length; providerIndex++) {
-      const provider = this.providers[providerIndex];
+    for (let providerIndex = 0; providerIndex < providers.length; providerIndex++) {
+      const provider = providers[providerIndex];
       try {
         const candidates = await provider.route(points, mode, options);
         anyProviderResponded = true;
@@ -525,13 +530,13 @@ export class SmartRouter {
         }
       } catch (error) {
         lastError = error;
-        const isLast = providerIndex === this.providers.length - 1;
+        const isLast = providerIndex === providers.length - 1;
         this.log({
           operation: isLast ? 'route_provider_failed' : 'route_provider_fallback',
           provider: provider.name,
           code: error instanceof DomainError ? error.code : undefined,
           status: error instanceof DomainError ? error.status : undefined,
-          nextProvider: isLast ? undefined : this.providers[providerIndex + 1]?.name,
+          nextProvider: isLast ? undefined : providers[providerIndex + 1]?.name,
         });
         // Do not silently retry validation/4xx caller errors against fallback providers.
         if (error instanceof DomainError && error.status < 500 && error.status !== 429) {

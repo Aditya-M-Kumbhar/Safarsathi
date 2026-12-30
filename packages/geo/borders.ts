@@ -1,3 +1,4 @@
+import supplements from './country-supplements.json' with { type: 'json' };
 import borderData from './country-borders.json' with { type: 'json' };
 import type { Point } from '../contracts/road.ts';
 import { metresBetween, wrapLongitude } from './geometry.ts';
@@ -10,7 +11,13 @@ interface PackedCountry {
   p: PackedPolygon[];
 }
 
-const countries = Object.entries(borderData as unknown as Record<string, PackedCountry>).map(([code, entry]) => ({
+const merged={...borderData} as unknown as Record<string,PackedCountry>;
+for(const [code,parts] of Object.entries(supplements as unknown as Record<string,PackedCountry[]>)){
+  const original=merged[code];
+  const boxes=[original,...parts].map(part=>part.b);
+  merged[code]={b:[Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))],p:[...original.p,...parts.flatMap(part=>part.p)]};
+}
+const countries = Object.entries(merged).map(([code, entry]) => ({
   code,
   bounds: entry.b,
   polygons: entry.p,

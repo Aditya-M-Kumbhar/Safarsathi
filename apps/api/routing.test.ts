@@ -415,3 +415,30 @@ test('regional Valhalla chooses by actual endpoints across India and USA',async(
   await router.route([[-118.2437,34.0522],[-117.1611,32.7157]],'drive');
   assert.deepEqual(hosts,['india.test','us.test']);
 });
+
+test('regional graph has priority only inside its country and failed graphs fall back',async()=>{
+  const {regionalValhalla}=await import('./valhalla-router.ts');
+  const calls:string[]=[];
+  const locations:Record<string,Point[]>={gb:[[-0.1276,51.5072],[-1.2577,51.752]],ca:[[-79.38,43.65],[-75.69,45.42]],de:[[13.405,52.52],[12.37,51.34]],au:[[151.21,-33.87],[149.13,-35.28]]};
+  const graph=regionalValhalla(undefined,Object.fromEntries(Object.keys(locations).map(k=>[k,'https://'+k+'.test'])),async url=>{
+    calls.push(new URL(String(url)).hostname);
+    return new Response(null,{status:503});
+  })!;
+  const fallback:RoutingProvider={name:'geoapify',async route(points){
+    calls.push('fallback');
+    return [{provider:'geoapify',variant:'balanced',route:{lines:[points],metres:100000,seconds:5000,legs:[{metres:100000,seconds:5000}]}}];
+  }};
+  const router=new SmartRouter({providers:[fallback,graph],log:()=>{}});
+  for(const [id,points] of Object.entries(locations)){
+    assert.ok(await router.route(points,'drive'));
+    assert.deepEqual(calls.splice(0),[id+'.test','fallback']);
+  }
+  assert.equal(graph.preferredFor?.([locations.ca[0],locations.de[0]]),false);
+  assert.equal(graph.preferredFor?.([PUNE,MUMBAI]),false);
+});
+
+test('regional country data retains mainland Australia, its islands and Manhattan',()=>{
+  assert.equal(countryAt([151.21,-33.87]),'au');
+  assert.equal(countryAt([-74.006,40.7128]),'us');
+  assert.equal(countryAt([149.13,-35.28]),'au');
+});

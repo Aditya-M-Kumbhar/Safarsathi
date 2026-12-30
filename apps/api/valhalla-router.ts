@@ -164,11 +164,15 @@ export function regionalValhalla(fallback:string|undefined,regions:Record<string
   const local=new Map<string,ValhallaRouterProvider>();
   for(const [id,url] of Object.entries(regions))if(url)local.set(id,create(url));
   if(!local.size)return global;
+  const select=(points:Point[])=>{
+    const code=points.length?countryAt(points[0]):null;
+    return code&&local.has(code)&&points.slice(1).every(p=>countryAt(p)===code)?local.get(code):undefined;
+  };
   return {
     name:'valhalla',supportsShortPreference:true,
+    preferredFor:points=>Boolean(select(points)),
     async route(points,mode,options){
-      const code=countryAt(points[0]);
-      const provider=code&&points.every(p=>countryAt(p)===code)?local.get(code):undefined;
+      const provider=select(points);
       if(provider){
         try{
           const routes=await provider.route(points,mode,options);
