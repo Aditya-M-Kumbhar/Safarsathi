@@ -15,9 +15,14 @@ export function viaPoints(a:Point,b:Point):Point[]{
   if(north(b)&&south(a))return [a,jejuri,saswad,ramtekdi,shiv,b];
   return [];
 }
+// Approximate local hour from segment longitude outside the India region.
+const localTime=(stamp:string)=>"(("+stamp+" AT TIME ZONE 'UTC') + interval '1 minute' * "+
+  "CASE WHEN split_part(substr(road_key,10),',',1)::float8 BETWEEN 68 AND 98 "+
+  "AND split_part(road_key,',',2)::float8 BETWEEN 6 AND 38 THEN 330 "+
+  "ELSE round(split_part(substr(road_key,10),',',1)::float8/15)*60 END)";
 export async function aggregateTraffic(db:Database){
   await db.query(`INSERT INTO corridor_history(day,hour,road_key,speed)
-    SELECT (observed_at AT TIME ZONE 'Asia/Kolkata')::date,extract(hour from observed_at AT TIME ZONE 'Asia/Kolkata'),road_key,
+    SELECT (${localTime('observed_at')})::date,extract(hour from ${localTime('observed_at')}),road_key,
       percentile_cont(.5) WITHIN GROUP (ORDER BY speed_kph)
     FROM traffic_observations WHERE road_key LIKE 'corridor:%' AND observed_at>now()-interval '15 minutes'
     GROUP BY 1,2,3 HAVING count(distinct probe_key)>=3 ON CONFLICT DO NOTHING`);
@@ -26,8 +31,8 @@ export async function aggregateTraffic(db:Database){
 async function adjust(db:Database,routes:RoadRoute[],when:Date){
   const spans=routes.map(corridorSpans);
   const rows=await db.query<{road_key:string;speed:number}>(`SELECT road_key,percentile_cont(.5) WITHIN GROUP (ORDER BY speed) AS speed
-    FROM corridor_history WHERE road_key=ANY($1::text[]) AND hour=extract(hour from $2::timestamptz AT TIME ZONE 'Asia/Kolkata')
-    AND (extract(isodow from day)>5)=(extract(isodow from $2::timestamptz AT TIME ZONE 'Asia/Kolkata')>5)
+    FROM corridor_history WHERE road_key=ANY($1::text[]) AND hour=extract(hour from ${localTime('$2::timestamptz')})
+    AND (extract(isodow from day)>5)=(extract(isodow from ${localTime('$2::timestamptz')})>5)
     GROUP BY road_key HAVING count(*)>=3`,[spans.flat().map(s=>s.key),when]);
   const speeds=new Map(rows.rows.map(r=>[r.road_key,r.speed]));
   return routes.map((route,i)=>{

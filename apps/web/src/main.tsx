@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { renewalWindow } from '../../../packages/contracts/billing.ts';
+import { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,7 @@ import { BrandLoading } from './loading.tsx';
 import { AboutUs, ContactUs, IdentityBadges, OwnerAdmin, Pricing, RefundPolicy, SampleInvoice, SubscriptionPage, ReceiptPage } from './billing.tsx';
 import type { ManagedVehicle } from '../../../packages/contracts/managed.ts';
 import { BrowserAlertControl, RideAlerts } from './ride-notifications.tsx';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { LegalPage, isLegalPage } from './legal.tsx';
 import { Privacy } from './privacy.tsx';
 import '@fontsource-variable/manrope';
@@ -147,6 +148,30 @@ function Terms() {
     </article>
   </>;
 }
+function RenewalNotice({actor,end}:{actor:string;end:string}){
+  const navigate=useNavigate();
+  useEffect(()=>{
+    const key='renewal-day:'+actor;
+    const check=()=>{
+      if(document.hidden)return;
+      const now=new Date();
+      const state=renewalWindow(end,+now);
+      if(state==='active'||(state==='expired'&&+now-Date.parse(end)>86400000))return;
+      const day=now.toDateString()+state;
+      try{
+        if(localStorage.getItem(key)===day)return;
+        localStorage.setItem(key,day);
+      }catch{return;}
+      toast(state==='expired'?'Membership expired. Renew to book or offer rides.':'Renew by '+new Date(end).toLocaleString()+' to keep booking and offering rides.',
+        {id:key,duration:8500,action:{label:'Renew',onClick:()=>navigate('/subscription')}});
+    };
+    check();
+    document.addEventListener('visibilitychange',check);
+    const timer=setInterval(check,60000);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',check);};
+  },[actor,end,navigate]);
+  return null;
+}
 function App() {
   const bootstrap = useQuery({ queryKey: ['bootstrap'], queryFn: () => api<Bootstrap>('bootstrap') });
   const data = bootstrap.data;
@@ -160,7 +185,7 @@ function App() {
   return <><a className="skip-link" href="#main-content">Skip to content</a><Header actor={data?.actor || null}/>
     <Toaster position="top-right" closeButton visibleToasts={3} toastOptions={{className:'safar-toast'}}/>
     {data?.actor && data.managed && <RideAlerts key={data.actor.id} actor={data.actor.id}/>}
-    <main className="wrap main" id="main-content">{data?.billing?.enabled&&data.billing.paymentMode!=='autopay'&&data.billing.entitled&&data.billing.paidUntil&&new Date(data.billing.paidUntil).getTime()<Date.now()+10*86400000&&(/^\/(rides|search|offer|booking)/.test(pathname)||pathname==='')&&<div className="notice">Your membership expires on {new Date(data.billing.paidUntil).toLocaleDateString('en-IN')}. <Link to="/subscription">Renew your access</Link> to continue booking and offering rides.</div>}
+    <main className="wrap main" id="main-content">{data?.actor&&!data.actor.owner&&data.billing?.enabled&&data.billing.paymentMode!=="autopay"&&data.billing.renewalEnd&&<RenewalNotice actor={data.actor.id} end={data.billing.renewalEnd}/>}
       {publicPage ?? (data ? <Routes>
         <Route path="/" element={data.actor && data.managed?.open ? <ManagedRideForm data={data}/> : <RoadFinder data={data} home/>}/>
         <Route path="/find" element={data.managed ? <ManagedRideForm data={data}/> : <RoadFinder data={data}/>}/>

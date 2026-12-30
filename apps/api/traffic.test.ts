@@ -97,3 +97,16 @@ test('history excludes sparse observations and caps the learned delay',async()=>
     assert.equal((await run()).route?.seconds,156);
   }finally{await db.close();}
 });
+
+test('US west coast road history uses longitude instead of India time',async()=>{
+  const {aggregateTraffic}=await import('./route-advice.ts');
+  const db=await openDatabase();
+  try{
+    await migrate(db);
+    const key='corridor:-122.41000,37.77000,-122.42000,37.77000';
+    for(let i=1;i<=3;i++)await db.query('INSERT INTO traffic_observations VALUES($1,$2,20,now())',[key,String(i).repeat(64)]);
+    await aggregateTraffic(db);
+    const row=(await db.query("SELECT hour,extract(hour from now() AT TIME ZONE 'UTC' - interval '8 hours')::int AS expected FROM corridor_history")).rows[0];
+    assert.equal(row.hour,row.expected);
+  }finally{await db.close();}
+});

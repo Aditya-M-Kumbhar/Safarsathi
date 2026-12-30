@@ -1,8 +1,9 @@
+import {quote} from './local-prices.ts';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { Database, DatabaseQuery } from './db.ts';
 import type { Actor } from '../../packages/contracts/index.ts';
-import { membershipAmount, membershipCurrency, membershipCycles, oneTimeMembershipDays, type BillingCheckout, type BillingReceipt, type BillingStatus } from '../../packages/contracts/billing.ts';
+import { membershipAmount, membershipCurrency, membershipCycles, oneTimeMembershipDays, renewalGraceDays, type BillingCheckout, type BillingReceipt, type BillingStatus } from '../../packages/contracts/billing.ts';
 import { DomainError } from './market.ts';
 
 type Keys = { keyId:string; keySecret:string; webhookSecret:string };
@@ -19,8 +20,8 @@ const plan = z.object({id:planId,period:z.literal('monthly'),interval:z.literal(
 const invoice = z.object({id:providerId('inv'),status:z.string(),payment_id:payId.nullable().optional(),amount_paid:z.number().int(),currency:z.string(),
   billing_start:z.number().int().nullable().optional(),billing_end:z.number().int().nullable().optional(),paid_at:z.number().int().nullable().optional()});
 const payment = z.object({id:payId,amount:z.number().int(),currency:z.string(),status:z.string(),amount_refunded:z.number().int().default(0),
-  order_id:orderId.nullable().optional(),method:z.string().optional(),created_at:z.number().int().optional()});
-const order=z.object({id:orderId,amount:z.literal(membershipAmount),currency:z.literal(membershipCurrency),status:z.string()});
+  base_amount:z.number().int().positive().optional(),base_currency:z.string().optional(),order_id:orderId.nullable().optional(),method:z.string().optional(),created_at:z.number().int().optional()});
+const order=z.object({id:orderId,amount:z.number().int(),currency:z.string(),status:z.string()});
 const verified = (secret:string,body:Buffer|string,signature:unknown) => typeof signature==='string' && /^[a-f0-9]{64}$/i.test(signature) &&
   timingSafeEqual(createHmac('sha256',secret).update(body).digest(),Buffer.from(signature,'hex'));
 const unavailable = () => new DomainError(503,'BILLING_UNAVAILABLE','Subscription payments are temporarily unavailable. Try again later.');
@@ -59,8 +60,8 @@ export class Razorpay {
     return items;
   }
   async payment(id:string) {return payment.parse(await this.call('payments/'+payId.parse(id)));}
-  async createOrder(receipt:string){
-    return order.parse(await this.call('orders',{amount:membershipAmount,currency:membershipCurrency,receipt,partial_payment:false}));
+  async createOrder(receipt:string,price:{amount:number;currency:string}){
+    return order.parse(await this.call('orders',{...price,receipt,partial_payment:false}));
   }
   async orderPayments(id:string){
     return z.object({items:z.array(payment)}).parse(await this.call('orders/'+orderId.parse(id)+'/payments')).items;
@@ -69,7 +70,7 @@ export class Razorpay {
 
 type Policy = { enabled:boolean|null; plan_id:string|null;payment_mode:z.infer<typeof paymentMode> } & Record<string,unknown>;
 type Stored = { provider_id:string; account_id:string;plan_id:string;state:string;cancellation_requested:boolean;last_checked_at:Date|null;next_check_at:Date;community_id:string|null } & Record<string,unknown>;
-type UpiOrder={order_id:string;account_id:string;community_id:string|null;payment_id:string|null;created_at:Date} & Record<string,unknown>;
+type UpiOrder={currency?:string;amount_minor?:number;order_id:string;account_id:string;community_id:string|null;payment_id:string|null;created_at:Date} & Record<string,unknown>;
 type Event = { event_id:string;event_type:string;provider_id:string|null;payment_id:string|null;attempts:number } & Record<string,unknown>;
 
 export class Billing {
@@ -99,8 +100,11 @@ export class Billing {
   }
   async settings(actor:Actor|null):Promise<BillingStatus>{
     const policy=await this.policy(),enabled=this.enabled(policy);
-    const [latest,until]=actor?await Promise.all([this.latest(this.db,actor.id),this.paidUntil(this.db,actor.id)]):[undefined,null];
-    return {enabled,paymentMode:policy.payment_mode,entitled:Boolean(actor?.owner||until),paidUntil:until?.toISOString()??null,
+    const [latest,until,renewal]=actor?await Promise.all([this.latest(this.db,actor.id),this.paidUntil(this.db,actor.id),
+      this.db.query<{ending:Date|null}>("SELECT max(period_end) AS ending FROM billing_upi_orders WHERE account_id=$1 AND payment_id IS NOT NULL AND NOT refunded",[actor.id])
+    ]):[undefined,null,undefined];
+    const end=renewal?.rows[0]?.ending;
+    return {enabled,paymentMode:policy.payment_mode,entitled:Boolean(actor?.owner||until),paidUntil:until?.toISOString()??null,renewalEnd:end&&(!until||+end===+until)?end.toISOString():null,
       subscription:latest?{state:latest.state,cancellationRequested:latest.cancellation_requested}:null,
       ...(actor?.owner?{admin:{configured:this.configured,canManage:true,pendingCancellations:Number((await this.db.query<{count:number}>(
         "SELECT count(*)::int AS count FROM billing_subscriptions WHERE cancellation_requested AND state NOT IN ('cancelled','completed','expired')")).rows[0].count)}}:{})};
@@ -148,13 +152,18 @@ export class Billing {
     if(!id)return null;
     return (await tx.query<{actor_id:string}>("SELECT actor_id FROM memberships WHERE community_id=$1 AND role='owner' AND status='approved'",[id])).rows[0]?.actor_id??null;
   }
-  async checkout(actor:Actor,input:unknown):Promise<BillingCheckout>{
-    const value=z.object({accepted:z.literal(true),method:z.enum(['upi','autopay']).optional(),communityId:z.uuid().nullable().optional()}).strict().parse(input);
+  async checkout(actor:Actor,input:unknown,country="in"):Promise<BillingCheckout>{
+    const value=z.object({price:z.object({currency:z.string(),amount:z.number().int()}).optional(),accepted:z.literal(true),method:z.enum(['upi','autopay']).optional(),communityId:z.uuid().nullable().optional()}).strict().parse(input);
     if(actor.owner)throw new DomainError(409,'OWNER_ACCESS','Your administrator account already has access.');
     const initial=await this.policy();
     const method=value.method??(initial.payment_mode==='autopay'?'autopay':'upi');
+    if(country!=='in'&&initial.payment_mode==='autopay')throw unavailable();
     if(!this.enabled(initial)||(initial.payment_mode!=='both'&&initial.payment_mode!==method))throw unavailable();
-    if(method==='upi')return this.checkoutUpi(actor,value.communityId);
+    const price=await quote(country);
+    if((country!=='in'&&!value.price)||(value.price&&(price.currency!==value.price.currency||price.amount!==value.price.amount)))
+      throw new DomainError(409,'PRICE_CHANGED','Refresh and review the updated price before paying.');
+    if(method==='upi')return this.checkoutUpi(actor,price,value.communityId);
+    if(country!=='in')throw unavailable();
     if(this.enabled(initial)&&!initial.plan_id)await this.db.transaction(async tx=>{
       const policy=await this.policy(tx,'FOR UPDATE');
       if(this.enabled(policy)&&!policy.plan_id)await this.ensurePlan(tx,policy);
@@ -171,6 +180,7 @@ export class Billing {
         await this.storeState(tx,existing,fresh);
         if(!terminal.includes(fresh.status)){
           if(fresh.status!=='created'||existing.cancellation_requested)throw new DomainError(409,'SUBSCRIPTION_PENDING','Check your existing subscription or cancel its renewal before starting a new one.');
+
           if(existing.community_id!==community)throw new DomainError(409,'SUBSCRIPTION_PENDING','Complete or cancel the existing membership checkout first.');
           return {keyId:this.provider.keys.keyId,subscriptionId:existing.provider_id,method:'autopay' as const};
         }
@@ -188,7 +198,7 @@ export class Billing {
       return {keyId:this.provider.keys.keyId,subscriptionId:created.id,method:'autopay' as const};
     });
   }
-  private async checkoutUpi(actor:Actor,communityId?:string|null):Promise<BillingCheckout>{
+  private async checkoutUpi(actor:Actor,price:{amount:number;currency:string},communityId?:string|null):Promise<BillingCheckout>{
     const result=await this.db.transaction(async tx=>{
       const policy=await this.policy(tx,'FOR SHARE');
       if(!this.enabled(policy)||policy.payment_mode==='autopay'||!this.provider)throw unavailable();
@@ -202,19 +212,22 @@ export class Billing {
       if(existing){
         await this.syncUpi(tx,existing);
         const after=await this.paidUntil(tx,actor.id);
-        if(after&&after.getTime()>Date.now()+10*86400000)return null;
+        if(after&&after.getTime()>Date.now()+renewalGraceDays*86400000)return null;
         const fresh=(await tx.query('SELECT payment_id FROM billing_upi_orders WHERE order_id=$1',[existing.order_id])).rows[0];
         if(!fresh.payment_id){
+          if((existing.currency??"INR")!==price.currency||(existing.amount_minor??3000)!==price.amount)throw new DomainError(409,"PRICE_CHANGED","A previous checkout is still pending in another price tier.");
           if(existing.community_id!==community)throw new DomainError(409,'CHECKOUT_PENDING','Resume the pending payment with its original community.');
           return {keyId:this.provider.keys.keyId,orderId:existing.order_id,method:'upi' as const};
         }
       }
       const paid=await this.paidUntil(tx,actor.id);
-      if(paid&&paid.getTime()>Date.now()+10*86400000)throw new DomainError(409,'ALREADY_SUBSCRIBED','Your membership is already active.');
+      if(paid&&paid.getTime()>Date.now()+renewalGraceDays*86400000)throw new DomainError(409,'ALREADY_SUBSCRIBED','Your membership is already active.');
       const recent=(await tx.query<{count:number}>("SELECT count(*)::int AS count FROM billing_upi_orders WHERE account_id=$1 AND created_at>clock_timestamp()-interval '1 day'",[actor.id])).rows[0].count;
       if(recent>=5)throw new DomainError(429,'CHECKOUT_LIMIT','Too many payment attempts. Try again tomorrow.');
-      const created=await this.provider.createOrder(randomUUID());
-      await tx.query('INSERT INTO billing_upi_orders(order_id,account_id,community_id) VALUES($1,$2,$3)',[created.id,actor.id,community]);
+      const created=await this.provider.createOrder(randomUUID(),price);
+      if(created.amount!==price.amount||created.currency!==price.currency)throw unavailable();
+      if(price.currency!=='INR')await tx.query('INSERT INTO billing_upi_orders(order_id,account_id,community_id,currency,amount_minor) VALUES($1,$2,$3,$4,$5)',[created.id,actor.id,community,price.currency,price.amount]);
+      else await tx.query('INSERT INTO billing_upi_orders(order_id,account_id,community_id) VALUES($1,$2,$3)',[created.id,actor.id,community]);
       return {keyId:this.provider.keys.keyId,orderId:created.id,method:'upi' as const};
     });
     if(!result)throw new DomainError(409,'ALREADY_SUBSCRIBED','Your membership is already active.');
@@ -224,14 +237,19 @@ export class Billing {
     if(!this.provider)return;
     const payments=provided?[provided]:await this.provider.orderPayments(stored.order_id);
     for(const charge of payments){
-      if(charge.order_id!==stored.order_id||charge.amount!==membershipAmount||charge.currency!==membershipCurrency||!['captured','refunded'].includes(charge.status))continue;
+      if(charge.order_id!==stored.order_id||charge.amount!==(stored.amount_minor??membershipAmount)||charge.currency!==(stored.currency??membershipCurrency)||!['captured','refunded'].includes(charge.status))continue;
       if(stored.payment_id&&stored.payment_id!==charge.id)continue;
-      const refunded=charge.status==='refunded'||charge.amount_refunded>=membershipAmount;
+      const refunded=charge.status==='refunded'||charge.amount_refunded>=charge.amount;
+      if(charge.currency!=='INR'){
+        if(charge.base_currency!=='INR'||!charge.base_amount)throw unavailable();
+        await tx.query('UPDATE billing_upi_orders SET base_inr_minor=coalesce(base_inr_minor,$2) WHERE order_id=$1',[stored.order_id,charge.base_amount]);
+      }
       const beneficiary=await this.communityAdmin(tx,stored.community_id);
-      const until=await this.paidUntil(tx,stored.account_id);
+      const previous=await this.paidUntil(tx,stored.account_id);
+      const until=previous&&+previous>Date.now()+renewalGraceDays*86400000?previous:null;
       await tx.query(`UPDATE billing_upi_orders SET payment_id=$2,paid_at=coalesce(paid_at,$3),period_start=coalesce(period_start,clock_timestamp()),
         period_end=coalesce(period_end,greatest(clock_timestamp(),coalesce($8::timestamptz,clock_timestamp()))+($4::int*interval '1 day')),refunded=refunded OR $5,refunded_minor=greatest(refunded_minor,$7),community_admin_id=CASE WHEN payment_id IS NULL THEN $6 ELSE community_admin_id END
-        WHERE order_id=$1 AND (payment_id IS NULL OR payment_id=$2)`,[stored.order_id,charge.id,charge.created_at?epoch(charge.created_at):new Date(),oneTimeMembershipDays,refunded,beneficiary,refunded?membershipAmount:Math.min(membershipAmount,Math.max(0,charge.amount_refunded)),until]);
+        WHERE order_id=$1 AND (payment_id IS NULL OR payment_id=$2)`,[stored.order_id,charge.id,charge.created_at?epoch(charge.created_at):new Date(),oneTimeMembershipDays+renewalGraceDays,refunded,beneficiary,refunded?charge.amount:Math.min(charge.amount,Math.max(0,charge.amount_refunded)),until]);
       return;
     }
     await tx.query("UPDATE billing_upi_orders SET next_check_at=clock_timestamp()+interval '2 minutes' WHERE order_id=$1",[stored.order_id]);
@@ -296,7 +314,7 @@ export class Billing {
   async receipts(actor:Actor):Promise<BillingReceipt[]>{
     return (await this.db.query<BillingReceipt & Record<string,unknown>>(`SELECT * FROM (SELECT p.invoice_id AS "invoiceId",p.payment_id AS "paymentId",p.amount_minor AS "amountMinor",p.currency,
       p.period_start AS "periodStart",p.period_end AS "periodEnd",p.paid_at AS "paidAt",p.refunded FROM billing_payments p JOIN billing_subscriptions s ON s.provider_id=p.provider_id
-      WHERE s.account_id=$1 UNION ALL SELECT order_id,payment_id,3000,'INR',period_start,period_end,paid_at,refunded FROM billing_upi_orders WHERE account_id=$1 AND payment_id IS NOT NULL)
+      WHERE s.account_id=$1 UNION ALL SELECT order_id,payment_id,coalesce((to_jsonb(u)->>'amount_minor')::int,3000),coalesce(to_jsonb(u)->>'currency','INR'),period_start,period_end,paid_at,refunded FROM billing_upi_orders u WHERE account_id=$1 AND payment_id IS NOT NULL)
       receipts ORDER BY "paidAt" DESC LIMIT 120`,[actor.id])).rows;
   }
   async webhook(raw:unknown,signature:unknown,eventId:unknown){

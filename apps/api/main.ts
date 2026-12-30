@@ -1,3 +1,4 @@
+import {quote} from './local-prices.ts';
 import {plan,refreshAdvice,aggregateTraffic} from './route-advice.ts';
 import { CommunityOperations } from './community-operations.ts';
 import 'reflect-metadata';
@@ -15,7 +16,7 @@ import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts
 import { Geoapify } from './geoapify.ts';
 import { GoogleRoutesProvider } from './google-routes.ts';
 import { postgresRoutePersistence, SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
-import { ValhallaRouterProvider } from './valhalla-router.ts';
+import { regionalValhalla } from './valhalla-router.ts';
 import { SafetyOperations } from './safety.ts';
 import { RideInteractions } from './ride-interactions.ts';
 import { SafetyEvidence } from './safety-evidence.ts';
@@ -40,7 +41,7 @@ await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
 const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
 const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
-const valhallaRouter = config.valhallaRoutingUrl ? new ValhallaRouterProvider({ url: config.valhallaRoutingUrl }) : null;
+const valhallaRouter = regionalValhalla(config.valhallaRoutingUrl,{in:process.env.VALHALLA_IN_URL,us:process.env.VALHALLA_US_URL});
 const sharedRouteCache = new SharedRouteCache(512, postgresRoutePersistence(db));
 function routingProvidersFor(actorId: string): RoutingProvider[] {
   const byName: Record<'geoapify' | 'google' | 'valhalla', RoutingProvider | null> = {
@@ -253,6 +254,15 @@ class Api {
       return { ok: true, csrfToken: identity.csrf(result.session) };
     });
   }
+  private billingCountry(req:Request){
+    if(!process.env.BILLING_CURRENCIES)return 'in';
+    const country=req.get('X-Billing-Country')?.toLowerCase();
+    if(!config.trustProxyHops||!process.env.BILLING_PROXY_SECRET||req.get('X-Billing-Proxy-Secret')!==process.env.BILLING_PROXY_SECRET||!country||!/^[a-z]{2}$/.test(country))throw new DomainError(503,'COUNTRY_UNKNOWN','Billing country could not be verified.');
+    return country;
+  }
+  @Get('billing/quote') billingQuote(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{requireManaged();await actor(req);return quote(this.billingCountry(req));});
+  }
   @Get('billing/status') billingStatus(@Req() req: Request, @Res() res: Response) {
     return handle(res,async()=>{requireManaged();return billing.settings(await currentActor(req));});
   }
@@ -260,7 +270,7 @@ class Api {
     return handle(res,async()=>{requireManaged();return billing.receipts(await actor(req));});
   }
   @Post('billing/checkout') billingCheckout(@Req() req: Request, @Res() res: Response) {
-    return handle(res,async()=>{requireManaged();return billing.checkout(await actor(req),req.body);});
+    return handle(res,async()=>{requireManaged();return billing.checkout(await actor(req),req.body,this.billingCountry(req));});
   }
   @Post('billing/refresh') billingRefresh(@Req() req: Request, @Res() res: Response) {
     return handle(res,async()=>{requireManaged();return billing.refresh(await actor(req),Object.keys(req.body||{}).length?req.body:undefined);});

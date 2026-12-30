@@ -1,5 +1,13 @@
 # RideNSync implementation status
 
+## Regional routing and one-time membership
+
+Schema 033 supports the India checkout. Apply 034 before enabling international orders. The 31-day one-time pass includes four additional access days. Existing paid grants keep their end dates. Monthly mandates keep provider periods. Renewal notices use device-local storage. New bookings and publishing require access when payments are enabled. Active-trip safety remains available.
+
+Configure VALHALLA_IN_URL and VALHALLA_US_URL for regional OpenStreetMap graphs. The global provider remains the fallback. History uses approximate longitude buckets outside the India region. Fixture tests do not demonstrate graph coverage, real traffic accuracy or live payments.
+
+Set BILLING_CURRENCIES only after Razorpay approval with a comma-separated list of enabled ISO currencies. A trusted edge must overwrite X-Billing-Country with its verified two-letter country, strip client headers, inject X-Billing-Proxy-Secret matching BILLING_PROXY_SECRET, and use configured trusted proxy hops. Store secrets outside git. Foreign orders use the order currency and Razorpay INR base amount for community revenue. No foreign AutoPay.
+
 ## Route advice and RC PDF support
 
 Migration 033 is needed after 032. Preview and publication compare the default route with a Pune city corridor candidate on northern PCMC to Baramati searches. Heuristic via points and timing tolerances require field validation. A driver can accept a same-minute alternative on a newly published ride with no bookings when more active saved searches match. This does not reroute existing rides retroactively. Only in-memory alternate provider candidates are available outside the corridor. Speed history uses directed corridor medians from at least three probes per sample and three matching days over eight weeks. It does not import vendor traffic or train on user documents.

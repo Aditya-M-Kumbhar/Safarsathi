@@ -1,3 +1,4 @@
+import {countryAt} from '../../packages/geo/borders.ts';
 import { z } from 'zod';
 import { maxRoadMetres, maxRoadSeconds, wgs84, type Point, type RoadRoute } from '../../packages/contracts/road.ts';
 import { metresBetween } from '../../packages/geo/geometry.ts';
@@ -151,4 +152,30 @@ export class ValhallaRouterProvider implements RoutingProvider {
       this.running--;
     }
   }
+}
+
+export function regionalValhalla(fallback:string|undefined,regions:Record<string,string|undefined>,transport?:typeof fetch):RoutingProvider|null{
+  const create=(raw:string)=>{
+    const url=new URL(raw);
+    if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.hash||url.search)throw new Error('Invalid regional routing endpoint');
+    return new ValhallaRouterProvider({url:url.href,transport});
+  };
+  const global=fallback?create(fallback):null;
+  const local=new Map<string,ValhallaRouterProvider>();
+  for(const [id,url] of Object.entries(regions))if(url)local.set(id,create(url));
+  if(!local.size)return global;
+  return {
+    name:'valhalla',supportsShortPreference:true,
+    async route(points,mode,options){
+      const code=countryAt(points[0]);
+      const provider=code&&points.every(p=>countryAt(p)===code)?local.get(code):undefined;
+      if(provider){
+        try{
+          const routes=await provider.route(points,mode,options);
+          if(routes.length||!global)return routes;
+        }catch(error){if(!global)throw error;}
+      }
+      return global?global.route(points,mode,options):[];
+    }
+  };
 }

@@ -402,3 +402,15 @@ test('Valhalla rejects implausible lengths and keeps close choices stable across
     assert.deepEqual(candidates.map(x=>x.route.metres),[148000,150000]);
   }
 });
+
+test('regional Valhalla chooses by actual endpoints across India and USA',async()=>{
+  const {regionalValhalla}=await import('./valhalla-router.ts');
+  const hosts:string[]=[];
+  const router=regionalValhalla(undefined,{in:'https://india.test',us:'https://us.test'},async url=>{
+    hosts.push(new URL(String(url)).hostname);
+    return new Response(null,{status:404});
+  })!;
+  await router.route([[77.5946,12.9716],[76.6394,12.2958]],'drive');
+  await router.route([[-118.2437,34.0522],[-117.1611,32.7157]],'drive');
+  assert.deepEqual(hosts,['india.test','us.test']);
+});

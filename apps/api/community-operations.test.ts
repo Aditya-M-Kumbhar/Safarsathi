@@ -47,7 +47,7 @@ test('one-time UPI grant, community attribution, access, election and encrypted 
     captured=true;
     const state=await billing.refresh(member,signed);
     assert.equal(state.entitled,true);
-    assert.ok(Math.abs(new Date(state.paidUntil!).getTime()-Date.now()-40*86400000)<5000);
+    assert.ok(Math.abs(new Date(state.paidUntil!).getTime()-Date.now()-35*86400000)<5000);
     await billing.refresh(member,signed);
     assert.equal((await billing.receipts(member)).length,1);
     const community=new CommunityOperations(db,'synthetic-encryption-key');

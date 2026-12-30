@@ -371,7 +371,7 @@ export class SmartRouter {
     if (points.length < 2 || points.length > (options.allowInternalWaypoints?6:4) || points.some(point => !wgs84.safeParse(point).success)) {
       return null;
     }
-    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v3').join(',');
+    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v4').join(',');
     const key = routeCacheKey(providerOrder, points, mode, options);
     const cached = this.store.get(key);
     if (cached.hit) return cached.value;
@@ -470,7 +470,7 @@ export class SmartRouter {
         if (picked.valid) {
           if(mode==='drive'&&points.length===2&&candidates.length>1){
             const chosen=picked.valid.route;
-            const next=this.pickValid(candidates.filter(c=>c.route!==chosen&&Math.abs(c.route.seconds-chosen.seconds)<60&&c.route.metres<=chosen.metres*1.05),origin,destination,options);
+            const next=this.pickValid(candidates.filter(c=>c.route!==chosen&&c.route.seconds<=chosen.seconds*1.30&&c.route.metres<=chosen.metres*1.12),origin,destination,options);
             if(next.valid)this.store.alternatives.set(chosen,simplifyRoute(next.valid.route,mode));
           }
           return { route: picked.valid.route, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
