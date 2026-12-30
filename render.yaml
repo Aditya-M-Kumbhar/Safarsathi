@@ -25,6 +25,14 @@ services:
         sync: false
       - key: GEOAPIFY_API_KEY
         sync: false
+      - key: GEOAPIFY_FALLBACK_API_KEY
+        sync: false
+      - key: GEOAPIFY_PRIMARY_DAILY_CREDITS
+        value: "2990"
+      - key: GEOAPIFY_DAILY_CREDITS
+        sync: false
+      - key: GEOAPIFY_GUEST_DAILY_CREDITS
+        sync: false
       - key: SESSION_ENCRYPTION_KEY
         sync: false
       - key: INVITE_HMAC_KEY
