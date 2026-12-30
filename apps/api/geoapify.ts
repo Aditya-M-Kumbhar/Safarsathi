@@ -4,7 +4,7 @@ import { metresBetween } from '../../packages/geo/geometry.ts';
 import { defaultGeoBudget } from './config.ts';
 import type { Database } from './db.ts';
 import { DomainError } from './market.ts';
-import type { RouteCandidate, RouteRequestOptions, RoutingProvider } from './routing.ts';
+import {rankDriveRoutes, type RouteCandidate, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
 
 const properties = z.object({ place_id: z.string().max(512), formatted: z.string().max(300), lon: z.number(), lat: z.number(),
   country_code:z.string().optional() });
@@ -20,14 +20,17 @@ const routeSchema = z.object({ features: z.array(z.object({
 const quota = () => new DomainError(429, 'ROUTING_LIMIT', 'Route planning is busy. Try again shortly.');
 const upstreamUnavailable = () => new DomainError(503, 'ROUTING_UNAVAILABLE', 'Road routing is temporarily unavailable.');
 
+export type GeoBudget = { daily: number; guestDaily: number; primaryDaily?: number };
+
 export class Geoapify {
   private running = 0;
-  private pauseUntil = 0;
+  private primaryPauseUntil = 0;
+  private fallbackPauseUntil = 0;
   constructor(private readonly db: Database, private readonly key: string, private readonly transport = fetch,
-    private readonly budget = defaultGeoBudget) {}
+    private readonly budget: GeoBudget = defaultGeoBudget, private readonly fallbackKey?: string) {}
 
-  private async reserve(actorId: string, cost: number) {
-    await this.db.transaction(async tx => {
+  private async reserve(actorId: string, cost: number): Promise<number> {
+    return this.db.transaction(async tx => {
       const buckets = [
         ['day', "date_trunc('day', clock_timestamp(), 'UTC')", this.budget.daily],
         ['minute:' + actorId, "date_trunc('minute', clock_timestamp())", 45],
@@ -36,32 +39,64 @@ export class Geoapify {
           ['autocomplete-minute', "date_trunc('minute', clock_timestamp())", 90] as const,
         ] : []),
       ] as const;
+      let dayUsed = 0;
       for (const [category, bucket, limit] of buckets) {
         if (cost > limit) throw quota();
         const result = await tx.query(`INSERT INTO route_credits(window_scope,window_start,used)
           VALUES ($1,${bucket},$2) ON CONFLICT (window_scope,window_start) DO UPDATE
           SET used=route_credits.used+EXCLUDED.used WHERE route_credits.used+EXCLUDED.used<=$3 RETURNING used`, [category, cost, limit]);
         if (!result.rows.length) throw quota();
+        if (category === 'day') dayUsed = Number((result.rows[0] as { used: number | string }).used);
       }
+      return dayUsed;
     });
   }
 
+  private async fetchWithKey(apiKey: string, endpoint: string, params: Record<string, string>, timeout: number) {
+    const url = new URL(endpoint, 'https://api.geoapify.com');
+    url.search = new URLSearchParams({ ...params, apiKey }).toString();
+    return this.transport(url, { signal: AbortSignal.timeout(timeout), redirect: 'error' });
+  }
+
   private async request(actorId: string, endpoint: string, params: Record<string, string>, cost: number, timeout = 3500) {
-    if (Date.now() < this.pauseUntil) throw upstreamUnavailable();
+    const now = Date.now();
+    const primaryPaused = now < this.primaryPauseUntil;
+    const fallbackPaused = !this.fallbackKey || now < this.fallbackPauseUntil;
+    if (primaryPaused && fallbackPaused) throw upstreamUnavailable();
     if (this.running >= 3) throw quota();
     this.running++;
     try {
-      await this.reserve(actorId, cost);
-      const url = new URL(endpoint, 'https://api.geoapify.com');
-      url.search = new URLSearchParams({ ...params, apiKey: this.key }).toString();
+      const dayUsed = await this.reserve(actorId, cost);
+      const primaryLimit = this.budget.primaryDaily ?? defaultGeoBudget.primaryDaily;
+      const useFallbackFirst = Boolean(this.fallbackKey) && (dayUsed > primaryLimit || primaryPaused);
+      let usingFallback = useFallbackFirst;
       let reply: Response;
-      try { reply = await this.transport(url, { signal: AbortSignal.timeout(timeout), redirect: 'error' }); }
-      catch { this.pauseUntil = Date.now() + 5000; throw upstreamUnavailable(); }
+      try {
+        reply = await this.fetchWithKey(usingFallback ? this.fallbackKey! : this.key, endpoint, params, timeout);
+      } catch {
+        if (usingFallback) this.fallbackPauseUntil = Date.now() + 5000;
+        else this.primaryPauseUntil = Date.now() + 5000;
+        throw upstreamUnavailable();
+      }
+      if (!usingFallback && this.fallbackKey && [401, 402, 403, 429].includes(reply.status)) {
+        this.primaryPauseUntil = Date.now() + (reply.status === 429 ? 30000 : 300000);
+        if (Date.now() >= this.fallbackPauseUntil) {
+          usingFallback = true;
+          try {
+            reply = await this.fetchWithKey(this.fallbackKey, endpoint, params, timeout);
+          } catch {
+            this.fallbackPauseUntil = Date.now() + 5000;
+            throw upstreamUnavailable();
+          }
+        }
+      }
       if (reply.status === 400 || reply.status === 404 || reply.status === 422) {
         if (endpoint === '/v1/routing') return null;
       }
       if (!reply.ok) {
-        this.pauseUntil = Date.now() + (reply.status === 429 ? 30000 : 5000);
+        const pauseMs = reply.status === 429 ? 30000 : 5000;
+        if (usingFallback) this.fallbackPauseUntil = Date.now() + pauseMs;
+        else this.primaryPauseUntil = Date.now() + pauseMs;
         throw upstreamUnavailable();
       }
       try { return await reply.json() as unknown; } catch { throw upstreamUnavailable(); }
@@ -121,6 +156,10 @@ export class Geoapify {
     const params: Record<string, string> = {
       waypoints: points.map(([lon, lat]) => `${lat},${lon}`).join('|'), mode, units: 'metric', format: 'geojson',
     };
+    if(mode==='drive'){
+      params.traffic='approximated';
+      if(points.length===6&&options.allowInternalWaypoints)params.intermediate_waypoint_mode='through_stop';
+    }
     if (mode === 'drive' && options.preference === 'short') {
       params.type = 'short';
     }
@@ -161,6 +200,7 @@ export class Geoapify {
         },
       });
     }
+    if(mode==='drive')rankDriveRoutes(candidates,points,options);
     return candidates;
   }
 }

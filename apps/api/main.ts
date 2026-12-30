@@ -1,3 +1,5 @@
+import {quote} from './local-prices.ts';
+import {plan,refreshAdvice,aggregateTraffic} from './route-advice.ts';
 import { CommunityOperations } from './community-operations.ts';
 import 'reflect-metadata';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -14,7 +16,7 @@ import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts
 import { Geoapify } from './geoapify.ts';
 import { GoogleRoutesProvider } from './google-routes.ts';
 import { postgresRoutePersistence, SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
-import { ValhallaRouterProvider } from './valhalla-router.ts';
+import { regionalValhalla } from './valhalla-router.ts';
 import { SafetyOperations } from './safety.ts';
 import { RideInteractions } from './ride-interactions.ts';
 import { SafetyEvidence } from './safety-evidence.ts';
@@ -37,9 +39,10 @@ const config = configuration();
 const db = await openDatabase(config.databaseUrl, config.dataDir);
 await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
-const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget) : null;
+const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget, config.geoFallbackKey) : null;
 const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
-const valhallaRouter = config.valhallaRoutingUrl ? new ValhallaRouterProvider({ url: config.valhallaRoutingUrl }) : null;
+const valhallaRouter = regionalValhalla(config.valhallaRoutingUrl,{in:process.env.VALHALLA_IN_URL,us:process.env.VALHALLA_US_URL,
+  ca:process.env.VALHALLA_CA_URL,gb:process.env.VALHALLA_GB_URL,au:process.env.VALHALLA_AU_URL,de:process.env.VALHALLA_DE_URL});
 const sharedRouteCache = new SharedRouteCache(512, postgresRoutePersistence(db));
 function routingProvidersFor(actorId: string): RoutingProvider[] {
   const byName: Record<'geoapify' | 'google' | 'valhalla', RoutingProvider | null> = {
@@ -84,7 +87,7 @@ if(identity)await email.configureWorker();
 const browserPush = new BrowserPush(db);
 if(identity)await browserPush.initialize();
 if(identity)await billing.initialize();
-const managedTrips = new ManagedTrips(db, market, id => routePortFor(id), config.identity?.inviteKey || key,
+const managedTrips = new ManagedTrips(db, market, id => routePortFor(id,{allowInternalWaypoints:true}), config.identity?.inviteKey || key,
   (id,point)=>roadProvider().nearbyLabel(id,point),traffic,(account,tx)=>billing.requireMembership(account,tx));
 if (!identity) await market.seed();
 let closing=false;
@@ -252,6 +255,15 @@ class Api {
       return { ok: true, csrfToken: identity.csrf(result.session) };
     });
   }
+  private billingCountry(req:Request){
+    if(!process.env.BILLING_CURRENCIES)return 'in';
+    const country=req.get('X-Billing-Country')?.toLowerCase();
+    if(!config.trustProxyHops||!process.env.BILLING_PROXY_SECRET||req.get('X-Billing-Proxy-Secret')!==process.env.BILLING_PROXY_SECRET||!country||!/^[a-z]{2}$/.test(country))throw new DomainError(503,'COUNTRY_UNKNOWN','Billing country could not be verified.');
+    return country;
+  }
+  @Get('billing/quote') billingQuote(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{requireManaged();await actor(req);return quote(this.billingCountry(req));});
+  }
   @Get('billing/status') billingStatus(@Req() req: Request, @Res() res: Response) {
     return handle(res,async()=>{requireManaged();return billing.settings(await currentActor(req));});
   }
@@ -259,7 +271,7 @@ class Api {
     return handle(res,async()=>{requireManaged();return billing.receipts(await actor(req));});
   }
   @Post('billing/checkout') billingCheckout(@Req() req: Request, @Res() res: Response) {
-    return handle(res,async()=>{requireManaged();return billing.checkout(await actor(req),req.body);});
+    return handle(res,async()=>{requireManaged();return billing.checkout(await actor(req),req.body,this.billingCountry(req));});
   }
   @Post('billing/refresh') billingRefresh(@Req() req: Request, @Res() res: Response) {
     return handle(res,async()=>{requireManaged();return billing.refresh(await actor(req),Object.keys(req.body||{}).length?req.body:undefined);});
@@ -306,6 +318,16 @@ class Api {
   }
   @Post('managed/contact') saveManagedContact(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return managedTrips.saveContact(await actor(req),req.body); });
+  }
+  @Post('managed/compare') compareDocuments(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>{
+      z.object({consent:z.literal(true)}).parse(req.body);
+      const session=await documentSession(req);
+      return documents!.compare(session);
+    });
+  }
+  @Get('admin/screening-metrics') screeningMetrics(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>drivers.monitoring(await actor(req)));
   }
   @Get('managed/verification-queue') vehicleQueue(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.queue(await actor(req)); });
@@ -411,8 +433,18 @@ class Api {
   @Get('rides/:id') ride(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => market.viewRide((await actor(req)).id, z.uuid().parse(req.params.id)));
   }
+  @Get('communities/:id/proofs/:member') proof(@Req() req:Request,@Res() res:Response){
+    res.set('Cache-Control','no-store');
+    return handle(res,async()=>market.proof(await actor(req),z.uuid().parse(req.params.id),z.uuid().parse(req.params.member)));
+  }
   @Get('communities/:id/members') members(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {const account=await actor(req);return market.members(account.id,z.uuid().parse(req.params.id),!!account.owner);});
+  }
+  @Get('admin/communities/:id/bank/:member') payoutDetails(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>communityOperations.bank(await actor(req),z.uuid().parse(req.params.id),z.uuid().parse(req.params.member)));
+  }
+  @Get('admin/communities') directory(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>communityOperations.directory(await actor(req)));
   }
   @Get('communities/:id/operations') communityOperations(@Req() req: Request,@Res() res: Response){
     return handle(res,async()=>{requireManaged();return communityOperations.read(await actor(req),z.uuid().parse(req.params.id));});
@@ -446,10 +478,7 @@ class Api {
       const account = await currentActor(req);
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
       const { origin, destination, country, allowInternational } = roadPreview.parse(req.body);
-      const result = await smartRouterFor(account?.id ?? 'guest:' + bucket).route([origin, destination], 'drive', {
-        expectedCountry: country,
-        allowInternational,
-      });
+      const {route:result}=await plan(db,routePortFor(account?.id??'guest:'+bucket,{expectedCountry:country,allowInternational,allowInternalWaypoints:true}),origin,destination,new Date());
       if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
       return result;
     });
@@ -505,6 +534,8 @@ class Api {
         });
       }
       if (!['community','invite','road-draft'].includes(String(req.params.domain))) requireFixtureTrips();
+      if(identity&&req.params.domain==='community'&&req.params.action==='join'&&!req.body?.proof)
+        throw new DomainError(400,'INVALID_INPUT','Attach a membership code or image.');
       return market.command(await actor(req), z.uuid().parse(req.get('Idempotency-Key')),
         req.params.domain + '/' + req.params.action, req.body);
     });
@@ -557,6 +588,7 @@ server.post('/api/v1/managed/documents/upload',express.raw({type:'application/oc
 server.post('/api/v1/safety/reports/:id/evidence',express.raw({type:'application/octet-stream',limit:'5mb'}),(req,res)=>{
   void handle(res,async()=>evidence!.upload(await documentSession(req),z.uuid().parse(req.params.id),req.body));
 });
+server.use('/api/v1/commands/community/join',express.json({limit:'700kb'}));
 server.use(express.json({ limit: '24kb' }));
 server.use((error: Error & { status?: number }, _req: Request, res: Response, next: NextFunction) => {
   if (!error.status) return next(error);
@@ -628,6 +660,8 @@ function flushPush(){
 const pushDispatcher=setInterval(flushPush,3000);
 pushDispatcher.unref();
 const cleanup = setInterval(() => {
+  if(identity)void refreshAdvice(db).catch(()=>console.error('Route advice refresh failed'));
+  if(identity)void aggregateTraffic(db).catch(()=>console.error('Traffic aggregation failed'));
   if(identity)void db.query("DELETE FROM community_chat WHERE created_at<now()-interval '30 days'").catch(()=>console.error(JSON.stringify({operation:'expire_community_chat'})));
   if(identity)void expireRideAlerts(db).catch(()=>console.error(JSON.stringify({operation:'expire_ride_alerts'})));
   void db.query("DELETE FROM managed_trip_location WHERE received_at < clock_timestamp()-interval '90 seconds'")

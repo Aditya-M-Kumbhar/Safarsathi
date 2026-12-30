@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 
 const defaultMap = 'https://tiles.openfreemap.org/styles/liberty';
-export const defaultGeoBudget = { daily: 2400, guestDaily: 1600 };
+export const defaultGeoBudget = { daily: 2400, guestDaily: 1600, primaryDaily: 2990 };
 
 function creditLimit(env: NodeJS.ProcessEnv, key: string, fallback: number) {
   const value = env[key];
@@ -58,9 +58,11 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
+  const geoFallbackKey = env.GEOAPIFY_FALLBACK_API_KEY || undefined;
   const geoBudget = {
-    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', defaultGeoBudget.daily),
+    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKey ? defaultGeoBudget.primaryDaily * 2 : defaultGeoBudget.daily),
     guestDaily: creditLimit(env, 'GEOAPIFY_GUEST_DAILY_CREDITS', defaultGeoBudget.guestDaily),
+    primaryDaily: creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily),
   };
   if (geoBudget.guestDaily >= geoBudget.daily)
     throw new Error('GEOAPIFY_GUEST_DAILY_CREDITS must leave credits for signed-in routing.');
@@ -89,7 +91,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoBudget, trafficGraph,
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoFallbackKey, geoBudget, trafficGraph,
     routingProvider, googleRoutes, valhallaRoutingUrl,
     payments,paymentsEnabled,email };
   if (fixture) return { ...base, identity: null };

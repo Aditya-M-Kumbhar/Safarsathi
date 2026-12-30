@@ -19,6 +19,7 @@ test('normalizes Geoapify coordinates and only accepts closely snapped route way
       return Response.json({ features: [{ properties: { place_id: 'p2', formatted: 'Pune stop', lon: 73.8, lat: 18.54,country_code:'in' } },
         { properties: { place_id: 'p3', formatted: 'Washington, DC', lon: -77.037, lat: 38.9,country_code:'us' } }] });
     }
+    assert.equal(url.searchParams.get('traffic'),'approximated');
     assert.equal(url.searchParams.get('waypoints'), '18.54,73.8|18.55,73.81');
     return Response.json({ features: [{ geometry: { type: 'MultiLineString', coordinates: [[[73.8,18.54],[73.81,18.55]]] },
       properties: { mode: 'drive', distance_units: 'meters', distance: 1400.5, time: 233.1, legs: [{ distance: 1400.5, time: 233.1 }],
@@ -89,4 +90,41 @@ test('provider throttling pauses calls and recovers after the cooldown', async (
   mock.timers.tick(31000);
   assert.deepEqual(await geo.autocomplete('member', 'station'), []);
   assert.equal(calls, 2);
+});
+
+test('switches to fallback Geoapify key after primaryDaily credits are used', async () => {
+  await db.exec('DELETE FROM route_credits');
+  const fallbackConfig = configuration({ GEOAPIFY_FALLBACK_API_KEY: 'fallback-key' });
+  assert.equal(fallbackConfig.geoBudget.primaryDaily, 2990);
+  assert.equal(fallbackConfig.geoBudget.daily, 5980);
+  const { geoBudget } = configuration({
+    GEOAPIFY_FALLBACK_API_KEY: 'fallback-key',
+    GEOAPIFY_PRIMARY_DAILY_CREDITS: '2',
+    GEOAPIFY_DAILY_CREDITS: '4',
+    GEOAPIFY_GUEST_DAILY_CREDITS: '1',
+  });
+  const usedKeys: string[] = [];
+  const geo = new Geoapify(db, 'primary-key', async input => {
+    usedKeys.push(new URL(String(input)).searchParams.get('apiKey')!);
+    return Response.json({ features: [] });
+  }, geoBudget, 'fallback-key');
+  await geo.autocomplete('member:1', 'a');
+  await geo.autocomplete('member:2', 'b');
+  await geo.autocomplete('member:3', 'c');
+  await geo.autocomplete('member:4', 'd');
+  assert.deepEqual(usedKeys, ['primary-key', 'primary-key', 'fallback-key', 'fallback-key']);
+});
+
+test('falls back immediately when primary key returns 429 or 403', async () => {
+  await db.exec('DELETE FROM route_credits');
+  const usedKeys: string[] = [];
+  const geo = new Geoapify(db, 'primary-key', async input => {
+    const key = new URL(String(input)).searchParams.get('apiKey')!;
+    usedKeys.push(key);
+    if (key === 'primary-key') return new Response(null, { status: 429 });
+    return Response.json({ features: [] });
+  }, { daily: 10, guestDaily: 5, primaryDaily: 2990 }, 'fallback-key');
+  assert.deepEqual(await geo.autocomplete('member:1', 'station'), []);
+  assert.deepEqual(await geo.autocomplete('member:2', 'station'), []);
+  assert.deepEqual(usedKeys, ['primary-key', 'fallback-key', 'fallback-key']);
 });
