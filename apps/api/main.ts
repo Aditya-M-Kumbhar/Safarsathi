@@ -39,7 +39,7 @@ const config = configuration();
 const db = await openDatabase(config.databaseUrl, config.dataDir);
 await initializeDatabase(db, config.mode);
 const identity = config.identity ? new ManagedIdentity(db, config.identity, config.origin) : null;
-const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget, config.geoFallbackKey) : null;
+const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoBudget, config.geoFallbackKeys) : null;
 const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
 const valhallaRouter = regionalValhalla(config.valhallaRoutingUrl,{in:process.env.VALHALLA_IN_URL,us:process.env.VALHALLA_US_URL,
   ca:process.env.VALHALLA_CA_URL,gb:process.env.VALHALLA_GB_URL,au:process.env.VALHALLA_AU_URL,de:process.env.VALHALLA_DE_URL});

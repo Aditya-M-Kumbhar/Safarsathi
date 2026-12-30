@@ -58,11 +58,12 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
-  const geoFallbackKey = env.GEOAPIFY_FALLBACK_API_KEY || undefined;
+  const geoFallbackKeys = [env.GEOAPIFY_FALLBACK_API_KEY, env.GEOAPIFY_FALLBACK_API_KEY_2].filter((value): value is string => Boolean(value));
+  const primaryDaily = creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily);
   const geoBudget = {
-    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKey ? defaultGeoBudget.primaryDaily * 2 : defaultGeoBudget.daily),
+    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKeys.length ? primaryDaily * (1 + geoFallbackKeys.length) : defaultGeoBudget.daily),
     guestDaily: creditLimit(env, 'GEOAPIFY_GUEST_DAILY_CREDITS', defaultGeoBudget.guestDaily),
-    primaryDaily: creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily),
+    primaryDaily,
   };
   if (geoBudget.guestDaily >= geoBudget.daily)
     throw new Error('GEOAPIFY_GUEST_DAILY_CREDITS must leave credits for signed-in routing.');
@@ -91,7 +92,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoFallbackKey, geoBudget, trafficGraph,
+    geoKey: env.GEOAPIFY_API_KEY || undefined, geoFallbackKeys, geoBudget, trafficGraph,
     routingProvider, googleRoutes, valhallaRoutingUrl,
     payments,paymentsEnabled,email };
   if (fixture) return { ...base, identity: null };
