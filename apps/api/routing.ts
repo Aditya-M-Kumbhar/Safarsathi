@@ -108,8 +108,13 @@ export class SharedRouteCache {
 
   async getPersistent(key: string, maxMemoryTtlMs: number): Promise<RoadRoute | null> {
     if (!this.persistence) return null;
-    const stored = await this.persistence.get(key);
-    if (!stored || !isValidGeometry(stored.route)) return null;
+    const persistence=this.persistence;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const stored=await Promise.race([
+      Promise.resolve().then(()=>persistence.get(key)).catch(()=>null),
+      new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),500);})
+    ]).finally(()=>clearTimeout(timer));
+    if (!stored || !Number.isFinite(stored.ttlMs)||stored.ttlMs<=0||!isValidGeometry(stored.route)) return null;
     if(stored.alternative&&isValidGeometry(stored.alternative))this.alternatives.set(stored.route,stored.alternative);
     this.set(key, stored.route, Math.min(maxMemoryTtlMs, stored.ttlMs));
     return stored.route;
@@ -125,9 +130,10 @@ export class SharedRouteCache {
   }
 
   persist(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number) {
-    if (!this.persistence || ttlMs <= 0) return;
+    if (!this.persistence || ttlMs <= 0 || this.pendingWrites.size>=32) return;
     // Fire-and-forget so L2 write latency never slows down the routing response.
-    const write = this.persistence.set(key, provider, mode, route, ttlMs,this.alternatives.get(route)).finally(() => {
+    const persistence=this.persistence;
+    const write = Promise.resolve().then(()=>persistence.set(key, provider, mode, route, ttlMs,this.alternatives.get(route))).catch(()=>undefined).finally(() => {
       this.pendingWrites.delete(write);
     });
     this.pendingWrites.add(write);
@@ -315,9 +321,12 @@ function routeCacheKey(
 }
 
 function isValidGeometry(route: RoadRoute) {
+  if(!route||!Array.isArray(route.lines)||!Array.isArray(route.legs)||route.lines.length!==route.legs.length)return false;
+  if(route.legs.some(l=>!l||!Number.isFinite(l.seconds)||!Number.isFinite(l.metres)||l.seconds<0||l.metres<0))return false;
   if (!Number.isFinite(route.metres) || route.metres < 0 || route.metres > maxRoadMetres) return false;
   if (!Number.isFinite(route.seconds) || route.seconds < 0 || route.seconds > maxRoadSeconds) return false;
-  if (!route.lines.length || route.lines.some(line => line.length < 2)) return false;
+  if (!route.lines.length || route.lines.some(line => !Array.isArray(line)||line.length < 2||
+      line.some(p=>!Array.isArray(p)||p.length!==2||!Number.isFinite(p[0])||!Number.isFinite(p[1])||Math.abs(p[0])>180||Math.abs(p[1])>90))) return false;
   return true;
 }
 
@@ -390,7 +399,7 @@ export class SmartRouter {
       if (persisted) return persisted;
 
       const result = await this.resolve(points, mode, options,ordered);
-      if (!result.route) return null;
+      if (!result.route) {this.store.set(key,null,10_000);return null;}
 
       // Simplify geometry strictly AFTER border validation succeeded on full raw geometry.
       const optimized = simplifyRoute(result.route, mode);
@@ -463,13 +472,13 @@ export class SmartRouter {
     const destination = points.at(-1)!;
     let sawBorderRejection: RouteBorderAnalysis | undefined;
     let lastError: unknown;
-    let anyProviderResponded = false;
+
 
     for (let providerIndex = 0; providerIndex < providers.length; providerIndex++) {
       const provider = providers[providerIndex];
       try {
         const candidates = await provider.route(points, mode, options);
-        anyProviderResponded = true;
+
         if (!candidates.length) {
           continue;
         }
@@ -482,6 +491,7 @@ export class SmartRouter {
           }
           return { route: picked.valid.route, trafficAware: Boolean(provider.supportsTraffic), provider: provider.name };
         }
+        if (!picked.rejected)throw new DomainError(503,"ROUTING_UNAVAILABLE","The routing service returned an invalid path. Try again.");
         if (picked.rejected) {
           sawBorderRejection = picked.rejected.analysis;
 
@@ -555,7 +565,7 @@ export class SmartRouter {
       throw noDomesticRouteError(country);
     }
 
-    if (!anyProviderResponded && lastError) throw lastError;
+    if (lastError) throw lastError;
     return { route: null, trafficAware: false, provider: this.providers[0].name };
   }
 

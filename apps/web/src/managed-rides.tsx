@@ -168,7 +168,8 @@ export function ManagedRideForm({ data, offer = false }: { data: Bootstrap; offe
   },[requestedAlert,offer,admitted,data.actor?.id]);
   const vehicle = useQuery({ queryKey: ['managed-vehicle',data.actor?.id], enabled: admitted && offer && !!data.actor,
     queryFn: () => api<ManagedVehicle | null>('managed/vehicle') });
-  const routeQuery=useRoadRoute(fields.pickup.place,fields.dropoff.place,admitted && !!data.actor && data.roadPreview && !picking);
+  const routeQuery=useRoadRoute(fields.pickup.place,fields.dropoff.place,admitted && !!data.actor && data.roadPreview && !picking,
+    offer&&Number.isFinite(Date.parse(departure))?browserInstant(departure):undefined);
   const route=routeQuery.data;
   if (!admitted) return <>
     <PageTitle title="Bookings are currently closed" description="You can still look up addresses and plan a journey."/>

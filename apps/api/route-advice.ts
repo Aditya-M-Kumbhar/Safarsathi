@@ -1,4 +1,5 @@
-import {randomUUID} from 'node:crypto';
+import {LookupCache} from './lookup-cache.ts';
+import {createHash,randomUUID} from 'node:crypto';
 import type {Point,RoadRoute,RoutingPort} from '../../packages/contracts/road.ts';
 import type {RidePins} from '../../packages/contracts/managed.ts';
 import type {Database,DatabaseQuery} from './db.ts';
@@ -28,13 +29,31 @@ export async function aggregateTraffic(db:Database){
     GROUP BY 1,2,3 HAVING count(distinct probe_key)>=3 ON CONFLICT DO NOTHING`);
   await db.query("DELETE FROM corridor_history WHERE day<current_date-56");
 }
+const spanCache=new WeakMap<RoadRoute,ReturnType<typeof corridorSpans>>();
+function spansFor(route:RoadRoute){
+  let spans=spanCache.get(route);
+  if(!spans){
+    spans=corridorSpans(route);
+    if(spans.length<=500)spanCache.set(route,spans);
+  }
+  return spans;
+}
+const histories=new WeakMap<Database,LookupCache<Map<string,number>>>();
 async function adjust(db:Database,routes:RoadRoute[],when:Date){
-  const spans=routes.map(corridorSpans);
-  const rows=await db.query<{road_key:string;speed:number}>(`SELECT road_key,percentile_cont(.5) WITHIN GROUP (ORDER BY speed) AS speed
+  const spans=routes.map(spansFor);
+  const keys=[...new Set(spans.flatMap(line=>line.map(s=>s.key)))];
+  if(!keys.length)return routes;
+  let history=histories.get(db);
+  if(!history){history=new LookupCache(64,60_000);histories.set(db,history);}
+  // Half-hour boundaries preserve India's local hour as well as whole-hour zones.
+  const id=createHash('sha256').update(JSON.stringify([Math.floor(+when/1800000),keys])).digest('hex');
+  const speeds=await history.lookup(id,async()=>{
+    const rows=await db.query<{road_key:string;speed:number}>(`SELECT road_key,percentile_cont(.5) WITHIN GROUP (ORDER BY speed) AS speed
     FROM corridor_history WHERE road_key=ANY($1::text[]) AND hour=extract(hour from ${localTime('$2::timestamptz')})
     AND (extract(isodow from day)>5)=(extract(isodow from ${localTime('$2::timestamptz')})>5)
-    GROUP BY road_key HAVING count(*)>=3`,[spans.flat().map(s=>s.key),when]);
-  const speeds=new Map(rows.rows.map(r=>[r.road_key,r.speed]));
+    GROUP BY road_key HAVING count(*)>=3`,[keys,when]);
+    return new Map(rows.rows.filter(r=>Number.isFinite(r.speed)&&r.speed>0).map(r=>[r.road_key,r.speed]));
+  },value=>value.size>0&&value.size<=3000);
   return routes.map((route,i)=>{
     const extra=spans[i].reduce((sum,s)=>sum+(s.end-s.start)*Math.max(0,Math.min(1,s.normal/(speeds.get(s.key)??s.normal)-1)),0);
     const seconds=Math.round(route.seconds*(1+Math.min(.3,extra/Math.max(1,route.metres))));
@@ -43,23 +62,35 @@ async function adjust(db:Database,routes:RoadRoute[],when:Date){
 }
 export async function plan(db:Database,port:RoutingPort,a:Point,b:Point,when:Date){
   const via=viaPoints(a,b);
-  const [direct,corridor]=await Promise.all([
+  const [primary,viaResult]=await Promise.allSettled([
     port.route([a,b],'drive'),
-    via.length?port.route(via,'drive').catch(()=>null):null
+    via.length?port.route(via,'drive'):null
   ]);
-  if(!direct)return {route:corridor?collapseRouteLegs(corridor):null};
-  const candidate=corridor??port.alternative?.(direct);
-  if(!candidate||!candidate.metres||!candidate.seconds){
-    const [route]=await adjust(db,[direct],when).catch(()=>[direct]);
-    return {route};
+  const direct=primary.status==='fulfilled'?primary.value:null;
+  const corridor=viaResult.status==='fulfilled'?viaResult.value:null;
+  if(!direct&&!corridor){
+    if(primary.status==='rejected')throw primary.reason;
+    if(viaResult.status==='rejected')throw viaResult.reason;
+    return {route:null};
   }
-  const choices=[direct,collapseRouteLegs(candidate)];
-  const [base,city]=await adjust(db,choices,when).catch(()=>choices);
-  const prefer=corridor?city.seconds<=base.seconds*1.05&&city.metres<=base.metres*1.03:
-    city.seconds+city.metres*.012+30<base.seconds+base.metres*.012;
-  const route=prefer?city:base,other=prefer?base:city;
-  const same=Math.floor((+when+route.seconds*1000)/60000)===Math.floor((+when+other.seconds*1000)/60000);
-  if(!same||other.metres>route.metres*1.05)return {route};
+  const alternative=direct&&port.alternative?.(direct);
+  const choices:RoadRoute[]=[];
+  if(direct)choices.push(direct);
+  if(corridor)choices.push(collapseRouteLegs(corridor));
+  if(alternative?.metres&&alternative.seconds)choices.push(collapseRouteLegs(alternative));
+  const adjusted=await adjust(db,choices,when).catch(()=>choices);
+  const score=(r:RoadRoute)=>r.seconds+r.metres*.012;
+  const base=adjusted[0];
+  let route=base;
+  if(alternative?.metres&&alternative.seconds&&score(adjusted.at(-1)!)+30<score(base))route=adjusted.at(-1)!;
+  if(direct&&corridor){
+    const city=adjusted[1];
+    if(city.seconds<=route.seconds*1.05&&city.metres<=route.metres*1.03)route=city;
+  }
+  const arrival=(r:RoadRoute)=>Math.floor((+when+r.seconds*1000)/60000);
+  const other=adjusted.filter(r=>r!==route&&arrival(r)===arrival(route)&&r.metres<=route.metres*1.05)
+    .sort((x,y)=>score(x)-score(y))[0];
+  if(!other)return {route};
   const label=projections(other.lines,shiv,1100).length?'Via Shivajinagar':projections(other.lines,[73.847,18.56],1600).length?'Via Khadki':'Alternative route';
   return {route,other,label};
 }

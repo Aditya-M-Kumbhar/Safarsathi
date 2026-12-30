@@ -1,3 +1,5 @@
+import {LookupCache} from './lookup-cache.ts';
+import type {RoadPlace as CachedPlace} from '../../packages/contracts/road.ts';
 import {quote} from './local-prices.ts';
 import {plan,refreshAdvice,aggregateTraffic} from './route-advice.ts';
 import { CommunityOperations } from './community-operations.ts';
@@ -43,6 +45,7 @@ const roads = config.geoKey ? new Geoapify(db, config.geoKey, fetch, config.geoB
 const googleRoutes = config.googleRoutes ? new GoogleRoutesProvider(config.googleRoutes) : null;
 const valhallaRouter = regionalValhalla(config.valhallaRoutingUrl,{in:process.env.VALHALLA_IN_URL,us:process.env.VALHALLA_US_URL,
   ca:process.env.VALHALLA_CA_URL,gb:process.env.VALHALLA_GB_URL,au:process.env.VALHALLA_AU_URL,de:process.env.VALHALLA_DE_URL});
+const suggestions=new LookupCache<CachedPlace[]>(384,180_000);
 const sharedRouteCache = new SharedRouteCache(512, postgresRoutePersistence(db));
 function routingProvidersFor(actorId: string): RoutingProvider[] {
   const byName: Record<'geoapify' | 'google' | 'valhalla', RoutingProvider | null> = {
@@ -470,15 +473,16 @@ class Api {
         country:z.string().refine(isCountryCode).optional() }).strict().parse(req.body);
       const search = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
-      return roadProvider().autocomplete('guest:' + bucket, search,country);
+      const cacheKey=createHmac('sha256',key).update(JSON.stringify([country,search.toLowerCase()])).digest('hex');
+      return suggestions.lookup(cacheKey,()=>roadProvider().autocomplete('guest:' + bucket,search,country),places=>places.length>0);
     });
   }
   @Post('road/preview') roadRoute(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => {
       const account = await currentActor(req);
       const bucket = createHmac('sha256', key).update('autocomplete:' + (req.ip || req.socket.remoteAddress || 'unknown')).digest('hex');
-      const { origin, destination, country, allowInternational } = roadPreview.parse(req.body);
-      const {route:result}=await plan(db,routePortFor(account?.id??'guest:'+bucket,{expectedCountry:country,allowInternational,allowInternalWaypoints:true}),origin,destination,new Date());
+      const { origin, destination, country, allowInternational, departure } = roadPreview.parse(req.body);
+      const {route:result}=await plan(db,routePortFor(account?.id??'guest:'+bucket,{expectedCountry:country,allowInternational,allowInternalWaypoints:true}),origin,destination,departure?new Date(departure):new Date());
       if (!result) throw new DomainError(422, 'NO_ROAD_ROUTE', 'A route could not be found between those locations.');
       return result;
     });
