@@ -349,7 +349,7 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
           provider: 'geoapify',
           variant: 'balanced',
           route: { metres: 141_600, seconds: 6_200, legs: [{ metres: 141_600, seconds: 6_200 }], lines: [pts] },
-        }];
+        },{provider:"geoapify",variant:"alt",route:{metres:142000,seconds:6210,legs:[{metres:142000,seconds:6210}],lines:[pts]}}];
       },
     };
     const persistence = postgresRoutePersistence(db, () => {});
@@ -367,6 +367,7 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
     const routerB = new SmartRouter({ providers: [provider], cache: cacheB, log: () => {} });
     const second = await routerB.route([PUNE, MUMBAI], 'drive');
     assert.equal(second?.metres, 141_600);
+    assert.equal(cacheB.alternatives.get(second!)?.seconds,6210);
     assert.equal(calls, 1);
 
     // Expired L2 rows are ignored and re-fetched.

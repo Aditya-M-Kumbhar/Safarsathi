@@ -121,6 +121,10 @@ export class Geoapify {
     const params: Record<string, string> = {
       waypoints: points.map(([lon, lat]) => `${lat},${lon}`).join('|'), mode, units: 'metric', format: 'geojson',
     };
+    if(mode==='drive'){
+      params.traffic='approximated';
+      if(points.length===6&&options.allowInternalWaypoints)params.intermediate_waypoint_mode='through_stop';
+    }
     if (mode === 'drive' && options.preference === 'short') {
       params.type = 'short';
     }

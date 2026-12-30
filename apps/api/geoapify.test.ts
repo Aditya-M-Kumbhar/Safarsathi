@@ -19,6 +19,7 @@ test('normalizes Geoapify coordinates and only accepts closely snapped route way
       return Response.json({ features: [{ properties: { place_id: 'p2', formatted: 'Pune stop', lon: 73.8, lat: 18.54,country_code:'in' } },
         { properties: { place_id: 'p3', formatted: 'Washington, DC', lon: -77.037, lat: 38.9,country_code:'us' } }] });
     }
+    assert.equal(url.searchParams.get('traffic'),'approximated');
     assert.equal(url.searchParams.get('waypoints'), '18.54,73.8|18.55,73.81');
     return Response.json({ features: [{ geometry: { type: 'MultiLineString', coordinates: [[[73.8,18.54],[73.81,18.55]]] },
       properties: { mode: 'drive', distance_units: 'meters', distance: 1400.5, time: 233.1, legs: [{ distance: 1400.5, time: 233.1 }],

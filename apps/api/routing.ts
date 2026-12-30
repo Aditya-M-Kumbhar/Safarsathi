@@ -36,8 +36,8 @@ export interface RoutingProvider {
 }
 
 export interface RoutePersistence {
-  get(key: string): Promise<{ route: RoadRoute; ttlMs: number } | null>;
-  set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number): Promise<void>;
+  get(key: string): Promise<{ route: RoadRoute; alternative?:RoadRoute; ttlMs: number } | null>;
+  set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number, alternative?:RoadRoute): Promise<void>;
 }
 
 /** PostgreSQL-backed L2 route cache that survives restarts and stretches free API quotas. */
@@ -45,20 +45,21 @@ export function postgresRoutePersistence(db: Database, log: (entry: Record<strin
   return {
     async get(key: string) {
       try {
-        const result = await db.query<{ route: RoadRoute; remaining_ms: number }>(
+        const result = await db.query<{ route: RoadRoute & {alternative?:RoadRoute}; remaining_ms: number }>(
           `SELECT route, GREATEST(0, EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) * 1000)::float8 AS remaining_ms
            FROM route_cache WHERE cache_key = $1 AND expires_at > clock_timestamp()`,
           [key],
         );
         const row = result.rows[0];
         if (!row || row.remaining_ms <= 0) return null;
-        return { route: row.route, ttlMs: row.remaining_ms };
+        const {alternative,...route}=row.route;
+        return {route,alternative, ttlMs: row.remaining_ms };
       } catch (error) {
         log({ operation: 'route_cache_read_failed', error: (error as Error).name });
         return null;
       }
     },
-    async set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number) {
+    async set(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number, alternative?:RoadRoute) {
       try {
         const seconds = Math.max(1, Math.floor(ttlMs / 1000));
         await db.query(
@@ -70,7 +71,7 @@ export function postgresRoutePersistence(db: Database, log: (entry: Record<strin
              route = EXCLUDED.route,
              expires_at = EXCLUDED.expires_at,
              created_at = now()`,
-          [key, provider, mode, JSON.stringify(route), seconds],
+          [key, provider, mode, JSON.stringify(alternative?{...route,alternative}:route), seconds],
         );
       } catch (error) {
         log({ operation: 'route_cache_write_failed', error: (error as Error).name });
@@ -108,6 +109,7 @@ export class SharedRouteCache {
     if (!this.persistence) return null;
     const stored = await this.persistence.get(key);
     if (!stored || !isValidGeometry(stored.route)) return null;
+    if(stored.alternative&&isValidGeometry(stored.alternative))this.alternatives.set(stored.route,stored.alternative);
     this.set(key, stored.route, Math.min(maxMemoryTtlMs, stored.ttlMs));
     return stored.route;
   }
@@ -124,7 +126,7 @@ export class SharedRouteCache {
   persist(key: string, provider: string, mode: 'drive' | 'walk', route: RoadRoute, ttlMs: number) {
     if (!this.persistence || ttlMs <= 0) return;
     // Fire-and-forget so L2 write latency never slows down the routing response.
-    const write = this.persistence.set(key, provider, mode, route, ttlMs).finally(() => {
+    const write = this.persistence.set(key, provider, mode, route, ttlMs,this.alternatives.get(route)).finally(() => {
       this.pendingWrites.delete(write);
     });
     this.pendingWrites.add(write);
@@ -371,7 +373,7 @@ export class SmartRouter {
     if (points.length < 2 || points.length > (options.allowInternalWaypoints?6:4) || points.some(point => !wgs84.safeParse(point).success)) {
       return null;
     }
-    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v4').join(',');
+    const providerOrder = this.providers.map(provider => provider.name+(provider.supportsTraffic?'-traffic':'-static')+'-v5').join(',');
     const key = routeCacheKey(providerOrder, points, mode, options);
     const cached = this.store.get(key);
     if (cached.hit) return cached.value;

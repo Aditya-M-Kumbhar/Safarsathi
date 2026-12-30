@@ -43,9 +43,11 @@ async function adjust(db:Database,routes:RoadRoute[],when:Date){
 }
 export async function plan(db:Database,port:RoutingPort,a:Point,b:Point,when:Date){
   const via=viaPoints(a,b);
-  const direct=await port.route([a,b],'drive');
-  if(!direct)return {route:direct};
-  const corridor=via.length?await port.route(via,'drive').catch(()=>null):null;
+  const [direct,corridor]=await Promise.all([
+    port.route([a,b],'drive'),
+    via.length?port.route(via,'drive').catch(()=>null):null
+  ]);
+  if(!direct)return {route:corridor?collapseRouteLegs(corridor):null};
   const candidate=corridor??port.alternative?.(direct);
   if(!candidate||!candidate.metres||!candidate.seconds){
     const [route]=await adjust(db,[direct],when).catch(()=>[direct]);
