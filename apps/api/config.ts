@@ -58,7 +58,11 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
-  const geoFallbackKeys = [env.GEOAPIFY_FALLBACK_API_KEY, env.GEOAPIFY_FALLBACK_API_KEY_2].filter((value): value is string => Boolean(value));
+  const geoFallbackKeys = [
+    env.GEOAPIFY_FALLBACK_API_KEY,
+    env.GEOAPIFY_FALLBACK_API_KEY_2,
+    env.GEOAPIFY_FALLBACK_API_KEY_3,
+  ].filter((value): value is string => Boolean(value));
   const primaryDaily = creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily);
   const geoBudget = {
     daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKeys.length ? primaryDaily * (1 + geoFallbackKeys.length) : defaultGeoBudget.daily),

@@ -102,11 +102,18 @@ test('switches across primary and two fallback Geoapify keys at primaryDaily int
     GEOAPIFY_FALLBACK_API_KEY_2: 'fallback-key-2',
   });
   assert.equal(threeKeyConfig.geoBudget.daily, 8970);
+  const fourKeyConfig = configuration({
+    GEOAPIFY_FALLBACK_API_KEY: 'fallback-key-1',
+    GEOAPIFY_FALLBACK_API_KEY_2: 'fallback-key-2',
+    GEOAPIFY_FALLBACK_API_KEY_3: 'fallback-key-3',
+  });
+  assert.equal(fourKeyConfig.geoBudget.daily, 11960);
   const { geoBudget, geoFallbackKeys } = configuration({
     GEOAPIFY_FALLBACK_API_KEY: 'fallback-key-1',
     GEOAPIFY_FALLBACK_API_KEY_2: 'fallback-key-2',
+    GEOAPIFY_FALLBACK_API_KEY_3: 'fallback-key-3',
     GEOAPIFY_PRIMARY_DAILY_CREDITS: '2',
-    GEOAPIFY_DAILY_CREDITS: '6',
+    GEOAPIFY_DAILY_CREDITS: '8',
     GEOAPIFY_GUEST_DAILY_CREDITS: '1',
   });
   const usedKeys: string[] = [];
@@ -114,13 +121,14 @@ test('switches across primary and two fallback Geoapify keys at primaryDaily int
     usedKeys.push(new URL(String(input)).searchParams.get('apiKey')!);
     return Response.json({ features: [] });
   }, geoBudget, geoFallbackKeys);
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 8; i++) {
     await geo.autocomplete(`member:${i}`, 'a');
   }
   assert.deepEqual(usedKeys, [
     'primary-key', 'primary-key',
     'fallback-key-1', 'fallback-key-1',
     'fallback-key-2', 'fallback-key-2',
+    'fallback-key-3', 'fallback-key-3',
   ]);
 });
 
