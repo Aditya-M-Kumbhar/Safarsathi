@@ -108,6 +108,7 @@ test('switches across primary and two fallback Geoapify keys at primaryDaily int
     GEOAPIFY_FALLBACK_API_KEY_3: 'fallback-key-3',
   });
   assert.equal(fourKeyConfig.geoBudget.daily, 11960);
+  assert.equal(fourKeyConfig.geoBudget.guestDaily, 6400);
   const { geoBudget, geoFallbackKeys } = configuration({
     GEOAPIFY_FALLBACK_API_KEY: 'fallback-key-1',
     GEOAPIFY_FALLBACK_API_KEY_2: 'fallback-key-2',

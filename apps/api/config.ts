@@ -63,10 +63,11 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
     env.GEOAPIFY_FALLBACK_API_KEY_2,
     env.GEOAPIFY_FALLBACK_API_KEY_3,
   ].filter((value): value is string => Boolean(value));
+  const keyCount = 1 + geoFallbackKeys.length;
   const primaryDaily = creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily);
   const geoBudget = {
-    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKeys.length ? primaryDaily * (1 + geoFallbackKeys.length) : defaultGeoBudget.daily),
-    guestDaily: creditLimit(env, 'GEOAPIFY_GUEST_DAILY_CREDITS', defaultGeoBudget.guestDaily),
+    daily: creditLimit(env, 'GEOAPIFY_DAILY_CREDITS', geoFallbackKeys.length ? primaryDaily * keyCount : defaultGeoBudget.daily),
+    guestDaily: creditLimit(env, 'GEOAPIFY_GUEST_DAILY_CREDITS', geoFallbackKeys.length ? defaultGeoBudget.guestDaily * keyCount : defaultGeoBudget.guestDaily),
     primaryDaily,
   };
   if (geoBudget.guestDaily >= geoBudget.daily)
