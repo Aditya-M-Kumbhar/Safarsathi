@@ -314,6 +314,9 @@ class Api {
       return documents!.compare(session);
     });
   }
+  @Get('admin/screening-metrics') screeningMetrics(@Req() req:Request,@Res() res:Response){
+    return handle(res,async()=>drivers.monitoring(await actor(req)));
+  }
   @Get('managed/verification-queue') vehicleQueue(@Req() req: Request, @Res() res: Response) {
     return handle(res, async () => { requireManaged(); return drivers.queue(await actor(req)); });
   }

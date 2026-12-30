@@ -1,5 +1,13 @@
 # RideNSync implementation status
 
+## RC checks and reapplication • local only
+
+Apply migration 032 after 031. Stage 1 requires matching RC details as well as licence and portrait. Unsupported documents stay in manual review. Reapplication feedback is private to the driver, preserved across revisions and sent only after an owner decision. No earlier internal audit reasons are exposed. RC parsing has synthetic text coverage only.
+
+## Screening monitoring • local only
+
+Apply migration 031 before starting this revision. The platform owner driver directory shows 28 days of screening outcomes, elapsed time and optional manual findings. Only explicit findings for decisive checks enter discrepancy rates. Reviewers see the model output, so review agreement is subject to selection and confirmation bias. No historical labels are inferred. Synthetic tests cover uncertainty routing, owner access and keeping unrelated rejection reasons separate. Real-world calibration remains pending.
+
 ## Administration and routing • local changes
 
 Apply migrations 029 and 030 in order after 028 before deploying the new API. The platform owner dashboard at `/admin` links to the driver directory, communities, safety, ride operations, billing and email. Community owners use `/communities/:id/admin`. See [administration rollout](docs/runbooks/administration.md) for assumptions, runtime dependencies and limitations.

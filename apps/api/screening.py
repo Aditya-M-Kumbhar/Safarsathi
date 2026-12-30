@@ -52,10 +52,12 @@ def face(image):
     return face_recognition.face_encodings(pixels, boxes, num_jitters=1)[0], None
 
 
-licence, photo = map(read, json.load(sys.stdin))
+inputs = json.load(sys.stdin)
+licence, photo = map(read, inputs[:2])
 observations = list(lines(licence))
 a, first = face(licence)
 b, second = face(photo)
 distance = None if first or second else float(np.linalg.norm(a - b))
-print(json.dumps({"lines": observations, "distance": distance,
+rc = list(lines(read(inputs[2]))) if len(inputs) == 3 else []
+print(json.dumps({"registration": rc, "lines": observations, "distance": distance,
                   "issue": first or second or ("duplicate" if distance < 0.01 else None)}))

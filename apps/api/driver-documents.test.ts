@@ -1,3 +1,4 @@
+import {registrationCheck} from './screening.ts';
 import {dispatchNotifications,notifications} from '../worker/notifications.ts';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,7 +27,7 @@ before(async()=>{
     if(init?.method==='POST'){files.set(path,Buffer.from(init.body as Uint8Array));return new Response('{}');}
     if(init?.method==='DELETE'){const {prefixes}=JSON.parse(String(init.body));prefixes.forEach((key:string)=>files.delete(key));return new Response('[]');}
     const file=files.get(path);return file?new Response(new Uint8Array(file)):new Response('',{status:404});
-  },async(name)=>({passed:name==='Synthetic Licence',detail:name==='Synthetic Licence'?'Checks passed':'Flagged'}));
+  },async(name)=>({rcResult:'match',passed:name==='Synthetic Licence',detail:name==='Synthetic Licence'?'Checks passed':'Flagged'}));
 });
 after(async()=>db?.close());
 test('private upload and explicit review preserve the vehicle revision and reject unrelated access',async()=>{
@@ -70,6 +71,7 @@ test('only a current Stage 1 pass notifies its driver, with no automatic approva
     await db.query('INSERT INTO managed_accounts(id) VALUES($1)',[person.id]);
     await db.transaction(tx=>drivers.submit(tx,person,{licenceName:pass?'Synthetic Licence':'Other Name',vehicle:'Test car',plate:pass?'TEST02':'TEST03',seats:2}));
     await documents.upload(session(person),'licence','true',image);
+    await documents.upload(session(person),'registration','true',image);
     const photo=await documents.upload(session(person),'photo','true',image);
     await documents.compare(session(person));
     await assert.rejects(documents.compare(session(person)),{status:409});
@@ -84,7 +86,35 @@ test('only a current Stage 1 pass notifies its driver, with no automatic approva
     assert.equal((await notifications(db,stranger.id)).length,0);
     assert.equal((await drivers.vehicle(person.id))?.state,'pending');
     assert.equal((await drivers.vehicle(person.id))?.stage_one_passed,pass);
+    await assert.rejects(drivers.monitoring(person),{status:403});
+    if(pass){
+      const vehicle=await drivers.vehicle(person.id);
+      await db.transaction(tx=>drivers.review(tx,reviewer,{id:person.id,revision:vehicle!.revision,documentsVersion:vehicle!.documents_version,
+        decision:'rejected',reason:'Expired document fixture',nameVerified:true,faceVerified:true}));
+      await dispatchNotifications(db);
+      assert.deepEqual((await notifications(db,person.id)).map(n=>n.kind),['ManagedDriverReapply']);
+      assert.equal((await drivers.vehicle(person.id))?.feedback?.[0].comment,'Expired document fixture');
+      await db.transaction(tx=>drivers.submit(tx,person,{licenceName:'Synthetic Licence',vehicle:'Test car',plate:'TEST02',seats:2}));
+      assert.equal((await drivers.vehicle(person.id))?.feedback?.length,1);
+      const stats=await drivers.monitoring(reviewer);
+      const rated=stats.filter(r=>r.name_verified!==null);
+      assert.equal(rated.length,1);
+      assert.equal(rated[0].name_verified,true);
+      assert.equal(rated[0].face_verified,true);
+      assert.equal(rated[0].name_result,'match');
+      assert.equal(rated[0].n,1);
+      assert.ok(!JSON.stringify(stats).includes(person.id));
+    }
     await documents.remove(session(person),photo.id);
     assert.equal((await notifications(db,person.id)).length,0);
   }
+});
+
+test('RC comparison separates mismatches from unreadable documents',()=>{
+  const lines=['Regn. No: MH 12 AB 1234','Maker: Tata','Model: Altroz'].map(text=>({text,confidence:95}));
+  assert.equal(registrationCheck('MH12-AB-1234','Tata Altroz white',lines),'match');
+  assert.equal(registrationCheck('MH12AB1235','Tata Altroz',lines),'flag');
+  assert.equal(registrationCheck('MH12AB1234','Tata Tiago',lines),'flag');
+  assert.equal(registrationCheck('MH12AB1234','Tata Altroz',lines.slice(0,2)),'uncertain');
+  assert.equal(registrationCheck('MH12AB1234','Tata Altroz',lines.map(l=>({...l,confidence:25}))),'uncertain');
 });

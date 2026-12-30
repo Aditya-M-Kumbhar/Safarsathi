@@ -1,4 +1,4 @@
-import {screen} from './screening.ts';
+import {screen,type Result} from './screening.ts';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../../packages/contracts/index.ts';
@@ -65,32 +65,47 @@ export class DriverDocuments {
     if(this.running>=1)throw blocked('Comparison busy. Try again shortly.');
     this.running++;
     try{
-    const row=(await this.db.query<{revision:number;documents_version:number;licence_name:string|null;licence:string;photo:string}>(`UPDATE managed_driver_vehicles v SET screening_id=$2,stage_one_passed=false,screening='Checking',screening_started=clock_timestamp()
+    const row=(await this.db.query<{revision:number;documents_version:number;plate:string;vehicle:string;rc:string|null;licence_name:string|null;licence:string;photo:string}>(`UPDATE managed_driver_vehicles v SET screening_id=$2,stage_one_passed=false,screening='Checking',screening_started=clock_timestamp()
       FROM driver_documents l,driver_documents p
       WHERE v.actor_id=$1 AND v.state='pending' AND (v.screening IS NULL OR (v.screening='Checking' AND v.screening_started<now()-interval '3 minutes'))
       AND l.actor_id=v.actor_id AND l.kind='licence' AND l.state='ready'
       AND p.actor_id=v.actor_id AND p.kind='photo' AND p.state='ready'
-      RETURNING v.revision,v.documents_version,v.licence_name,l.id AS licence,p.id AS photo`,[actor,attempt])).rows[0];
+      RETURNING v.revision,v.documents_version,v.licence_name,v.plate,v.vehicle,(SELECT id FROM driver_documents WHERE actor_id=v.actor_id AND kind='registration' AND state='ready') AS rc,l.id AS licence,p.id AS photo`,[actor,attempt])).rows[0];
     if(!row)throw blocked('Upload a licence and photo for a pending application. Each version can be checked once.');
     void (async()=>{
       let passed=false;
+      let rcResult:Result='unavailable',nameResult:Result='unavailable',faceResult:Result='unavailable';
       let result='Manual review · Comparison unavailable. Inspect licence and photo.';
       try{
         const licence=await this.file(session,row.licence);
         if(licence.type==='application/pdf')result='Manual review · Open the PDF and compare name and portrait.';
         else if(!row.licence_name)result='Manual review · No licence name entered.';
         else {
-          const outcome=await this.compareImages(row.licence_name,licence.bytes,(await this.file(session,row.photo)).bytes);
+          const doc=row.rc?await this.file(session,row.rc):null;
+          const rc=doc&&doc.type!=='application/pdf'?{bytes:doc.bytes,plate:row.plate,vehicle:row.vehicle}:undefined;
+          const outcome=await this.compareImages(row.licence_name,licence.bytes,(await this.file(session,row.photo)).bytes,rc);
+          rcResult=rc?outcome.rcResult??'unavailable':'unavailable';
           result=outcome.detail;
           passed=outcome.passed;
+          nameResult=outcome.nameResult??(passed?'match':'unavailable');
+          faceResult=outcome.faceResult??(passed?'match':'unavailable');
         }
       }catch{
         result='Manual review · Comparison failed. Inspect licence and photo.';
       }
+      if(rcResult!=='match'){
+        const prefix=rcResult==='flag'||result.startsWith('Flagged')?'Flagged':'Manual review';
+        result=prefix+' · '+(passed?'Licence name and portrait matched.':result.replace(/^(Flagged|Manual review) · /,''))+
+          (rcResult==='flag'?' RC discrepancy. Compare registration number, make and model.':' RC inconclusive or unavailable. Check registration number, make and model manually.');
+        passed=false;
+      }else result+=' RC number and vehicle matched.';
       await this.db.transaction(async tx=>{
         const saved=await tx.query(`UPDATE managed_driver_vehicles SET screening=$4,stage_one_passed=$5
           WHERE actor_id=$1 AND revision=$2 AND documents_version=$3 AND state='pending'
           AND screening_id=$6 AND screening='Checking' RETURNING actor_id`,[actor,row.revision,row.documents_version,result,passed,attempt]);
+        if(saved.rows.length)await tx.query(`INSERT INTO screening_metrics(attempt,elapsed_ms,name_result,face_result,rc_result)
+          SELECT screening_id,greatest(0,extract(epoch from clock_timestamp()-screening_started)*1000)::int,$2,$3,$4
+          FROM managed_driver_vehicles WHERE screening_id=$1`,[attempt,nameResult,faceResult,rcResult]);
         if(passed&&saved.rows.length)await tx.query("INSERT INTO outbox(id,type,payload) VALUES($1,'ManagedDriverStageOnePassed',$2)",
           [attempt,JSON.stringify({attempt,actorId:actor})]);
       });
@@ -104,7 +119,7 @@ export class DriverDocuments {
     const type=documentType(bytes,kind);
     const row=await this.db.transaction(async tx=>{
       const vehicle=(await tx.query('SELECT state FROM managed_driver_vehicles WHERE actor_id=$1 FOR UPDATE',[actor])).rows[0];
-      if (!vehicle || !['pending','approved'].includes(String(vehicle.state))) throw blocked('Save your vehicle details before uploading documents.');
+      if (!vehicle || !['pending','approved','rejected'].includes(String(vehicle.state))) throw blocked('Save your vehicle details before uploading documents.');
       const previous=await tx.query("SELECT id FROM driver_documents WHERE actor_id=$1 AND kind=$2 AND state<>'removed'",[actor,kind]);
       if(previous.rows.length) throw blocked('Remove the previous file before uploading a replacement.');
       const count=await tx.query("SELECT count(*)::int AS total FROM driver_documents WHERE actor_id=$1 AND created_at>clock_timestamp()-interval '1 hour'",[actor]);

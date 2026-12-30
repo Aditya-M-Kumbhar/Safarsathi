@@ -121,4 +121,10 @@ test('Stage 1 requires reliable holder text and one matching face',()=>{
   assert.match(check('Name: Fixture Driver',null).detail,/clear face/);
   assert.match(check('Name: Fixture Driver',0.7).detail,/mismatch/);
   assert.equal(check('Name: Fixture Driver',0.47).passed,false);
+  assert.equal(check('Name: Fixture Driver',0.47).faceResult,'uncertain');
+  assert.equal(check('Name: Fixture Driver',0.3,60).nameResult,'uncertain');
+  assert.equal(check('Name: Fixture Driver',0.7).faceResult,'flag');
+  const mismatch={text:'Name: Different Person',confidence:97};
+  assert.equal(assess('Fixture Driver',{lines:[mismatch,mismatch],distance:0.3,issue:null}).nameResult,'flag');
+  assert.equal(check('Name: Fixture Driver',null).faceResult,'uncertain');
 });

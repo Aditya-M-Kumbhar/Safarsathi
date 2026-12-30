@@ -49,8 +49,17 @@ export class DriverOperations {
       canReview: await this.authorized(actor, 'vehicle_reviewer'), canOperate: await this.authorized(actor, 'operations_admin') };
   }
   async vehicle(actor: string) {
-    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.vehicle_type,v.documents_version,v.licence_name,v.stage_one_passed,a.driver_suspended
+    return (await this.db.query<ManagedVehicle & Record<string, unknown>>(`SELECT v.actor_id,v.vehicle,v.plate,v.registration_region,v.seat_limit,v.state,v.revision,v.valid_until,v.vehicle_type,v.documents_version,v.licence_name,v.stage_one_passed,a.driver_suspended,
+      (SELECT json_agg(json_build_object('revision',f.revision,'comment',f.comment,'sent_at',f.sent_at) ORDER BY f.revision DESC)
+       FROM driver_feedback f WHERE f.actor_id=v.actor_id) AS feedback
       FROM managed_driver_vehicles v JOIN managed_accounts a ON a.id=v.actor_id WHERE v.actor_id=$1`, [actor])).rows[0] || null;
+  }
+  async monitoring(actor:Actor){
+    if(!actor.owner)throw forbidden();
+    return (await this.db.query(`SELECT to_char(date_trunc('week',recorded_at AT TIME ZONE 'Asia/Kolkata'),'YYYY-MM-DD') AS week,
+      model,name_result,face_result,name_verified,face_verified,rc_result,count(*)::int AS n,sum(elapsed_ms)::float8 AS ms
+      FROM screening_metrics WHERE recorded_at>=clock_timestamp()-interval '28 days'
+      GROUP BY 1,2,3,4,5,6,7 ORDER BY 1 DESC`)).rows;
   }
   async queue(actor: Actor) {
     await this.requireRole(this.db, actor, 'vehicle_reviewer');
@@ -88,6 +97,11 @@ export class DriverOperations {
       throw blocked('Refresh the document list before reviewing this submission.');
     if (value.decision==='approved' && uploaded.length && (!value.documentsReviewed || (uploaded.some(row=>row.kind==='aadhaar') && !value.aadhaarVerified)))
       throw blocked('Confirm review of the supplied documents, including official Aadhaar validation if supplied.');
+    if(value.decision!=='revoked'&&(value.nameVerified!==undefined||value.faceVerified!==undefined)){
+      await tx.query(`UPDATE screening_metrics SET name_verified=$2,face_verified=$3
+        WHERE attempt=(SELECT screening_id FROM managed_driver_vehicles WHERE actor_id=$1)`,
+        [value.id,value.nameVerified??null,value.faceVerified??null]);
+    }
     if (value.decision === 'approved') {
       const limit = new Date([value.licence,value.registration,value.insurance].sort()[0] + 'T23:59:59+05:30');
       if (limit <= await databaseTime(tx)) throw blocked('All three documents must still be valid.');
@@ -104,6 +118,12 @@ export class DriverOperations {
     } else {
       await tx.query('UPDATE managed_driver_vehicles SET state=$2,reviewer_id=$3,revision=revision+1 WHERE actor_id=$1',
         [value.id,value.decision,actor.id]);
+      if(value.decision==='rejected'){
+        const feedback=randomUUID();
+        await tx.query('INSERT INTO driver_feedback(id,actor_id,revision,reviewer_id,comment) VALUES($1,$2,$3,$4,$5)',
+          [feedback,value.id,value.revision,actor.id,value.reason]);
+        await tx.query("INSERT INTO outbox(id,type,payload) VALUES($1,'ManagedDriverReapply',$2)",[feedback,JSON.stringify({feedback})]);
+      }
       const trips = (await tx.query<{ id: string }>("SELECT id FROM managed_trips WHERE driver_id=$1 AND state IN ('published','active')", [value.id])).rows;
       for (const trip of trips) await cancelManagedTrip(tx, trip.id, true);
     }
