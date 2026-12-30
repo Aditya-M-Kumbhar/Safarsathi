@@ -29,6 +29,8 @@ services:
         sync: false
       - key: GEOAPIFY_FALLBACK_API_KEY_2
         sync: false
+      - key: GEOAPIFY_FALLBACK_API_KEY_3
+        sync: false
       - key: GEOAPIFY_PRIMARY_DAILY_CREDITS
         value: "2990"
       - key: GEOAPIFY_DAILY_CREDITS
