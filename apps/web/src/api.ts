@@ -28,10 +28,14 @@ export async function api<T>(path: string, payload?: unknown, key?: string, sign
     body: payload === undefined ? undefined : JSON.stringify(payload),
     signal,
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(data.message || 'RideNSync is temporarily unavailable. Try again.', response.status);
+  const data = await response.json().catch(() => {
+    if (signal?.aborted) signal.throwIfAborted();
+    if (response.ok) throw new ApiError('RideNSync returned an unreadable response. Try again.', response.status);
+    return null;
+  });
+  if (!response.ok) throw new ApiError(typeof data?.message === 'string' ? data.message : 'RideNSync is temporarily unavailable. Try again.', response.status);
   if (path === 'bootstrap' || path === 'auth/mfa/verify' || path === 'auth/logout')
-    csrfToken = typeof data.csrfToken === 'string' ? data.csrfToken : undefined;
+    csrfToken = typeof data?.csrfToken === 'string' ? data.csrfToken : undefined;
   return data as T;
 }
 

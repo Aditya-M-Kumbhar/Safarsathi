@@ -1,11 +1,11 @@
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { type Actor, type Ride, rideInput, searchInput, communityInput } from '../../packages/contracts/index.ts';
 import { places, fixtureEdges, passenger, driver, community } from '../../packages/test-fixtures/index.ts';
 import { shortestPath } from '../../packages/geo/index.ts';
 import { scheduledDates } from '../../packages/geo/schedules.ts';
 import { roadDraftInput } from '../../packages/contracts/road.ts';
-import { availableSeats, projectOrdered, stopTimes } from '../../packages/matching/index.ts';
+import { availableSeats, projectOrdered, stopTimes, type Segment } from '../../packages/matching/index.ts';
 import type { Database, DatabaseQuery } from './db.ts';
 
 type Row = Record<string, unknown>;
@@ -99,13 +99,26 @@ export class Market {
   }
 
   async communities(actorId?: string) {
-    return (await this.db.query(`SELECT c.*, m.role, m.status FROM communities c
+    return (await this.db.query(`SELECT c.id,c.name,c.category,c.description, m.role, m.status FROM communities c
       LEFT JOIN memberships m ON m.community_id=c.id AND m.actor_id=$1 ORDER BY c.name`, [actorId || null])).rows;
+  }
+
+  private proofKey(){return createHmac('sha256',this.inviteKey).update('community-proof-v1').digest();}
+  async proof(actor:Actor,id:string,member:string){
+    if(!actor.owner)await this.requireRole(this.db,actor.id,id,['owner','administrator','moderator']);
+    const row=(await this.db.query<{sealed:string}>('SELECT sealed FROM community_proofs WHERE community_id=$1 AND actor_id=$2',[id,member])).rows[0];
+    if(!row)return null;
+    const data=Buffer.from(row.sealed,'base64');
+    const cipher=createDecipheriv('aes-256-gcm',this.proofKey(),data.subarray(0,12));
+    cipher.setAAD(Buffer.from(id+member));
+    cipher.setAuthTag(data.subarray(-16));
+    await this.db.query('INSERT INTO operational_audit(id,actor_id,action,subject_id,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actor.id,'membership_proof_read',member,id]);
+    return JSON.parse(Buffer.concat([cipher.update(data.subarray(12,-16)),cipher.final()]).toString());
   }
 
   async members(actorId: string, communityId: string, platformOwner=false) {
     if(!platformOwner)await this.requireRole(this.db, actorId, communityId, ['owner','administrator','moderator']);
-    return (await this.db.query(`SELECT p.id,p.name,m.status,m.role FROM memberships m JOIN people p ON p.id=m.actor_id
+    return (await this.db.query(`SELECT p.id,p.name,m.status,m.role,EXISTS(SELECT FROM community_proofs f WHERE f.community_id=m.community_id AND f.actor_id=m.actor_id) AS proof FROM memberships m JOIN people p ON p.id=m.actor_id
       WHERE m.community_id=$1 ORDER BY p.name`, [communityId])).rows;
   }
 
@@ -154,15 +167,21 @@ export class Market {
         case 'community/approve':
         case 'community/reject':
         case 'community/invite': {
-          const fields = z.object({ id: z.uuid(), member: z.uuid().optional(), uses: z.number().int().min(1).max(20).optional() }).strict().parse(payload);
+          const fields = z.object({ proof:z.object({code:z.string().trim().max(100),image:z.string().max(700000).regex(/^(?:data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*)?$/)}).refine(x=>x.code||x.image).optional(), id: z.uuid(), member: z.uuid().optional(), uses: z.number().int().min(1).max(20).optional() }).strict().parse(payload);
           const id = fields.id;
           if (!(await tx.query('SELECT 1 FROM communities WHERE id=$1', [id])).rows.length) missing();
           if (action === 'community/join') {
             if ((await this.member(tx, actor.id, id))?.status === 'suspended') denied();
-            await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','pending') ON CONFLICT DO NOTHING", [id, actor.id]);
+            const added=await tx.query("INSERT INTO memberships VALUES ($1,$2,'member','pending') ON CONFLICT DO NOTHING RETURNING actor_id", [id, actor.id]);
+            if(fields.proof&&added.rows.length){
+              const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',this.proofKey(),iv);
+              cipher.setAAD(Buffer.from(id+actor.id));
+              const sealed=Buffer.concat([iv,cipher.update(JSON.stringify(fields.proof)),cipher.final(),cipher.getAuthTag()]);
+              await tx.query('INSERT INTO community_proofs(community_id,actor_id,sealed) VALUES($1,$2,$3)',[id,actor.id,sealed.toString('base64')]);
+            }
             return { id };
           }
-          await this.requireRole(tx, actor.id, id, action === 'community/invite' ? ['owner','administrator'] : ['owner','administrator','moderator']);
+          if(!actor.owner||action==='community/invite')await this.requireRole(tx, actor.id, id, action === 'community/invite' ? ['owner','administrator'] : ['owner','administrator','moderator']);
           if (action === 'community/approve' || action === 'community/reject') {
             if (!fields.member) invalid('Choose a membership request.');
             const sql = action === 'community/approve'
@@ -259,7 +278,7 @@ export class Market {
   private async updateMembership(db: DatabaseQuery, actor: Actor, action: string,
     fields: { id: string; member: string; role?: 'member' | 'moderator' | 'administrator' }) {
     const { id, member, role } = fields;
-    await this.requireRole(db, actor.id, id, ['owner']);
+    if(!actor.owner||!['community/suspend','community/restore'].includes(action))await this.requireRole(db, actor.id, id, ['owner']);
     const target = await this.member(db, member, id);
     if (actor.id === member || !target || target.role === 'owner') denied();
     if (action === 'community/transfer-owner') {
@@ -331,8 +350,12 @@ export class Market {
   }
 
   private async candidates(db: DatabaseQuery, ride: Trip, origin: string, destination: string, seats: number, earliest: Date) {
-    const occupied = (await db.query<{ pickup: number; dropoff: number; seats: number }>(
+    const occupied = (await db.query<Segment & Row>(
       "SELECT pickup,dropoff,seats FROM bookings WHERE ride_id=$1 AND status='confirmed'", [ride.id])).rows;
+    return this.matchCandidates(ride,origin,destination,seats,earliest,occupied);
+  }
+
+  private matchCandidates(ride: Trip, origin: string, destination: string, seats: number, earliest: Date, occupied: Segment[]) {
     const matches: Candidate[] = [];
     for (const { pickup, dropoff } of projectOrdered(ride.path, origin, destination)) {
       if (ride.times[pickup] < earliest.getTime()) continue;
@@ -349,15 +372,18 @@ export class Market {
     const general = value.scope === 'general';
     if (!general && !(await this.db.query("SELECT 1 FROM memberships WHERE actor_id=$1 AND community_id=$2 AND status='approved'", [actorId, value.scope])).rows.length) denied();
     const start = new Date(value.earliest);
-    const rides = (await this.db.query<Trip>(`${rideSelect}
-      WHERE r.driver_id<>$1 AND r.status='published' AND r.departure>clock_timestamp()
-      AND r.arrival >= $2 AND r.departure < $2::timestamptz + interval '24 hours'
-      AND ${general ? 'r.public' : 'EXISTS(SELECT 1 FROM ride_scopes s WHERE s.ride_id=r.id AND s.community_id=$3)'}
-      ORDER BY r.departure,r.id LIMIT 41`, general ? [actorId, start] : [actorId, start, value.scope])).rows;
+    const rides = (await this.db.query<Trip & {occupied:Segment[]}>(`WITH candidates AS (
+      ${rideSelect} WHERE r.driver_id<>$1 AND r.status='published' AND r.departure>clock_timestamp()
+        AND r.arrival >= $2 AND r.departure < $2::timestamptz + interval '24 hours'
+        AND ${general ? 'r.public' : 'EXISTS(SELECT 1 FROM ride_scopes s WHERE s.ride_id=r.id AND s.community_id=$3)'}
+        ORDER BY r.departure,r.id LIMIT 41
+      ) SELECT c.*,COALESCE((SELECT jsonb_agg(jsonb_build_object('pickup',b.pickup,'dropoff',b.dropoff,'seats',b.seats))
+        FROM bookings b WHERE b.ride_id=c.id AND b.status='confirmed'),'[]'::jsonb) AS occupied
+      FROM candidates c ORDER BY c.departure,c.id`, general ? [actorId, start] : [actorId, start, value.scope])).rows;
     const matches: { id: string; driver: string; pickup: string; dropoff: string; pickupAt: string; dropoffAt: string; available: number; path: string[] }[] = [];
     const partial = rides.length > 40;
     for (const ride of rides.slice(0, 40)) {
-      const candidate = (await this.candidates(this.db, ride, value.origin, value.destination, value.seats, start))[0];
+      const [candidate] = this.matchCandidates(ride,value.origin,value.destination,value.seats,start,ride.occupied);
       if (candidate) matches.push({ id: ride.id, driver: ride.driver, pickup: value.origin, dropoff: value.destination, pickupAt: candidate.pickupAt, dropoffAt: candidate.dropoffAt, available: candidate.available,
         path: ride.path.slice(candidate.pickup, candidate.dropoff + 1) });
     }

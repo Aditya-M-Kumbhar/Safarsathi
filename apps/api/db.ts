@@ -17,30 +17,33 @@ export async function openDatabase(url?: string, directory = 'memory://'): Promi
     const db = await PGlite.create({ dataDir: directory });
     return db;
   }
-  const pool = new pg.Pool({ connectionString: url, max: 5, statement_timeout: 5000 });
+  const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
+  pool.on('error', () => console.error(JSON.stringify({ problem: 'postgres_idle_connection_lost' })));
   function wrap(client: Pick<pg.PoolClient, 'query'>): DatabaseQuery {
     return { query: (sql, values) => client.query(sql, values), exec: sql => client.query(sql) };
   }
   return { ...wrap(pool), close: () => pool.end(), transaction: async run => {
     const client = await pool.connect();
+    let discardClient = false;
     try {
       await client.query('BEGIN');
       const result = await run(wrap(client));
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      try { await client.query('ROLLBACK'); }
+      catch { discardClient = true; }
       throw error;
     } finally {
-      client.release();
+      client.release(discardClient);
     }
   } };
 }
 
 const migrations = ['001_market.sql', '002_identity.sql', '003_geo.sql', '004_operations.sql', '005_schedules_and_roles.sql', '006_road_drafts.sql',
   '007_managed_trips.sql', '008_ride_selected_points.sql', '009_ride_contacts_and_segments.sql', '010_segment_capacity.sql',
-  '011_worldwide_routes.sql', '012_contributions.sql','013_ride_country.sql','014_driver_pricing.sql','015_negotiated_fares.sql','016_vehicle_navigation_type.sql','017_traffic_observations.sql','018_subscriptions.sql','019_driver_documents.sql','020_ride_alerts.sql','021_ride_communication_and_safety.sql','022_active_ride_booking.sql','023_email_delivery.sql','024_browser_push.sql','025_email_queue_efficiency.sql','026_membership_payment_methods.sql','027_community_operations.sql','028_route_cache.sql'];
-const requiredMigrations = 27;
+  '011_worldwide_routes.sql', '012_contributions.sql','013_ride_country.sql','014_driver_pricing.sql','015_negotiated_fares.sql','016_vehicle_navigation_type.sql','017_traffic_observations.sql','018_subscriptions.sql','019_driver_documents.sql','020_ride_alerts.sql','021_ride_communication_and_safety.sql','022_active_ride_booking.sql','023_email_delivery.sql','024_browser_push.sql','025_email_queue_efficiency.sql','026_membership_payment_methods.sql','027_community_operations.sql','028_route_cache.sql','029_operations.sql','030_driver_screening.sql','031_screening_metrics.sql','032_driver_feedback.sql','033_route_advice.sql','034_local_prices.sql','035_community_admin_indexes.sql'];
+const requiredMigrations = process.env.BILLING_CURRENCIES ? 34 : 33;
 
 export async function migrate(db: Database) {
   await db.transaction(async tx => {

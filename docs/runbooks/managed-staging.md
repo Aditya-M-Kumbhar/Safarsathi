@@ -27,6 +27,14 @@ The default Geoapify budget is 2,400 credits per UTC day, including at most 1,60
 
 The comparator uses currently approved rows in `meeting_points`. An operator must inspect access from the correct side of the street, lawful stopping, walking barriers, and any accessibility concerns before recording coordinates, the evidence reference and the approval expiry. Review and retire unsafe points promptly. The application does not invent approved points. A lack of approved points appears as an empty result with an explanation.
 
+## HTTP capacity checks
+
+Use an isolated staging service and database with representative synthetic ride and booking volumes. Record the deployment revision, service size, instance count and test window. Establish baseline throughput, p95/p99 latency and error rate at low concurrency, then increase concurrency in steps while watching application CPU and database connections. The script tests guest bootstrap and authenticated, dated ride search without map provider calls.
+
+For a local fixture run, use `node scripts/benchmark-http.mjs --requests 1000 --concurrency 1000`. The `--mix health` option measures the HTTP path without a database query. `--mix bootstrap` and `--mix search` measure the two application paths independently.
+
+For hosted staging, supply `--staging` with the exact HTTPS origin, `--revision` with the deployed commit SHA, and `--date` with a date that has visible synthetic rides and available seats. Set `STAGING_LOAD_COOKIES` through local secret handling as one HTTP cookie header per line, each for a distinct enrolled staging test account. The script validates the pilot profile and deployed revision, checks that each session can find a ride, and reports the number of sessions used. Keep those session cookies out of command arguments, logs and git.
+
 ## Known scope
 
 Identity verification uses signed access tokens and local account status. Local sign-out revokes the server session and attempts upstream revocation. Upstream-only revocation can take effect by the next token refresh. Staging sign-in, real provider and road evidence are required before a pilot. Real rides and payments are disabled pending remaining prerequisites.

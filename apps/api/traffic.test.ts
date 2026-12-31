@@ -78,3 +78,35 @@ test('self-hosted Valhalla matches GPS probes and the committed route to the sam
     assert.equal(snapshot?.source,'valhalla');assert.equal(snapshot?.coverage,1);
   }finally{await db.close();}
 });
+
+test('history excludes sparse observations and caps the learned delay',async()=>{
+  const {aggregateTraffic,plan}=await import('./route-advice.ts');
+  const db=await openDatabase();
+  try{
+    await migrate(db);
+    const key=corridorSpans(route)[0].key;
+    for(let i=1;i<=3;i++){
+      await db.query('INSERT INTO traffic_observations VALUES($1,$2,$3,now())',[key,String(i).repeat(64),i*5]);
+      await aggregateTraffic(db);
+      assert.equal((await db.query('SELECT * FROM corridor_history')).rows.length,i===3?1:0);
+    }
+    const port={route:async()=>route};
+    const run=()=>plan(db,port,route.lines[0][0],route.lines[0][1],new Date());
+    assert.equal((await run()).route?.seconds,120);
+    for(const weeks of [7,14])await db.query("INSERT INTO corridor_history SELECT day-$1::integer,hour,road_key,speed FROM corridor_history ORDER BY day DESC LIMIT 1",[weeks]);
+    assert.equal((await run()).route?.seconds,156);
+  }finally{await db.close();}
+});
+
+test('US west coast road history uses longitude instead of India time',async()=>{
+  const {aggregateTraffic}=await import('./route-advice.ts');
+  const db=await openDatabase();
+  try{
+    await migrate(db);
+    const key='corridor:-122.41000,37.77000,-122.42000,37.77000';
+    for(let i=1;i<=3;i++)await db.query('INSERT INTO traffic_observations VALUES($1,$2,20,now())',[key,String(i).repeat(64)]);
+    await aggregateTraffic(db);
+    const row=(await db.query("SELECT hour,extract(hour from now() AT TIME ZONE 'UTC' - interval '8 hours')::int AS expected FROM corridor_history")).rows[0];
+    assert.equal(row.hour,row.expected);
+  }finally{await db.close();}
+});

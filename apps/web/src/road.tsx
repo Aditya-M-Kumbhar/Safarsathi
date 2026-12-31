@@ -14,11 +14,11 @@ import { CountrySelect, initialCountry } from './country.tsx';
 
 type Slot = 'pickup' | 'destination' | 'riderOrigin' | 'riderDestination';
 export type Field = { text: string; place: RoadPlace | null };
-export function useRoadRoute(start:RoadPlace|null,end:RoadPlace|null,enabled:boolean) {
+export function useRoadRoute(start:RoadPlace|null,end:RoadPlace|null,enabled:boolean,departure?:string) {
   const distinct=!!start && !!end && start.point.some((value,index)=>value!==end.point[index]);
-  return useQuery({queryKey:['road-route',start?.point,end?.point],enabled:enabled && distinct,
+  return useQuery({queryKey:['road-route',start?.point,end?.point,departure],enabled:enabled && distinct,
     staleTime:120000,retry:false,refetchOnWindowFocus:false,
-    queryFn:({signal})=>api<RoadRoute>('road/preview',{origin:start!.point,destination:end!.point},undefined,signal)});
+    queryFn:({signal})=>api<RoadRoute>('road/preview',{origin:start!.point,destination:end!.point,departure},undefined,signal)});
 }
 type Fields = Record<Slot, Field>;
 const labels: Record<Slot, string> = { pickup: 'Pickup', destination: 'Destination', riderOrigin: 'Passenger pickup', riderDestination: 'Passenger destination' };
@@ -83,7 +83,7 @@ export function Address({ label, field, canSearch, picking, locate, country, onT
     return () => clearTimeout(timer);
   }, [field.text]);
   const enabled = focused && canSearch && !field.place && field.text.trim() === debounced && debounced.length >= 3;
-  const results = useQuery({ queryKey: ['road-places', country,debounced], enabled, gcTime: 0,
+  const results = useQuery({ queryKey: ['road-places', country,debounced.toLowerCase()], enabled, gcTime: 180000, staleTime: 60000, retry:false, refetchOnWindowFocus:false,
     queryFn: ({ signal }) => api<RoadPlace[]>('road/places', { text: debounced, country:country || undefined }, undefined, signal) });
   const items = enabled ? results.data ?? [] : [];
   const active = items[highlight];
@@ -141,7 +141,7 @@ export function Address({ label, field, canSearch, picking, locate, country, onT
         onPointerDown={event => event.preventDefault()} onClick={() => confirm(place)}>{place.label}</button></li>)}
     </ul>
     {enabled && results.data?.length === 0 && <small>No addresses found. Try a nearby landmark or a different spelling.</small>}
-    {enabled && <Failure value={results.error?.message}/>}
+    {enabled && results.isError && <small role="alert">Address search is unavailable. Pick a point on the map or enter coordinates.</small>}
     <Failure value={locationError}/>
     <details className="manual-pins">
       <summary title="Enter coordinates" aria-label={'Enter '+label.toLowerCase()+' coordinates'}>Enter coordinates <ChevronDown size={15} aria-hidden="true"/></summary>
@@ -179,7 +179,8 @@ export function RoadFinder({ data, home = false, offer = false }: { data: Bootst
   const riderOrigin = fields.riderOrigin.place;
   const riderDestination = fields.riderDestination.place;
   const canRoute = !!data.actor && data.roadPreview;
-  const routeQuery=useRoadRoute(start,end,data.roadPreview && !picking && !comparing);
+  const routeQuery=useRoadRoute(start,end,data.roadPreview && !picking && !comparing,
+    offer&&Number.isFinite(Date.parse(departure))?browserInstant(departure):undefined);
   const route=comparing ? null : routeQuery.data;
   const lines: Point[][] = selected?.path || route?.lines || [];
   const logIn = '/auth?next=' + encodeURIComponent(location.pathname);

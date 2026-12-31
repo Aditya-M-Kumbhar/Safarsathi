@@ -1,5 +1,56 @@
 # RideNSync implementation status
 
+## HTTP capacity follow-up • local evidence
+
+The local burst reproduced at 6.28 seconds p95 with the same 1,000-request mix. The no-database health endpoint measured 1.25 seconds p95 at the same concurrency. The embedded database serialized separate guest bootstrap reads and each demo search fetched bookings once per candidate. Demo search now returns candidate rides and confirmed segments in one query. Concurrent guest requests share only the in-flight public bootstrap data. Signed-in billing status uses a single database query, and managed search reuses one capacity calculation per candidate.
+
+| Local database | Requests | Concurrent | p95 | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Embedded PostgreSQL, after changes | 1,000 | 1,000 | 5.69 s | 0 |
+| Embedded PostgreSQL, after changes | 3,000 | 250 | 1.81 s | 0 |
+| Loopback PostgreSQL 17.12, after changes | 1,000 | 1,000 | 1.67 s | 0 |
+| Loopback PostgreSQL 17.12, after changes | 3,000 | 250 | 400 ms | 0 |
+
+The HTTP runs alternated guest bootstrap and demo ride search using one fixture sign-in. The PostgreSQL run used a disposable Windows cluster. The focused marketplace and managed-ride suites also passed 16 tests against that cluster. Hosted staging, representative signed-in account diversity, writes under mixed load and live provider capacity are still unverified. See the [capacity check procedure](docs/runbooks/managed-staging.md#http-capacity-checks).
+
+## Administration and reliability check • local fixture
+
+The platform and community administration routes share a responsive workspace. The community directory, membership lists and driver review queue render 25 rows at a time. Private proof and payout details load on demand. A repeated chat submission or completed payout record can reuse its original identifier or transfer reference after an uncertain response.
+
+Migration 035 adds indexes for monthly receipt filtering and recent community polls. Apply it after 034 for the directory performance improvement. The directory uses India calendar month boundaries and aggregates membership counts in one pass. Earnings use 64-bit SQL totals, including for prior administrators.
+
+A loopback HTTP test used the development fixture database with an even mix of guest bootstrap and signed-in fixture ride search. Each run completed 1,000 requests without errors. At 25, 100 and 250 concurrent requests, p95 response time was 403 ms, 1,016 ms and 2,640 ms respectively. A separate 1,000-request burst completed without errors at 8,877 ms p95. A local stalled PostgreSQL connection check returned an error after five seconds. These are local fixture and simulated transport results. Managed PostgreSQL, live providers and production-scale capacity remain unverified.
+
+## Regional routing and one-time membership
+
+Schema 033 supports the India checkout. Apply 034 before enabling international orders. The 31-day one-time pass includes four additional access days. Existing paid grants keep their end dates. Monthly mandates keep provider periods. Renewal notices use device-local storage. New bookings and publishing require access when payments are enabled. Active-trip safety remains available.
+
+Configure VALHALLA_IN_URL and VALHALLA_US_URL for regional OpenStreetMap graphs. The global provider remains the fallback. History uses approximate longitude buckets outside the India region. Fixture tests do not demonstrate graph coverage, real traffic accuracy or live payments.
+
+Set BILLING_CURRENCIES only after Razorpay approval with a comma-separated list of enabled ISO currencies. A trusted edge must overwrite X-Billing-Country with its verified two-letter country, strip client headers, inject X-Billing-Proxy-Secret matching BILLING_PROXY_SECRET, and use configured trusted proxy hops. Store secrets outside git. Foreign orders use the order currency and Razorpay INR base amount for community revenue. No foreign AutoPay.
+
+## Route advice and RC PDF support
+
+Migration 033 is needed after 032. Preview and publication compare the default route with a Pune city corridor candidate on northern PCMC to Baramati searches. Heuristic via points and timing tolerances require field validation. A driver can accept a same-minute alternative on a newly published ride with no bookings when more active saved searches match. This does not reroute existing rides retroactively. Only in-memory alternate provider candidates are available outside the corridor. Speed history uses directed corridor medians from at least three probes per sample and three matching days over eight weeks. It does not import vendor traffic or train on user documents.
+
+RC screening renders up to four PDF pages and checks full pages and single-page halves. Synthetic text checks cover model trim suffixes. Test real layouts and resource requirements before relying on this feature.
+
+## RC checks and reapplication • local only
+
+Apply migration 032 after 031. Stage 1 requires matching RC details as well as licence and portrait. Unsupported documents stay in manual review. Reapplication feedback is private to the driver, preserved across revisions and sent only after an owner decision. No earlier internal audit reasons are exposed. RC parsing has synthetic text coverage only.
+
+## Screening monitoring • local only
+
+Apply migration 031 before starting this revision. The platform owner driver directory shows 28 days of screening outcomes, elapsed time and optional manual findings. Only explicit findings for decisive checks enter discrepancy rates. Reviewers see the model output, so review agreement is subject to selection and confirmation bias. No historical labels are inferred. Synthetic tests cover uncertainty routing, owner access and keeping unrelated rejection reasons separate. Real-world calibration remains pending.
+
+## Administration and routing • local changes
+
+Apply migrations 029 and 030 in order after 028 before deploying the new API. The platform owner dashboard at `/admin` links to the driver directory, communities, safety, ride operations, billing and email. Community owners use `/communities/:id/admin`. See [administration rollout](docs/runbooks/administration.md) for assumptions, runtime dependencies and limitations.
+
+Fixture evidence covers private membership review, access removal, payment allocation, withholding settings, restricted bank access, elections, document revision changes, simulated screening outcomes and Valhalla ranking. Local mobile-width Chrome checks used simulated API responses. Live OCR and face performance, payout reconciliation, route accuracy, pilot access and production rollout remain unverified.
+
+Stage 1 is opt-in and advisory. Only a current pass produces a driver notification. Only platform owners can make the final decision. Local tests used a simulated comparator and delivery queue. No live model accuracy, real push delivery or Google Maps parity has been established.
+
 ## Current checkpoint
 
 On 15 December 2026, the hosted pilot was reachable and the ride marketplace was open. The [README’s documentation section](README.md#website-guide) covers dated discovery, driver-selected points, later vehicle review, optional contact sharing, route-segment reservations, physical pickup and drop-off, privacy controls, and test evidence through migration 010. The latest verified [CI run](https://github.com/Aditya-M-Kumbhar/Safarsathi/actions/runs/49478638343) includes disposable PostgreSQL, browser tests, and a Docker smoke test. The [requirements ledger](docs/requirements.csv) still tracks unmet release requirements.
@@ -65,3 +116,11 @@ Read [the requirement ledger](docs/requirements.csv) and [pilot runbook](docs/ru
 - Migration 022 adds in-progress ride discovery for forward pickup segments, route progress checks before acceptance, and grouped alternative requests that are cancelled atomically on confirmation. Driver navigation prompts refresh the existing itinerary with newly confirmed on-route stops. Completed and cancelled ride chats are erased by a database trigger, with booking history, ratings and safety reports retained. Membership prompts appear at ride selection and publication, and badges use verified paid periods and current driver review status. Synthetic integration and browser tests cover late pickup rejection, competing acceptances, chat removal, responsive membership prompts and updated navigation. Real on-road and live subscription verification remain separate evidence.
 - Migration 023 adds private verified email contacts, a once-per-account welcome message, and an atomic shared allowance of at most 299 Brevo send attempts in any 24 hours. Administrators can send individual emails, including from driver review records, and see the remaining allowance and the existing-account queue. Uncertain provider responses are held for review to prevent duplicate welcome messages. Existing addresses can be recovered through the server-side Supabase Auth admin API or a one-time verified-address import. Migration 024 adds durable, opt-in browser push subscriptions and a short-lived queue for ride notifications, including requests to join an active journey. Synthetic provider and browser tests exercise quota contention, recipient isolation, opt-out, and mobile admin composition. Live Brevo delivery and notification receipt on real devices require separate verification.
 - Migration 025 indexes the pending welcome queue, avoids writes for repeat sign-ins with unchanged email addresses, and calculates the next eligible sending time. The worker drains bounded batches, respects the shared rolling quota, and retains ordinary welcome attempt records for two days and manual or uncertain records for 30 days. The per-account welcome state remains durable after cleanup. The optional Supabase administrator setup in `apps/api/schedule-email-wake.sql` conditionally wakes the hosted service when eligible queued emails exist, with one day of diagnostics for that scheduled job. The 400-account synthetic check exercises 299 first-day sends, 101 deferred sends after capacity returns, a restarted worker, and cleanup without duplicate welcomes.
+
+## Regional Valhalla rollout
+
+Six optional Docker Compose profiles use OpenStreetMap extracts from Geofabrik. Use a reviewed immutable ghcr.io/valhalla/valhalla-scripted image digest as VALHALLA_IMAGE. Start one profile per provisioned machine with docker compose -f compose.routing.yaml --profile in up -d. Replace in with us, ca, gb, au or de. The respective loopback ports are 8101 through 8106. Use separate persistent volumes. Never publish an unauthenticated route port to the internet.
+
+Run node scripts/check-regional-routing.mjs --config for static checks. After graph construction run node scripts/check-regional-routing.mjs in on the host and from the application network using a private endpoint in VALHALLA_IN_URL. Substitute the other country codes as needed. Validate both directions, coverage, graph freshness, latency and capacity before connecting each endpoint. Loopback on a separate host is not reachable by the Render app. Use a private network or protected gateway.
+
+The API prioritizes an endpoint only for journeys wholly assigned to its country. Other configured providers remain available. Fallback routes are cached in memory for one minute. To roll back remove the regional URL. For map updates use a fresh volume and validate a replacement service before switching traffic. Retain the original service until the replacement is verified. Country files are static snapshots without real-time traffic.

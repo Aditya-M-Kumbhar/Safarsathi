@@ -10,6 +10,15 @@ function audience(event: Event): Audience | null {
   const payload = z.record(z.string(), z.unknown()).parse(event.payload);
   const identifier = (key: string) => z.uuid().parse(payload[key]);
   switch (event.type) {
+    case 'ManagedRouteOpportunity':
+      return {reference:identifier('tripId'),sql:`SELECT t.driver_id AS actor_id FROM managed_trips t JOIN route_advice a ON a.trip_id=t.id
+        WHERE t.id=$1 AND t.state='published' AND t.departure>now() AND a.gain>0 AND NOT EXISTS(SELECT FROM managed_trip_bookings WHERE trip_id=t.id)`};
+    case 'ManagedDriverReapply':
+      return {reference:identifier('feedback'),sql:`SELECT f.actor_id FROM driver_feedback f JOIN managed_driver_vehicles v ON v.actor_id=f.actor_id
+        WHERE f.id=$1 AND v.state='rejected' AND v.revision=f.revision+1`};
+    case 'ManagedDriverStageOnePassed':
+      return {reference:identifier('attempt'),explicitActors:[identifier('actorId')],sql:`SELECT actor_id FROM managed_driver_vehicles
+        WHERE screening_id=$1 AND actor_id=ANY($5::uuid[]) AND state='pending' AND stage_one_passed`};
     case 'ManagedRideAlertFound':
       return {reference:identifier('alertId'),sql:`SELECT a.actor_id FROM ride_alerts a JOIN managed_accounts m ON m.id=a.actor_id AND m.state='active'
         WHERE a.id=$1 AND a.expires_at>clock_timestamp() AND EXISTS(SELECT 1 FROM ride_alert_matches rm JOIN managed_trips t ON t.id=rm.trip_id
@@ -110,7 +119,7 @@ export async function dispatchNotifications(db: Database, max = 10) {
 }
 
 export async function notifications(db: Database, actorId: string) {
-  return (await db.query(`SELECT event_id,kind,target_id,created_at,read_at FROM notifications WHERE actor_id=$1
+  return (await db.query(`SELECT event_id,kind,target_id,created_at,read_at FROM notifications WHERE actor_id=$1 AND (kind<>'ManagedRouteOpportunity' OR EXISTS(SELECT FROM route_advice a WHERE a.trip_id=notifications.target_id AND a.gain>0 AND a.checked_at>now()-interval '2 minutes' AND NOT EXISTS(SELECT FROM managed_trip_bookings WHERE trip_id=a.trip_id))) AND (kind<>'ManagedDriverReapply' OR EXISTS(SELECT 1 FROM driver_feedback f JOIN managed_driver_vehicles v ON f.actor_id=v.actor_id WHERE f.id=notifications.target_id AND v.actor_id=$1 AND v.state='rejected' AND v.revision=f.revision+1)) AND (kind<>'ManagedDriverStageOnePassed' OR EXISTS(SELECT 1 FROM managed_driver_vehicles v WHERE v.actor_id=$1 AND v.screening_id=notifications.target_id AND v.state='pending' AND v.stage_one_passed))
     AND (kind<>'ManagedRideChatMessage' OR EXISTS(SELECT 1 FROM managed_trips t WHERE t.id=target_id AND t.state IN ('published','active') AND t.arrival>clock_timestamp()-interval '4 hours'))
     ORDER BY created_at DESC,event_id DESC LIMIT 40`, [actorId])).rows;
 }

@@ -81,6 +81,8 @@ export function JourneyMap({ places=emptyPlaces,path=emptyPath,styleUrl,heading=
         renderWorldCopies:!region || Boolean(region.bounds && (region.bounds[0]<-180 || region.bounds[2]>180)),
         maxZoom: 20, attributionControl: { compact: true }, cooperativeGestures: true,
         ...(mobile?{pixelRatio:Math.min(window.devicePixelRatio||1,1.5),fadeDuration:0}:{}) });
+      map.dragRotate?.disable();
+      map.touchZoomRotate?.disableRotation();
       map.once('load', () => {
         if (disposed || !map) return;
         engine.current = map;

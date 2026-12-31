@@ -14,7 +14,7 @@
     "lint": "eslint apps packages scripts tests",
     "test": "tsx --test packages/matching/*.test.ts",
     "test:integration": "tsx --test apps/api/*.test.ts",
-    "test:e2e": "playwright test",
+    "test:e2e": "pnpm build && playwright test",
     "db:migrate": "node --env-file-if-exists=.env --import tsx apps/api/migrate.ts",
     "config:check": "node --env-file-if-exists=.env --import tsx apps/api/config.ts",
     "deployment:check": "node --env-file-if-exists=.env --import tsx apps/api/deployment.ts",

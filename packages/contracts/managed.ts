@@ -8,15 +8,16 @@ export const minorAmount = z.number().int().min(0).max(maxMinor);
 export const contributionInput = z.object({ currency:z.string().refine(value => currencies.includes(value)),
   costMinor:minorAmount.optional(), seatMinor:minorAmount }).strict();
 
-export const vehicleInput = z.object({ vehicle: z.string().trim().min(3).max(80),
+export const vehicleInput = z.object({ licenceName:z.string().trim().min(2).max(120).optional(), vehicle: z.string().trim().min(3).max(80),
   plate: z.string().trim().toUpperCase().min(2).max(20).regex(/^[\p{L}\p{N}]+(?:[ .-][\p{L}\p{N}]+)*$/u),
   registrationRegion:z.string().trim().toUpperCase().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/).default('IN'),
   seats: z.number().int().min(1).max(6),vehicleType:z.enum(['car','motorcycle']).optional() }).strict();
+const assessmentFields={nameVerified:z.boolean().optional(),faceVerified:z.boolean().optional()};
 export const verificationDecision = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('approved'), id: z.uuid(), revision: z.number().int().positive(),
-    documentsVersion:z.number().int().nonnegative().optional(), documentsReviewed:z.boolean().optional(), aadhaarVerified:z.boolean().optional(), evidence: z.string().trim().min(4).max(100), licence: z.iso.date(), registration: z.iso.date(), insurance: z.iso.date() }).strict(),
+    ...assessmentFields,documentsVersion:z.number().int().nonnegative().optional(), documentsReviewed:z.boolean().optional(), aadhaarVerified:z.boolean().optional(), evidence: z.string().trim().min(4).max(100), licence: z.iso.date(), registration: z.iso.date(), insurance: z.iso.date() }).strict(),
   z.object({ decision: z.enum(['rejected','revoked']), id: z.uuid(), revision: z.number().int().positive(),
-    documentsVersion:z.number().int().nonnegative().optional(), reason: z.string().trim().min(8).max(200) }).strict(),
+    ...assessmentFields,documentsVersion:z.number().int().nonnegative().optional(), reason: z.string().trim().min(8).max(200) }).strict(),
 ]);
 const chosenPoint = z.object({ label: z.string().trim().min(1).max(300), point: wgs84 }).strict();
 const endpoint = z.union([z.uuid(), chosenPoint]);
@@ -52,6 +53,8 @@ export const tripLocation = z.object({ sharingId: z.uuid(), point: wgs84, accura
 
 export interface MeetingPlace { id: string; label: string; point: Point }
 export interface ManagedVehicle {
+  feedback?:{revision:number;comment:string;sent_at:string}[]|null;
+  licence_name?:string|null; stage_one_passed?:boolean;
   actor_id: string; vehicle: string; plate: string; seat_limit: number; state: string; revision: number;
   driver_suspended?:boolean; documents_version?:number; valid_until: string | null; name?: string; registration_region?: string; vehicle_type?:'car'|'motorcycle'|null;
 }

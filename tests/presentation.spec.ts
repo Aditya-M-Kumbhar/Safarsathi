@@ -21,10 +21,11 @@ test('verified owner administration displays payment availability control',async
   await page.route('**/api/v1/billing/availability',route=>{enabled=Boolean(route.request().postDataJSON().enabled);return route.fulfill({json:{enabled}});});
   await page.goto('/admin');
   await expect(page.getByRole('heading',{name:'Account security'})).toHaveCount(0);
+  await page.getByRole('navigation',{name:'Platform administration'}).getByRole('link',{name:'Billing'}).click();
   await expect(page.getByRole('button',{name:'Enable payments',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Enable payments',exact:true}).click();
   await expect(page.getByRole('button',{name:'Disable payments',exact:true})).toBeVisible();
-  await expect(page.locator('footer').getByRole('link',{name:'Membership',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Platform administration'}).getByRole('link',{name:'Billing'})).toHaveAttribute('aria-current','page');
   await page.getByRole('button',{name:'Disable payments',exact:true}).click();
   await expect(page.getByRole('button',{name:'Enable payments',exact:true})).toBeVisible();
 });
@@ -35,10 +36,11 @@ test('membership checkout requires consent and waits for backend-confirmed acces
   const billing=()=>({enabled:true,entitled,paidUntil:entitled?new Date(Date.now()+30*86400000).toISOString():null,subscription:entitled?{state:'active',cancellationRequested:false}:null});
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',managed:{open:true},actor:{id:'10000000-0000-4000-8000-000000000001',name:'Synthetic member'},billing:billing()}}));
   await page.route('**/api/v1/billing/status',route=>route.fulfill({json:billing()}));
+  await page.route('**/api/v1/billing/quote',route=>route.fulfill({json:{currency:'INR',amount:3000}}));
   await page.route('**/api/v1/billing/receipts',route=>route.fulfill({json:[]}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.route('https://checkout.razorpay.com/v1/checkout.js',route=>route.fulfill({contentType:'application/javascript',body:'window.Razorpay=class {constructor(options){this.options=options} on(){} open(){this.options.handler({razorpay_payment_id:"pay_example",razorpay_subscription_id:this.options.subscription_id,razorpay_signature:"synthetic"})}}'}));
-  await page.route('**/api/v1/billing/checkout',route=>{expect(route.request().postDataJSON()).toEqual({accepted:true,method:'autopay',communityId:null});return route.fulfill({json:{keyId:'rzp_test_fixture',subscriptionId:'sub_example'}});});
+  await page.route('**/api/v1/billing/checkout',route=>{expect(route.request().postDataJSON()).toEqual({accepted:true,price:{currency:'INR',amount:3000},method:'autopay',communityId:null});return route.fulfill({json:{keyId:'rzp_test_fixture',subscriptionId:'sub_example'}});});
   await page.route('**/api/v1/billing/refresh',route=>{expect(route.request().postDataJSON().razorpay_subscription_id).toBe('sub_example');entitled=true;return route.fulfill({json:billing()});});
   await page.goto('/subscription');
   const pay=page.getByRole('button',{name:'Continue to secure payment'});
@@ -235,7 +237,7 @@ test('search engines can discover the public website and sitemap',async({request
   const html=await home.text();
   expect(html).toContain('<link rel="canonical" href="https://ridensync.in/">');
   expect(html).toContain('"@type":"WebSite","name":"RideNSync","url":"https://ridensync.in/"');
-  expect(html).toContain('Find matching carpool rides');
+  expect(html).toContain('RideNSync — Community Carpooling');
   const robots=await request.get('/robots.txt');
   expect(await robots.text()).toContain('Sitemap: https://ridensync.in/sitemap.xml');
   const sitemap=await request.get('/sitemap.xml');

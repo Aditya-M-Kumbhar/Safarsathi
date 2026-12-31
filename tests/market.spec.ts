@@ -7,6 +7,19 @@ async function signIn(page: Page, profile: string) {
   await expect(page).toHaveURL(/\/my-rides$/);
 }
 
+test('overlapping guest bootstrap requests do not return signed-in account data', async ({ page, request }) => {
+  await signIn(page, 'Aarav');
+  const responses = await Promise.all(Array.from({ length: 16 }, (_, index) =>
+    (index % 2 ? page.request : request).get('/api/v1/bootstrap')));
+  for (const [index, response] of responses.entries()) {
+    expect(response.ok()).toBe(true);
+    expect(response.headers()['cache-control']).toBe('no-store');
+    const data = await response.json();
+    if (index % 2) expect(data.actor?.name).toBe('Aarav Mehta');
+    else expect(data.actor).toBeNull();
+  }
+});
+
 test('search, request, accept and see a confirmed booking', async ({ page }) => {
   await signIn(page, 'Aarav');
   await page.goto('/demo/find');

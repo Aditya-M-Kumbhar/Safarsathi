@@ -75,6 +75,7 @@ test('100 concurrent last-seat decisions commit one booking with stable retries'
   assert.deepEqual(await market.command(owner, attempt.key, 'offer/accept', { id: attempt.id }), success.value);
   await assert.rejects(market.command(owner, attempt.key, 'offer/accept', { id: randomUUID() }), isStatus(409));
   await assert.rejects(market.command(owner, randomUUID(), 'ride/publish', { ...publish, public: true, departure: future(17) }), isStatus(409));
+  assert.equal((await market.search(riders[0].id, query)).matches.some(value => value.id === ride.id), false);
   await market.command(owner, randomUUID(), 'booking/cancel', { id: success.value.id });
   assert.equal((await market.search(riders[0].id, query)).matches.find(value => value.id === ride.id)?.available, 1);
 });

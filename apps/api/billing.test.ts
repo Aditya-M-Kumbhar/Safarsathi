@@ -97,3 +97,62 @@ test('subscription switch, checkout, confirmed invoices, refunds and cancellatio
     assert.equal((await fromCode.settings(member)).enabled,false);
   }finally{await db.close();}
 });
+
+test('31 paid days then four days of grace, expiring at 35 days',async()=>{
+  const {renewalWindow,oneTimeMembershipDays,renewalGraceDays}=await import('../../packages/contracts/billing.ts');
+  const day=86400000,end=new Date((oneTimeMembershipDays+renewalGraceDays)*day).toISOString();
+  assert.equal(renewalWindow(end,31*day-1),'active');
+  assert.equal(renewalWindow(end,31*day),'grace');
+  assert.equal(renewalWindow(end,35*day-1),'grace');
+  assert.equal(renewalWindow(end,35*day),'expired');
+});
+
+test('one-time regional prices use strict INR threshold and currency subunits',async()=>{
+  const {priceFor}=await import('./local-prices.ts');
+  assert.deepEqual(priceFor('us',1/85),{currency:'USD',amount:1000});
+  assert.deepEqual(priceFor('pk',3),{currency:'PKR',amount:3000});
+  assert.deepEqual(priceFor('in',1),{currency:'INR',amount:3000});
+  assert.equal(priceFor('us',1/80).amount,3000);
+  assert.equal(priceFor('jp',1.5).amount,30);
+  assert.throws(()=>priceFor('us',NaN));
+});
+
+test('foreign checkout locks the quote and checks currency before granting access',async()=>{
+  const db=await openDatabase(),original=globalThis.fetch,previous=process.env.BILLING_CURRENCIES;
+  try{
+    await migrate(db);
+    process.env.BILLING_CURRENCIES='USD';
+    globalThis.fetch=async()=>Response.json({date:new Date().toISOString().slice(0,10),inr:{usd:1/85}});
+    const member:Actor={id:randomUUID(),name:'Synthetic member',verified:false};
+    await db.query('INSERT INTO people(id,name,verified) VALUES($1,$2,false)',[member.id,member.name]);
+    await db.query('INSERT INTO managed_accounts(id) VALUES($1)',[member.id]);
+    let currency='INR';
+    const price={currency:'USD',amount:1000};
+    const gateway:typeof fetch=async(input,init)=>{
+      if(init?.method==='POST'){
+        const body=JSON.parse(String(init.body));
+        assert.equal(body.amount,1000);
+        assert.equal(body.currency,'USD');
+        return Response.json({...price,status:'created',id:'order_fixture'});
+      }
+      assert.match(String(input),/order_fixture/);
+      return Response.json({items:[{id:'pay_fixture',order_id:'order_fixture',amount:1000,currency,status:'captured',base_currency:'INR',base_amount:85000}]});
+    };
+    const billing=new Billing(db,new Razorpay({keyId:'rzp_live_fixture',keySecret:'fixture',webhookSecret:'fixture'},gateway));
+    await billing.setEnabled({...member,owner:true},{enabled:true});
+    await assert.rejects(billing.checkout(member,{accepted:true,price:{...price,amount:100}},'us'),{status:409});
+    await billing.checkout(member,{accepted:true,price},'us');
+    assert.equal((await billing.refresh(member)).entitled,false);
+    currency='USD';
+    assert.equal((await billing.refresh(member)).entitled,true);
+    assert.equal((await billing.receipts(member))[0].currency,'USD');
+    assert.equal((await db.query('SELECT base_inr_minor FROM billing_upi_orders')).rows[0].base_inr_minor,85000);
+    await db.query("UPDATE billing_upi_orders SET period_end=now()-interval '1 second',period_start=now()-interval '35 days'");
+    await assert.rejects(billing.requireMembership(member),{status:402});
+  }finally{
+    globalThis.fetch=original;
+    if(previous===undefined)delete process.env.BILLING_CURRENCIES;
+    else process.env.BILLING_CURRENCIES=previous;
+    await db.close();
+  }
+});

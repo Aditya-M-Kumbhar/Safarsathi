@@ -13,6 +13,7 @@ test('unpaid riders see a membership dialog at ride selection and can dismiss it
   await page.route('**/api/v1/bootstrap',route=>route.fulfill({json:{...fixture,mode:'pilot',roadPreview:true,billing,managed:{open:true,canReview:false,canOperate:false},actor:{id:driverId,name:'Synthetic rider',verified:false}}}));
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.route('**/api/v1/billing/status',route=>route.fulfill({json:billing}));
+  await page.route('**/api/v1/billing/quote',route=>route.fulfill({json:{currency:'INR',amount:3000}}));
   await page.route('**/api/v1/billing/receipts',route=>route.fulfill({json:[]}));
   const ride={id:tripId,driver_id:sharingId,driver:'Synthetic driver',driver_member:true,driver_verified:true,pickup:'Pune',dropoff:'Pandharpur',available:2,seats:2,state:'active',departure:new Date(Date.now()-3600000).toISOString(),arrival:new Date(Date.now()+14400000).toISOString(),match:{pickup:[74,18.53],dropoff:[75,18.53],pickupDistance:0,dropoffDistance:0,sharedMetres:100000,estimatedPickup:new Date(Date.now()+3600000).toISOString()}};
   await page.route('**/api/v1/managed/search',route=>route.fulfill({json:{rides:[ride],more:false,partial:false}}));
@@ -27,7 +28,7 @@ test('unpaid riders see a membership dialog at ride selection and can dismiss it
     await page.getByRole('link',{name:'See ride'}).click();
     const dialog=page.getByRole('dialog',{name:'Help us keep RideNSync running'});
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText('About ₹1 a day.')).toBeVisible();
+    await expect(dialog.getByText('Review your local price before payment.')).toBeVisible();
     await expect(dialog.getByRole('link',{name:'Start subscription'})).toBeVisible();
     expect(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
     expect((await dialog.boundingBox())!.width).toBeLessThanOrEqual(Math.min(465,width-24));
@@ -156,7 +157,7 @@ test('driver review request sends vehicle details and shows pending status', asy
   let vehicle: object | null = null;
   await page.route('**/api/v1/managed/vehicle', route => route.fulfill({ body:JSON.stringify(vehicle),contentType:'application/json' }));
   await page.route('**/api/v1/commands/managed/submit-vehicle', route => {
-    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12 TEST23',registrationRegion:'IN-MH',seats:2,vehicleType:'car' });
+    expect(route.request().postDataJSON()).toEqual({ vehicle:'Blue test car',plate:'MH12 TEST23',registrationRegion:'IN-MH',seats:2,vehicleType:'car',licenceName:'Test driver' });
     vehicle = { actor_id:driverId,vehicle:'Blue test car',plate:'MH12TEST23',seat_limit:2,state:'pending',revision:1,valid_until:null };
     return route.fulfill({ json:{ id:driverId } });
   });
@@ -194,7 +195,7 @@ test('a pending driver can use GPS, preview the road automatically and publish t
     driver:'Test driver',is_driver:true,pickup:'Pickup pin',dropoff:'Drop-off pin',departure:new Date().toISOString(),
     arrival:new Date(Date.now()+600000).toISOString(),seats:1,bookings:[],state:'published',verification:'pending' } }));
   await page.route('**/api/v1/road/preview',route=>{
-    expect(route.request().postDataJSON()).toEqual({origin:[73.83,18.53],destination:[73.85,18.54]});
+    expect(route.request().postDataJSON()).toEqual({origin:[73.83,18.53],destination:[73.85,18.54],departure:expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/)});
     return route.fulfill({json:{metres:3200,seconds:720,lines:[[[73.83,18.53],[73.84,18.535],[73.85,18.54]]],legs:[{metres:3200,seconds:720}]}});
   });
   await page.goto('/offer/new');
@@ -590,7 +591,8 @@ test('document review controls stay aligned on desktop and mobile',async({page})
   await page.route('**/api/v1/me/notifications',route=>route.fulfill({json:[]}));
   await page.route('**/api/v1/managed/verification-queue',route=>route.fulfill({json:[{actor_id:driverId,name:'Synthetic driver',vehicle:'Synthetic car',plate:'TEST01',seat_limit:2,state:'pending',revision:1,documents_version:2,valid_until:null}]}));
   await page.route('**/api/v1/managed/documents/review/'+driverId,route=>route.fulfill({json:[{id:'fixture-licence',kind:'licence',state:'ready'},{id:'fixture-aadhaar',kind:'aadhaar',state:'ready'}]}));
-  await page.goto('/admin/trips');
+  await page.goto('/admin/drivers');
+  await page.getByRole('heading',{name:'Synthetic driver · Synthetic car'}).click();
   await expect(page.getByRole('heading',{name:'Private submitted files'})).toBeVisible();
   await expect(page.getByRole('link',{name:'Download for review'})).toHaveCount(2);
   for(const width of [1440,390,320]){
@@ -618,6 +620,7 @@ test('administrators can send a branded email and see the shared allowance from 
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/admin');
+  await page.getByRole('navigation',{name:'Platform administration'}).getByRole('link',{name:'Messages'}).click();
   const centre=page.getByRole('region',{name:'Email centre'});
   await expect(centre.getByText('emails available now')).toBeVisible();
   await centre.getByLabel('Recipient email').fill('test@example.com');
@@ -755,7 +758,7 @@ test('concern submission with evidence and admin suspension/review operate throu
   await page.route('**/api/v1/admin/safety/reports/'+sharingId+'/driver-access',route=>{suspended=route.request().postDataJSON().suspended;return route.fulfill({json:{suspended}});});
   await page.route('**/api/v1/admin/safety/reports/'+sharingId+'/close',route=>{reviewed=true;return route.fulfill({json:{id:sharingId}});});
   await page.goto('/admin');
-  await page.getByRole('link',{name:'Safety reports',exact:false}).click();
+  await page.getByRole('navigation',{name:'Platform administration'}).getByRole('link',{name:'Safety reports'}).click();
   await expect(page.getByText('Synthetic testing concern')).toBeVisible();
   await page.getByLabel('Reason for driver access change').fill('Synthetic investigation');
   page.once('dialog',dialog=>dialog.accept());

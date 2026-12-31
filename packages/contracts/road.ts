@@ -10,6 +10,7 @@ export const roadPreview = z.object({
   origin: wgs84,
   destination: wgs84,
   country: z.string().regex(/^[a-z]{2}$/).optional(),
+  departure: z.iso.datetime({offset:true}).optional(),
   allowInternational: z.boolean().optional(),
 }).strict()
   .refine(value => value.origin.some((part, index) => part !== value.destination[index]), 'Choose two different locations.');
@@ -24,5 +25,6 @@ export interface RoadRoute {
   lines: Point[][];
 }
 export interface RoutingPort {
+  alternative?(route:RoadRoute):RoadRoute|undefined;
   route(points: Point[], mode: 'drive' | 'walk'): Promise<RoadRoute | null>;
 }

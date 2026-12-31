@@ -1,14 +1,16 @@
+import {countryAt} from '../../packages/geo/borders.ts';
 import { z } from 'zod';
 import { maxRoadMetres, maxRoadSeconds, wgs84, type Point, type RoadRoute } from '../../packages/contracts/road.ts';
 import { metresBetween } from '../../packages/geo/geometry.ts';
 import { DomainError } from './market.ts';
-import { decodePolyline, type RouteCandidate, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
+import { rankDriveRoutes, decodePolyline, type RouteCandidate, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
 
 const legSchema = z.object({
   summary: z.object({
     length: z.number().min(0), // km
     time: z.number().min(0).max(maxRoadSeconds), // seconds
   }),
+  maneuvers:z.array(z.object({type:z.number()})).optional(),
   shape: z.string().min(1),
 });
 const tripSchema = z.object({
@@ -40,7 +42,7 @@ export interface ValhallaRouterOptions {
  */
 export class ValhallaRouterProvider implements RoutingProvider {
   readonly name = 'valhalla';
-  readonly supportsShortPreference = false;
+  readonly supportsShortPreference = true;
   readonly supportsTraffic = false;
   private running = 0;
   private pauseUntil = 0;
@@ -67,11 +69,16 @@ export class ValhallaRouterProvider implements RoutingProvider {
       const body = {
         locations: points.map(([lon, lat]) => ({ lon, lat })),
         costing,
+        shape_format: 'polyline6',
+        units: 'kilometers',
         costing_options: {
           [costing]: mode === 'drive' ? {
             country_crossing_cost: 600,
             country_crossing_penalty: domesticPenalty,
             use_ferry: 0.2,
+            shortest: options.preference === 'short',
+            use_highways: 0.75,
+            use_living_streets: 0.1,
           } : {
             walking_speed: 5.1,
           },
@@ -106,7 +113,8 @@ export class ValhallaRouterProvider implements RoutingProvider {
       const parsed = valhallaResponseSchema.safeParse(raw);
       if (!parsed.success) throw unavailable();
 
-      const snapLimit = mode === 'walk' ? 45 : direct >= 200_000 ? 500 : 75;
+      const snapLimit = mode === 'walk' ? 45 : 75;
+      const penalties=new Map<RoadRoute,number>();
       const trips = [parsed.data.trip, ...(parsed.data.alternates?.map(entry => entry.trip) ?? [])];
       const results: RouteCandidate[] = [];
 
@@ -120,17 +128,58 @@ export class ValhallaRouterProvider implements RoutingProvider {
         if (lines.some((line, i) => metresBetween(line[0], points[i]) > snapLimit || metresBetween(line.at(-1)!, points[i + 1]) > snapLimit)) {
           continue;
         }
+        const legTotal=trip.legs.reduce((sum,leg)=>sum+leg.summary.length*1000,0);
+        if(Math.abs(legTotal-metres)>2*lines.length+1)continue;
+        if(lines.some((line,i)=>{
+          let length=0;
+          for(let j=1;j<line.length;j++)length+=metresBetween(line[j-1],line[j]);
+          const reported=trip.legs[i].summary.length*1000;
+          return Math.abs(length-reported)>Math.max(40,reported*0.08);
+        }))continue;
         const route: RoadRoute = {
           metres,
           seconds,
           lines,
           legs: trip.legs.map(leg => ({ metres: Math.ceil(leg.summary.length * 1000), seconds: Math.ceil(leg.summary.time) })),
         };
+        const reversals=trip.legs.reduce((n,leg)=>n+(leg.maneuvers??[]).filter(m=>m.type===12||m.type===13).length,0);
+        penalties.set(route,reversals*45);
         results.push({ route, provider: this.name, variant: index === 0 ? 'primary' : `alt-${index}` });
       }
+      if(mode==='drive')rankDriveRoutes(results,points,options,penalties);
       return results;
     } finally {
       this.running--;
     }
   }
+}
+
+export function regionalValhalla(fallback:string|undefined,regions:Record<string,string|undefined>,transport?:typeof fetch):RoutingProvider|null{
+  const create=(raw:string)=>{
+    const url=new URL(raw);
+    if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.hash||url.search)throw new Error('Invalid regional routing endpoint');
+    return new ValhallaRouterProvider({url:url.href,transport});
+  };
+  const global=fallback?create(fallback):null;
+  const local=new Map<string,ValhallaRouterProvider>();
+  for(const [id,url] of Object.entries(regions))if(url)local.set(id,create(url));
+  if(!local.size)return global;
+  const select=(points:Point[])=>{
+    const code=points.length?countryAt(points[0]):null;
+    return code&&local.has(code)&&points.slice(1).every(p=>countryAt(p)===code)?local.get(code):undefined;
+  };
+  return {
+    name:'valhalla',supportsShortPreference:true,
+    preferredFor:points=>Boolean(select(points)),
+    async route(points,mode,options){
+      const provider=select(points);
+      if(provider){
+        try{
+          const routes=await provider.route(points,mode,options);
+          if(routes.length||!global)return routes;
+        }catch(error){if(!global)throw error;}
+      }
+      return global?global.route(points,mode,options):[];
+    }
+  };
 }

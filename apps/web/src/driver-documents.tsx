@@ -25,7 +25,7 @@ export function DriverDocumentPanel({actor,canUpload}:{actor:string;canUpload:bo
   const selfieInput=useRef<HTMLInputElement>(null);
   async function refresh(){await client.invalidateQueries({queryKey:['driver-documents',actor]});await client.invalidateQueries({queryKey:['managed-vehicle',actor]});}
   return <section className="verification-documents section-space"><div className="verification-heading"><h2>Verification documents</h2>
-    <p>Upload your driving licence and RC for review. A clear profile photo helps confirmed passengers recognise you. Aadhaar is optional.</p>
+    <p>Upload your driving licence and RC for review. For RC PDFs, include both sides on one page or up to four pages. A clear profile photo helps confirmed passengers recognise you. Aadhaar is optional.</p>
     <p className="document-formats">PDF, JPEG or PNG · Up to 5 MB per file. <Link className="document-link" to="/privacy">Privacy Policy</Link></p></div>
     <Failure value={error||query.error?.message}/>{status&&<p className="notice success" role="status">{status}</p>}
     {query.isPending&&<p role="status">Loading documents…</p>}

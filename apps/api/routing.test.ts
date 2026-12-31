@@ -243,6 +243,8 @@ test('SmartRouter cache deduplicates concurrent requests and isolates parameters
     assert.ok(route);
   }
   assert.equal(calls, 8);
+  await first.route([[PUNE[0]+0.00003,PUNE[1]],MUMBAI],'drive');
+  assert.equal(calls,9);
 });
 
 test('Google Routes v2 and Valhalla adapters decode polylines, preserve domestic penalties and expose alternatives', async () => {
@@ -284,7 +286,7 @@ test('Google Routes v2 and Valhalla adapters decode polylines, preserve domestic
       return Response.json({
         trip: {
           summary: { length: 148.5, time: 9120 },
-          legs: [{ summary: { length: 148.5, time: 9120 }, shape: encodePolyline(sampleLine, 6) }],
+          legs: [{ summary: { length: 148.5, time: 9120 }, shape: encodePolyline([PUNE,[73.32,19.25],MUMBAI], 6) }],
         },
       });
     },
@@ -347,7 +349,7 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
           provider: 'geoapify',
           variant: 'balanced',
           route: { metres: 141_600, seconds: 6_200, legs: [{ metres: 141_600, seconds: 6_200 }], lines: [pts] },
-        }];
+        },{provider:"geoapify",variant:"alt",route:{metres:142000,seconds:6210,legs:[{metres:142000,seconds:6210}],lines:[pts]}}];
       },
     };
     const persistence = postgresRoutePersistence(db, () => {});
@@ -365,6 +367,7 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
     const routerB = new SmartRouter({ providers: [provider], cache: cacheB, log: () => {} });
     const second = await routerB.route([PUNE, MUMBAI], 'drive');
     assert.equal(second?.metres, 141_600);
+    assert.equal(cacheB.alternatives.get(second!)?.seconds,6210);
     assert.equal(calls, 1);
 
     // Expired L2 rows are ignored and re-fetched.
@@ -378,4 +381,64 @@ test('PostgreSQL L2 route_cache persists across restarts, simplifies stored geom
   } finally {
     await db.close();
   }
+});
+
+test('Valhalla balances ETA and distance and honors short preference',async()=>{
+  const trip=(length:number,time:number)=>({summary:{length,time},legs:[{summary:{length,time},shape:encodePolyline([PUNE,[73.32,length>160?19.39:length>145?19.26:19.2],MUMBAI],6)}]});
+  const router=new ValhallaRouterProvider({url:'http://fixture.local',transport:async()=>Response.json({
+    trip:trip(170,7300),alternates:[{trip:trip(150,7400)},{trip:trip(142,9200)}]
+  })});
+  assert.equal((await router.route([PUNE,MUMBAI],'drive'))[0].route.metres,150000);
+  assert.equal((await router.route([PUNE,MUMBAI],'drive',{preference:'short'}))[0].route.metres,142000);
+});
+
+test('Valhalla rejects implausible lengths and keeps close choices stable across provider reordering',async()=>{
+  const trip=(length:number,time:number,lat:number)=>({summary:{length,time},legs:[{summary:{length,time},shape:encodePolyline([PUNE,[73.32,lat],MUMBAI],6)}]});
+  const a=trip(148,7400,19.24),b=trip(150,7350,19.26);
+  for(const pair of [[a,b],[b,a]]){
+    const router=new ValhallaRouterProvider({url:'http://fixture.local',transport:async()=>Response.json({
+      trip:trip(35,1400,19.25),alternates:pair.map(trip=>({trip}))
+    })});
+    const candidates=await router.route([PUNE,MUMBAI],'drive');
+    assert.deepEqual(candidates.map(x=>x.route.metres),[148000,150000]);
+  }
+});
+
+test('regional Valhalla chooses by actual endpoints across India and USA',async()=>{
+  const {regionalValhalla}=await import('./valhalla-router.ts');
+  const hosts:string[]=[];
+  const router=regionalValhalla(undefined,{in:'https://india.test',us:'https://us.test'},async url=>{
+    hosts.push(new URL(String(url)).hostname);
+    return new Response(null,{status:404});
+  })!;
+  await router.route([[77.5946,12.9716],[76.6394,12.2958]],'drive');
+  await router.route([[-118.2437,34.0522],[-117.1611,32.7157]],'drive');
+  assert.deepEqual(hosts,['india.test','us.test']);
+});
+
+test('regional graph has priority only inside its country and failed graphs fall back',async()=>{
+  const {regionalValhalla}=await import('./valhalla-router.ts');
+  const calls:string[]=[];
+  const locations:Record<string,Point[]>={gb:[[-0.1276,51.5072],[-1.2577,51.752]],ca:[[-79.38,43.65],[-75.69,45.42]],de:[[13.405,52.52],[12.37,51.34]],au:[[151.21,-33.87],[149.13,-35.28]]};
+  const graph=regionalValhalla(undefined,Object.fromEntries(Object.keys(locations).map(k=>[k,'https://'+k+'.test'])),async url=>{
+    calls.push(new URL(String(url)).hostname);
+    return new Response(null,{status:503});
+  })!;
+  const fallback:RoutingProvider={name:'geoapify',async route(points){
+    calls.push('fallback');
+    return [{provider:'geoapify',variant:'balanced',route:{lines:[points],metres:100000,seconds:5000,legs:[{metres:100000,seconds:5000}]}}];
+  }};
+  const router=new SmartRouter({providers:[fallback,graph],log:()=>{}});
+  for(const [id,points] of Object.entries(locations)){
+    assert.ok(await router.route(points,'drive'));
+    assert.deepEqual(calls.splice(0),[id+'.test','fallback']);
+  }
+  assert.equal(graph.preferredFor?.([locations.ca[0],locations.de[0]]),false);
+  assert.equal(graph.preferredFor?.([PUNE,MUMBAI]),false);
+});
+
+test('regional country data retains mainland Australia, its islands and Manhattan',()=>{
+  assert.equal(countryAt([151.21,-33.87]),'au');
+  assert.equal(countryAt([-74.006,40.7128]),'us');
+  assert.equal(countryAt([149.13,-35.28]),'au');
 });
