@@ -16,6 +16,7 @@ import { openDatabase, initializeDatabase } from './db.ts';
 import { Market, DomainError } from './market.ts';
 import { ManagedIdentity, returnPath, rideAlertOnboardingPath } from './oauth.ts';
 import { Geoapify } from './geoapify.ts';
+import { rehearseGeoapify } from './geoapify-rehearsal.ts';
 import { GoogleRoutesProvider } from './google-routes.ts';
 import { postgresRoutePersistence, SharedRouteCache, SmartRouter, type RouteRequestOptions, type RoutingProvider } from './routing.ts';
 import { regionalValhalla } from './valhalla-router.ts';
@@ -691,6 +692,13 @@ cleanup.unref();
 flushOutbox();
 scheduleWelcomeEmails();
 flushPush();
+const rehearsalDay = process.env.GEOAPIFY_REHEARSAL_UTC_DAY;
+const geoapifyRehearsal = identity && roads && rehearsalDay && config.geoFallbackKeys.length===3 &&
+  config.geoBudget.daily===10000 && config.geoBudget.primaryDaily===2990
+  ? rehearseGeoapify(db,roads,rehearsalDay,()=>closing)
+    .catch(()=>console.error(JSON.stringify({operation:'geoapify_rehearsal',event:'failed'})))
+  : undefined;
+if (rehearsalDay && !geoapifyRehearsal) console.error(JSON.stringify({operation:'geoapify_rehearsal',event:'blocked_configuration'}));
 async function close() {
   if (closing) return;
   closing = true;
@@ -702,6 +710,7 @@ async function close() {
   await dispatch;
   await emailDispatch;
   await pushDispatch;
+  await geoapifyRehearsal;
   await db.close();
   if (process.connected) process.disconnect();
 }

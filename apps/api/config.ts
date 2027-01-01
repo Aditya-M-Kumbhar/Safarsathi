@@ -58,11 +58,12 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (origin.href !== origin.origin + '/') throw new Error('PUBLIC_APP_URL must be an exact origin.');
   if (fixture && (!['localhost','127.0.0.1'].includes(origin.hostname) || !['http:','https:'].includes(origin.protocol)))
     throw new Error('Fixture profiles require a loopback origin.');
-  const geoFallbackKeys = [
+  const geoKey = env.GEOAPIFY_API_KEY?.trim() || undefined;
+  const geoFallbackKeys = [...new Set([
     env.GEOAPIFY_FALLBACK_API_KEY,
     env.GEOAPIFY_FALLBACK_API_KEY_2,
     env.GEOAPIFY_FALLBACK_API_KEY_3,
-  ].filter((value): value is string => Boolean(value));
+  ].map(value => value?.trim()).filter((value): value is string => Boolean(value) && value !== geoKey))];
   const keyCount = 1 + geoFallbackKeys.length;
   const primaryDaily = creditLimit(env, 'GEOAPIFY_PRIMARY_DAILY_CREDITS', defaultGeoBudget.primaryDaily);
   const geoBudget = {
@@ -97,7 +98,7 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   const base = { mode, port, trustProxyHops, origin: origin.origin, host: env.HOST || '127.0.0.1',
     databaseUrl: env.DATABASE_URL, dataDir: env.LOCAL_DATA_DIR || '.safar-data',
     mapStyle: httpsUrl(env.MAP_STYLE_URL || defaultMap, 'MAP_STYLE_URL').href,
-    geoKey: env.GEOAPIFY_API_KEY || undefined, geoFallbackKeys, geoBudget, trafficGraph,
+    geoKey, geoFallbackKeys, geoBudget, trafficGraph,
     routingProvider, googleRoutes, valhallaRoutingUrl,
     payments,paymentsEnabled,email };
   if (fixture) return { ...base, identity: null };
@@ -117,7 +118,8 @@ export function configuration(env: NodeJS.ProcessEnv = process.env) {
   if (new Set(keys).size !== keys.length || keys.some(key => !/^[\da-f]{64}$/i.test(key))) {
     throw new Error('Configure three distinct 32-byte hexadecimal secrets.');
   }
-  return { ...base, geoKey: required('GEOAPIFY_API_KEY'), identity: {
+  if (!geoKey) throw new Error('GEOAPIFY_API_KEY is required in a managed profile.');
+  return { ...base, geoKey, identity: {
     url: supabase.origin, publishableKey, encryptionKey: keys[0], inviteKey: keys[1], csrfKey: keys[2],
   }, emailBackfill:env.SUPABASE_SECRET_KEY?.startsWith('sb_secret_')?{url:supabase.origin,secret:env.SUPABASE_SECRET_KEY}:undefined };
 }

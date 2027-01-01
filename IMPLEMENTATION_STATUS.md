@@ -1,5 +1,17 @@
 # RideNSync implementation status
 
+## Geoapify per-key failover • local fixture evidence
+
+Geoapify now reserves credits separately for each configured key in PostgreSQL. The default cap is 2,990 per key per UTC day. A full or unavailable key can hand off to the next key, while application-wide and guest budgets still apply. The counters use the existing `route_credits` table and survive concurrent requests, restarts, and reordered keys. The first day of tracking counts any previous unattributed use conservatively against each key.
+
+Fixture tests cover early fallback, quota and credential rejections, provider outages, and concurrent rollover at the 2,990 boundary. The local environment exposed only the primary credential. The paid partner keys and deployed Render settings remain unverified. See the [Geoapify configuration](docs/runbooks/managed-staging.md#configuration-to-collect).
+
+## Geoapify search bursts • local and live-provider evidence
+
+The adapter queues up to 24 waiting requests for 8.5 seconds, runs up to five operations at once, and spaces provider attempts by at least 225 ms per app instance. One atomic database statement reserves the existing UTC daily, per-actor minute and guest credits. If any bucket is full, the whole reservation rolls back. Queue overflow and timeout consume no credits.
+
+The 20-request fixture burst improved from 3 completed searches and 17 immediate 429s to 20 completed searches and no 429s. The final laptop-to-live-provider burst also returned 20 successful searches, with 7.04 seconds p95 and 20 credits reserved. Three live iterations consumed 49 autocomplete credits in total. The available configuration caps daily usage at 2,400 credits, so no 10,000-credit live run was made. These results exercise the updated local adapter against the live provider. The hosted app deployment remains separate.
+
 ## HTTP capacity follow-up • local evidence
 
 The local burst reproduced at 6.28 seconds p95 with the same 1,000-request mix. The no-database health endpoint measured 1.25 seconds p95 at the same concurrency. The embedded database serialized separate guest bootstrap reads and each demo search fetched bookings once per candidate. Demo search now returns candidate rides and confirmed segments in one query. Concurrent guest requests share only the in-flight public bootstrap data. Signed-in billing status uses a single database query, and managed search reuses one capacity calculation per candidate.
