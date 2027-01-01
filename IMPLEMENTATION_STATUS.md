@@ -4,7 +4,7 @@
 
 Geoapify now reserves credits separately for each configured key in PostgreSQL. The default cap is 2,990 per key per UTC day. A full or unavailable key can hand off to the next key, while application-wide and guest budgets still apply. The counters use the existing `route_credits` table and survive concurrent requests, restarts, and reordered keys. The first day of tracking counts any previous unattributed use conservatively against each key.
 
-Fixture tests cover early fallback, quota and credential rejections, provider outages, and concurrent rollover at the 2,990 boundary. The local environment exposed only the primary credential. The paid partner keys and deployed Render settings remain unverified. See the [Geoapify configuration](docs/runbooks/managed-staging.md#configuration-to-collect).
+Fixture tests cover early fallback, quota and credential rejections, provider outages, and concurrent rollover at the 2,990 boundary. On 1 January 2027 UTC, Render deployed the per-key limits with four configured key slots and a 10,000-credit combined cap. The first live rehearsal recorded 3,660 successful autocomplete calls, including rollover at 2,990, before the service stopped. The rehearsal resumes from the recorded daily usage after a restart. See the [Geoapify configuration](docs/runbooks/managed-staging.md#configuration-to-collect).
 
 ## Geoapify search bursts • local and live-provider evidence
 

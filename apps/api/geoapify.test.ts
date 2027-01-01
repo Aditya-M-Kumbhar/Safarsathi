@@ -240,6 +240,8 @@ test('the dated rehearsal spends only the remaining daily credit and uses the fo
     return Response.json({features:[]});
   },{daily:10000,guestDaily:6400,primaryDaily:2990},keys.slice(1));
   const today = new Date().toISOString().slice(0,10);
+  await rehearseGeoapify(db,geo,today,()=>true);
+  assert.equal((await db.query("SELECT used FROM route_credits WHERE window_scope='geoapify-rehearsal'")).rows[0].used,1);
   await rehearseGeoapify(db,geo,today,()=>false);
   await rehearseGeoapify(db,geo,today,()=>false);
   assert.deepEqual(used,[keys[3]]);

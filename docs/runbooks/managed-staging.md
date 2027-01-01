@@ -27,7 +27,7 @@ For separately provisioned Geoapify fallback keys, supply distinct values in `GE
 
 The adapter tracks each key's reservations independently in PostgreSQL. A full key, an upstream quota or credential error, or a transient provider failure can advance to the next configured key. Uncertain requests count conservatively. On the first day of per-key tracking, earlier usage without key attribution counts against each key to protect the limit. For a clean rollover measurement, start with an isolated test project or a fresh UTC quota day. Use the provider account's usage reports to reconcile credits billed by Geoapify.
 
-An explicitly authorized live rollover rehearsal can be enabled with `GEOAPIFY_REHEARSAL_UTC_DAY` set to the approved UTC date. It requires four distinct keys, a 10,000 combined cap and a 2,990 per-key cap. The one-time startup run uses the regular adapter, consumes the remaining daily allowance on public landmark lookups, and records credit totals under `geoapify_rehearsal` in service logs. It exits on errors, service shutdown or the end of the test date. Leave this variable empty for normal deployments.
+An explicitly authorized live rollover rehearsal can be enabled with `GEOAPIFY_REHEARSAL_UTC_DAY` set to the approved UTC date. It requires four distinct keys, a 10,000 combined cap and a 2,990 per-key cap. The startup run uses the regular adapter, consumes the remaining daily allowance on public landmark lookups, and records credit totals under `geoapify_rehearsal` in service logs. A database lease allows one runner and lets a restarted service resume from the current daily total. A provider failure ends the run. Leave this variable empty for normal deployments.
 
 ## Meeting point operations
 

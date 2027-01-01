@@ -4,6 +4,8 @@ import type { Geoapify } from './geoapify.ts';
 const landmarks = ['Shaniwar Wada', 'Pune Railway Station', 'Shivajinagar', 'Hadapsar', 'Kothrud', 'Deccan Gymkhana',
   'Pimpri', 'Chinchwad', 'Swargate', 'Katraj', 'Aundh', 'Baner', 'Balewadi', 'Hinjawadi', 'Wakad', 'Viman Nagar'];
 const batchSize = 20;
+const leaseSeconds = 120;
+const completedLease = 100_000;
 
 export async function rehearseGeoapify(db: Database, geo: Geoapify, utcDay: string, closing: () => boolean) {
   const log = (event: string, details: object = {}) => console.log(JSON.stringify({ operation:'geoapify_rehearsal', event, utcDay, ...details }));
@@ -26,25 +28,41 @@ export async function rehearseGeoapify(db: Database, geo: Geoapify, utcDay: stri
     log('blocked_by_existing_usage',{starting:starting.used,available,keyRoom});
     return;
   }
-  const claim = await db.query(`INSERT INTO route_credits(window_scope,window_start,used)
-    VALUES ('geoapify-rehearsal', $1::date::timestamp AT TIME ZONE 'UTC',1)
-    ON CONFLICT DO NOTHING RETURNING used`,[utcDay]);
-  if (!claim.rows.length) return;
+  const dayStart = "$1::date::timestamp AT TIME ZONE 'UTC'";
+  const elapsed = `floor(extract(epoch FROM statement_timestamp()-(${dayStart})))::int`;
+  const {rows:[claim]} = await db.query<{used:number}>(`INSERT INTO route_credits(window_scope,window_start,used)
+    VALUES ('geoapify-rehearsal',${dayStart},${elapsed}+${leaseSeconds})
+    ON CONFLICT (window_scope,window_start) DO UPDATE SET used=excluded.used
+      WHERE route_credits.used <= ${elapsed} RETURNING used`,[utcDay]);
+  if (!claim) return;
 
   log('started',{starting:starting.used,planned:available,perKey,target});
   let attempted = 0;
   let succeeded = 0;
   let failed = 0;
-  while (attempted<available && !failed && !closing() && utcDay===new Date(Date.now()+60_000).toISOString().slice(0,10)) {
-    const batch = await Promise.allSettled(Array.from({length:Math.min(batchSize,available-attempted)},(_,index)=>{
-      const request = attempted+index;
-      const actor = `geoapify-rehearsal:${utcDay}:${request%32}`;
-      return geo.autocomplete(actor,landmarks[request%landmarks.length]+' Pune','in');
-    }));
-    attempted += batch.length;
-    succeeded += batch.filter(result=>result.status==='fulfilled').length;
-    failed = attempted-succeeded;
-    if (attempted===batchSize || attempted%1000===0 || failed) log('progress',{attempted,succeeded,failed,...await state()});
+  let lease = claim.used;
+  try {
+    while (attempted<available && !failed && !closing() && utcDay===new Date(Date.now()+60_000).toISOString().slice(0,10)) {
+      const {rows:[renewal]} = await db.query<{used:number}>(`UPDATE route_credits SET used=${elapsed}+${leaseSeconds}
+        WHERE window_scope='geoapify-rehearsal' AND window_start=${dayStart} AND used=$2 AND used>${elapsed} RETURNING used`,[utcDay,lease]);
+      if (!renewal) {
+        log('lease_lost',{attempted,succeeded,failed});
+        return;
+      }
+      lease = renewal.used;
+      const batch = await Promise.allSettled(Array.from({length:Math.min(batchSize,available-attempted)},(_,index)=>{
+        const request = starting.used+attempted+index;
+        const actor = `geoapify-rehearsal:${utcDay}:${request%32}`;
+        return geo.autocomplete(actor,landmarks[request%landmarks.length]+' Pune','in');
+      }));
+      attempted += batch.length;
+      succeeded += batch.filter(result=>result.status==='fulfilled').length;
+      failed = attempted-succeeded;
+      if (attempted===batchSize || attempted%1000===0 || failed) log('progress',{attempted,succeeded,failed,...await state()});
+    }
+    log(failed || attempted!==available?'stopped':'completed',{attempted,succeeded,failed,...await state()});
+  } finally {
+    const next = closing() && !failed && attempted<available ? 1 : completedLease;
+    await db.query(`UPDATE route_credits SET used=$3 WHERE window_scope='geoapify-rehearsal' AND window_start=${dayStart} AND used=$2`,[utcDay,lease,next]);
   }
-  log(failed || attempted!==available?'stopped':'completed',{attempted,succeeded,failed,...await state()});
 }
